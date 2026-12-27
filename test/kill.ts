@@ -13,8 +13,15 @@ function life(path: string, seed: number, confirmed: bigint | null, wait: number
   return new Promise(done => {
     const child = spawn(program, [path, String(seed), confirmed === null ? "new" : String(confirmed)], { stdio: ["ignore", "pipe", "inherit"] })
     const parts: Buffer[] = []
-    child.stdout.on("data", (b: Buffer) => parts.push(b))
-    const timer = setTimeout(() => child.kill("SIGKILL"), wait)
+    // One in four is killed at any time from its start, most of these in recovery; the others while they write.
+    const anywhere = Math.random() < 0.25
+    let timer = setTimeout(() => child.kill("SIGKILL"), anywhere ? wait : 20_000)
+    child.stdout.on("data", (b: Buffer) => {
+      parts.push(b)
+      if (parts.length > 1 || anywhere) return
+      clearTimeout(timer)
+      timer = setTimeout(() => child.kill("SIGKILL"), wait)
+    })
     child.on("close", (code, signal) => {
       clearTimeout(timer)
       if (signal !== "SIGKILL") {
@@ -40,9 +47,7 @@ async function lane(l: number): Promise<void> {
   mkdirSync(path, { recursive: true })
   let confirmed: bigint | null = null
   for (let i = 0; i < Math.ceil(kills / lanes) && !failed; i++) {
-    // Mostly short lives: many ends in recovery and in the first checkpoints.
-    const wait = Math.random() < 0.3 ? Math.random() * 40 : Math.random() * 250
-    const best: bigint | null = await life(path, seed, confirmed, wait)
+    const best: bigint | null = await life(path, seed, confirmed, Math.random() * 60)
     if (best === null) return // the files stay for a look
     confirmed = best
   }
