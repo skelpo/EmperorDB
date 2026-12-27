@@ -1,0 +1,48 @@
+# File formats, version 1
+
+All numbers are little-endian. A page is 16,384 bytes, a block 4,096. `crc` is CRC-32C as `crc32c` of `@perryts/native` gives it.
+
+## `pages`
+Page `n` starts at byte `n * 16384`.
+
+| Bytes | Field |
+| --- | --- |
+| 0-3 | crc of bytes 4 to 16,383 |
+| 4-7 | page number |
+| 8-15 | sequence number of the last change |
+| 16 | type: 1 meta, 2 leaf, 3 inner, 4 free |
+| 17 | format version, 1 |
+| 18-19 | slot count |
+| 20-21 | start of the cell area, 16,384 when it is empty |
+| 22-23 | unused bytes inside the cell area |
+| 24-27 | next free page, for type 4; 0 is the end of the list |
+| 28-31 | 0 |
+| 32- | slots of 2 bytes: where the cell starts in the page |
+
+A cell is key length (2), value length (2), key, value. Cells grow down from the end of the page. In an inner page a value is the number of the child (4), and the first key is empty.
+
+Page 0 is the meta page. From byte 32: `ENGPAGES`, checkpoint sequence (8), log generation (8), row count (8), root (4), page count (4), first free page (4).
+
+## `log-0`, `log-1`
+Generation `g` is in `log-(g % 2)`. Block 0: crc of bytes 4 to 4,095 (4), version 1 (4), `ENGLOG\0\0`, generation (8), first sequence number (8), zeros.
+
+A record:
+
+| Bytes | Field |
+| --- | --- |
+| 0 | version, 1 |
+| 1 | type, 1: transaction |
+| 2-3 | flags; 1: first record of a group |
+| 4-7 | payload length |
+| 8-11 | shard, 0 |
+| 12-15 | crc of the generation (8 bytes), then bytes 0 to 11, then 16 to the end of the payload |
+| 16-23 | sequence number |
+| 24-31 | sequencer position, 0 |
+| 32-39 | timestamp |
+| 40-47 | reserved, 0 |
+| 48- | payload: table 0 (4), operation 1 put or 2 delete (1), 0 (1), key length (2), value length (4), key, value |
+
+Records of a group follow each other without gaps. A group starts at a block and is padded with zeros to the end of its last block.
+
+## `journal`
+Header: crc of the rest of the header (4), version 1 (4), `ENGJRNL\0`, page count (4), 0 (4), checkpoint sequence (8), then page number (4) and page crc (4) for each page, then zeros up to a multiple of 16,384. The pages follow in the same order.

@@ -1,0 +1,17 @@
+{
+  "name": "engine",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "golden": "python3 test/golden.py test/golden",
+    "test": "node test/formats.ts",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@perryts/native": "file:vendor/perry-native"
+  }
+}

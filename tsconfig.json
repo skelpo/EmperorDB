@@ -1,0 +1,1 @@
+{ "compilerOptions": { "strict": true, "target": "esnext", "module": "nodenext", "noEmit": true, "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "types": ["node"], "lib": ["esnext"] }, "include": ["src", "test"] }

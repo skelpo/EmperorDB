@@ -1,0 +1,115 @@
+// The formats against the files of golden.py, and every damaged byte noticed.
+import { readFileSync } from "node:fs"
+import { addCell, FREE, initPage, INNER, LEAF, metaIsWhole, PAGE, PAGE_HEADER, pageCrc, pageIsWhole, sealPage, writeMeta } from "../src/page.ts"
+import { BLOCK, DELETE, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, padGroup, PUT, recordEnd, writeLogHeader, writeRecord } from "../src/record.ts"
+import { claimedCount, entryCrc, entryPage, initJournal, journalHeaderIsWhole, journalHeaderSize, sealJournal, setEntry } from "../src/journal.ts"
+import { r16, r32, w32, w64 } from "../src/bytes.ts"
+
+let checks = 0, failed = 0
+function check(ok: boolean, what: string): void {
+  checks++
+  if (!ok) { failed++; console.log("FAILED " + what) }
+}
+function same(a: Uint8Array, b: Uint8Array, what: string): void {
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  check(a.length === b.length && i === a.length, `${what}: first difference at byte ${i} of ${a.length} and ${b.length}`)
+}
+const golden = (name: string): Uint8Array => new Uint8Array(readFileSync("test/golden/" + name))
+function bytes(text: string): Uint8Array {
+  const b = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) b[i] = text.charCodeAt(i)
+  return b
+}
+const big = new Uint8Array(4096), long = new Uint8Array(1024), none = new Uint8Array(0)
+for (let i = 0; i < 4096; i++) big[i] = (i * 7) & 255
+for (let i = 0; i < 1024; i++) long[i] = i & 255
+function child(n: number): Uint8Array { const b = new Uint8Array(4); w32(b, 0, n); return b }
+
+// pages
+const pages = new Uint8Array(4 * PAGE)
+writeMeta(pages, 0, 12n, 5n, 4n, 2, 4, 3)
+initPage(pages, PAGE, 1, LEAF)
+w64(pages, PAGE + 8, 9n)
+const rows: [Uint8Array, Uint8Array][] = [[bytes("a"), none], [bytes("ab"), bytes("value")], [bytes("b\0c"), big], [long, bytes("x")]]
+rows.forEach(([k, v], i) => addCell(pages, PAGE, i, k, 0, k.length, v, 0, v.length))
+initPage(pages, 2 * PAGE, 2, INNER)
+w64(pages, 2 * PAGE + 8, 0x0102030405060708n)
+addCell(pages, 2 * PAGE, 0, none, 0, 0, child(1), 0, 4)
+addCell(pages, 2 * PAGE, 1, bytes("m"), 0, 1, child(0xfffffffe), 0, 4)
+initPage(pages, 3 * PAGE, 3, FREE)
+w64(pages, 3 * PAGE + 8, 12n)
+w32(pages, 3 * PAGE + 24, 77)
+for (let p = 0; p < 4; p++) sealPage(pages, p * PAGE)
+same(pages, golden("pages"), "pages")
+for (let p = 0; p < 4; p++) {
+  check(pageIsWhole(pages, p * PAGE, p), "page " + p + " is whole")
+  check(!pageIsWhole(pages, p * PAGE, p + 1), "page " + p + " is not page " + (p + 1))
+}
+check(metaIsWhole(pages, 0) && !metaIsWhole(pages, PAGE), "only page 0 is a meta page")
+for (let i = 0; i < PAGE; i += i < 64 ? 1 : 97) {
+  pages[PAGE + i] ^= 1 << (i & 7)
+  check(!pageIsWhole(pages, PAGE, 1), "a page damaged at byte " + i)
+  pages[PAGE + i] ^= 1 << (i & 7)
+}
+
+// A cell put before others moves their slots.
+const mixed = new Uint8Array(PAGE)
+initPage(mixed, 0, 9, LEAF)
+for (const [at, k] of [[0, "d"], [0, "a"], [1, "b"], [2, "c"], [4, "e"]] as [number, string][]) addCell(mixed, 0, at, bytes(k), 0, 1, none, 0, 0)
+let order = ""
+for (let i = 0; i < 5; i++) order += String.fromCharCode(mixed[r16(mixed, PAGE_HEADER + 2 * i) + 4])
+check(order === "abcde", "slots stay in the order of the keys, not " + order)
+
+// log
+const log = new Uint8Array(4 * BLOCK), seed = generationSeed(5n)
+writeLogHeader(log, 5n, 13n)
+let at = writeRecord(log, BLOCK, seed, FIRST_OF_GROUP, 13n, 1700000000000001n, PUT, bytes("k"), 1, bytes("v"), 1)
+const second = at
+at = padGroup(log, writeRecord(log, at, seed, 0, 14n, 0n, DELETE, bytes("gone"), 4, none, 0))
+check(at === 2 * BLOCK, "a group ends with its block")
+const end = writeRecord(log, at, seed, FIRST_OF_GROUP, 15n, 2n ** 63n + 5n, PUT, long, 1024, big, 4096)
+check(padGroup(log, end) === 4 * BLOCK, "the second group takes two blocks")
+check(padGroup(log, 4 * BLOCK) === 4 * BLOCK, "a full block needs no padding")
+same(log, golden("log"), "log")
+check(logHeaderIsWhole(log), "the log header is whole")
+check(recordEnd(log, BLOCK, log.length, seed) === second, "the first record ends where the second starts")
+check(recordEnd(log, at, end, seed) === end, "a record may end at the limit")
+check(recordEnd(log, at, end - 1, seed) === 0, "a record must end before the limit")
+check(recordEnd(log, at, log.length, generationSeed(3n)) === 0, "a record of another generation")
+check(recordEnd(log, 2 * BLOCK - 100, log.length, seed) === 0, "padding is no record")
+for (let i = at; i < end; i += i < at + 80 ? 1 : 61) {
+  log[i] ^= 1 << (i & 7)
+  check(recordEnd(log, at, log.length, seed) === 0, "a record damaged at byte " + (i - at))
+  log[i] ^= 1 << (i & 7)
+}
+for (let i = 0; i < BLOCK; i += i < 40 ? 1 : 31) {
+  log[i] ^= 1 << (i & 7)
+  check(!logHeaderIsWhole(log), "a log header damaged at byte " + i)
+  log[i] ^= 1 << (i & 7)
+}
+
+// journal
+const list = [0, 1, 3], journal = new Uint8Array(4 * PAGE)
+initJournal(journal, 3, 12n)
+list.forEach((p, i) => {
+  setEntry(journal, i, p, pageCrc(pages, p * PAGE))
+  journal.set(pages.subarray(p * PAGE, (p + 1) * PAGE), (i + 1) * PAGE)
+})
+sealJournal(journal, 3)
+same(journal, golden("journal"), "journal")
+check(claimedCount(journal) === 3 && journalHeaderIsWhole(journal, 3), "the journal header is whole")
+check(entryPage(journal, 2) === 3 && entryCrc(journal, 2) === r32(pages, 3 * PAGE), "the last entry")
+check(journalHeaderSize(2044) === PAGE && journalHeaderSize(2045) === 2 * PAGE, "header sizes")
+const wide = new Uint8Array(2 * PAGE)
+initJournal(wide, 2045, 3n)
+for (let i = 0; i < 2045; i++) setEntry(wide, i, i, i * 3)
+sealJournal(wide, 2045)
+same(wide, golden("journal-header"), "journal-header")
+for (let i = 0; i < 2 * PAGE; i += i < 40 ? 1 : 101) {
+  wide[i] ^= 1 << (i & 7)
+  check(!journalHeaderIsWhole(wide, 2045), "a journal header damaged at byte " + i)
+  wide[i] ^= 1 << (i & 7)
+}
+console.log(`formats: ${checks} checks, ${failed} failed`)
+if (failed > 0) process.exit(1)

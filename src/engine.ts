@@ -1,0 +1,82 @@
+"use native"
+// The state of one open database. All of it belongs to one thread.
+import { alloc, free, u32, type i32, type u64, u8 } from "@perryts/native"
+import { PAGE } from "./page.ts"
+
+export const OK = 0
+export const NOT_FOUND = 1
+export const BAD_ARGUMENT = 2
+export const IO_ERROR = 3
+export const DAMAGED = 4
+export const CHANGED = 5 // a cursor whose tree was changed after its start
+
+export const MAX_DEPTH = 16
+export const NO_PAGE = 0 // page 0 is the meta page, so no list or tree refers to it
+
+export class Engine {
+  // Pool: frame f holds PAGE bytes at f * PAGE of `mem`. Frame 0 is never used.
+  mem: Uint8Array | null = null
+  tmp: Uint8Array | null = null // one page, for rebuilding a page
+  table: Uint32Array | null = null // page number -> frame, 0 when it is not in memory
+  owner: Uint32Array | null = null // frame -> page number
+  stamp: Uint32Array | null = null // frame -> operation that last used it, 0 after the clock passed
+  dirty: Uint8Array | null = null // frame -> 1 when the page differs from the file
+  frames: u32 = 0
+  taken: u32 = 1 // frames in use, frame 0 included
+  hand: u32 = 1
+  dirtyCount: u32 = 0
+  operation: u32 = 1
+  capacity: u32 = 0 // page numbers that `table` has room for
+
+  // Tree
+  root: u32 = 0
+  height: u32 = 0
+  pages: u32 = 1
+  freePage: u32 = NO_PAGE
+  rows: u64 = 0n
+  changes: u64 = 0n // cursors compare it
+  path: Uint32Array | null = null // page numbers from the root, of the last descent
+  slot: Uint32Array | null = null // which child was taken in each
+  upper: Uint8Array | null = null // key that a split sends to the parent
+  lower: Uint8Array | null = null // the one before it
+  child: Uint8Array | null = null // 4 bytes: the page number beside that key
+
+  // Log and files
+  seq: u64 = 0n // of the last change
+  status: i32 = OK // anything else: every call is refused until the next open
+  pagesFile: i32 = -1
+}
+
+/** An empty engine without files. `frames` bounds its memory. */
+export function newEngine(frames: u32): Engine {
+  const e = new Engine()
+  e.mem = alloc(u8, (frames + 1) * PAGE)
+  e.tmp = alloc(u8, PAGE)
+  e.owner = alloc(u32, frames + 1)
+  e.stamp = alloc(u32, frames + 1)
+  e.dirty = alloc(u8, frames + 1)
+  e.frames = frames + 1
+  e.capacity = 64
+  e.table = alloc(u32, 64)
+  e.path = alloc(u32, MAX_DEPTH)
+  e.slot = alloc(u32, MAX_DEPTH)
+  e.upper = alloc(u8, 1024)
+  e.lower = alloc(u8, 1024)
+  e.child = alloc(u8, 4)
+  return e
+}
+
+export function freeEngine(e: Engine): void {
+  if (e.mem !== null) free(e.mem)
+  if (e.tmp !== null) free(e.tmp)
+  if (e.owner !== null) free(e.owner)
+  if (e.stamp !== null) free(e.stamp)
+  if (e.dirty !== null) free(e.dirty)
+  if (e.table !== null) free(e.table)
+  if (e.path !== null) free(e.path)
+  if (e.slot !== null) free(e.slot)
+  if (e.upper !== null) free(e.upper)
+  if (e.lower !== null) free(e.lower)
+  if (e.child !== null) free(e.child)
+  free(e)
+}

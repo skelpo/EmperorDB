@@ -1,0 +1,16 @@
+"use native"
+// What regular files see of an engine: its fields are for native files only.
+import { type u32, type u64 } from "@perryts/native"
+import { cellSize } from "./tree.ts"
+import { Engine } from "./engine.ts"
+
+/** Copies the cell at `at` of `mem`: key length (2), value length (2), key, value. Returns its size. */
+export function copyCellOut(e: Engine, at: u32, out: Uint8Array): u32 {
+  const m = e.mem!, size = cellSize(m, at)
+  out.set(m.subarray(at, at + size))
+  return size
+}
+export function rowCount(e: Engine): u64 { return e.rows }
+export function pageCount(e: Engine): u32 { return e.pages }
+export function treeHeight(e: Engine): u32 { return e.height }
+export function setSeq(e: Engine, seq: u64): void { e.seq = seq }

@@ -1,0 +1,287 @@
+"use native"
+// The B+ tree. A key is in a leaf; an inner page has the smallest key below
+// each child, with an empty key for the first. `g` is where a page is in `mem`.
+import { type i32, type u32 } from "@perryts/native"
+import { be64, r16, r32, w16, w32 } from "./bytes.ts"
+import { Engine, NOT_FOUND, OK } from "./engine.ts"
+import { addCell, INNER, LEAF, PAGE, PAGE_HEADER } from "./page.ts"
+import { beginOperation, dropPage, fix, newPage, touch } from "./pool.ts"
+
+export const FOUND = 0x10000 // added to a slot by `search` when its key is equal
+const SPARSE = (PAGE - PAGE_HEADER) / 4 // a page with less than this in use looks for a neighbour
+
+export function compare(a: Uint8Array, ai: u32, an: u32, b: Uint8Array, bi: u32, bn: u32): i32 {
+  const n: u32 = an < bn ? an : bn
+  let i: u32 = 0
+  while (i + 8 <= n) {
+    const x = be64(a, ai + i), y = be64(b, bi + i)
+    if (x !== y) return x < y ? -1 : 1
+    i += 8
+  }
+  while (i < n) {
+    const x = a[ai + i], y = b[bi + i]
+    if (x !== y) return x - y
+    i++
+  }
+  return an - bn
+}
+
+/** Where cell `i` of the page at `g` starts in `m`. */
+export function cellAt(m: Uint8Array, g: u32, i: u32): u32 { return g + r16(m, g + PAGE_HEADER + 2 * i) }
+export function cellSize(m: Uint8Array, c: u32): u32 { return 4 + r16(m, c) + r16(m, c + 2) }
+
+/** The first slot whose key is not below `k`, with FOUND added when it is `k`. */
+export function search(m: Uint8Array, g: u32, k: Uint8Array, kn: u32): u32 {
+  let lo: u32 = 0, hi: u32 = r16(m, g + 18)
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1, c = cellAt(m, g, mid)
+    const d = compare(m, c + 4, r16(m, c), k, 0, kn)
+    if (d < 0) lo = mid + 1
+    else if (d > 0) hi = mid
+    else return mid + FOUND
+  }
+  return lo
+}
+
+/** The child of an inner page that has `k`, if any has. */
+export function childSlot(m: Uint8Array, g: u32, k: Uint8Array, kn: u32): u32 {
+  const at = search(m, g, k, kn)
+  return at >= FOUND ? at - FOUND : at - 1
+}
+export function childPage(m: Uint8Array, g: u32, i: u32): u32 {
+  const c = cellAt(m, g, i)
+  return r32(m, c + 4 + r16(m, c))
+}
+
+/** The leaf for `k`, or 0 after an error. */
+function leafFor(e: Engine, k: Uint8Array, kn: u32): u32 {
+  const m = e.mem!
+  let g = fix(e, e.root)
+  for (let depth = e.height; depth > 1; depth--) {
+    if (g === 0) return 0
+    g = fix(e, childPage(m, g, childSlot(m, g, k, kn)))
+  }
+  return g
+}
+
+/** The same, and `path` and `slot` say how it was reached. */
+function descend(e: Engine, k: Uint8Array, kn: u32): u32 {
+  const m = e.mem!, path = e.path!, slot = e.slot!, last: u32 = e.height - 1
+  let number = e.root, g = fix(e, number)
+  for (let depth: u32 = 0; depth < last; depth++) {
+    if (g === 0) return 0
+    const i = childSlot(m, g, k, kn)
+    path[depth] = number
+    slot[depth] = i
+    number = childPage(m, g, i)
+    g = fix(e, number)
+  }
+  path[last] = number
+  return g
+}
+
+/** Where the cell of `k` starts in `mem`, until the next call; 0 when there is none or after an error. */
+export function find(e: Engine, k: Uint8Array, kn: u32): u32 {
+  beginOperation(e)
+  const g = leafFor(e, k, kn)
+  if (g === 0) return 0
+  const at = search(e.mem!, g, k, kn)
+  return at >= FOUND ? cellAt(e.mem!, g, at - FOUND) : 0
+}
+
+export function freeBytes(m: Uint8Array, g: u32): u32 {
+  return r16(m, g + 20) - (PAGE_HEADER + 2 * r16(m, g + 18)) + r16(m, g + 22)
+}
+
+/** Takes a cell out; its bytes are free after the next `compact`. */
+function removeCell(m: Uint8Array, g: u32, at: u32): void {
+  const n = r16(m, g + 18), slot: u32 = g + PAGE_HEADER + 2 * at
+  w16(m, g + 22, r16(m, g + 22) + cellSize(m, cellAt(m, g, at)))
+  m.copyWithin(slot, slot + 2, g + PAGE_HEADER + 2 * n)
+  w16(m, g + 18, n - 1)
+}
+
+/** Starts the slots and cells of a page over; the header keeps the rest. */
+function clearCells(m: Uint8Array, g: u32): void {
+  m.fill(0, g + PAGE_HEADER, g + PAGE)
+  w16(m, g + 18, 0)
+  w16(m, g + 20, PAGE)
+  w16(m, g + 22, 0)
+}
+
+function copyCell(m: Uint8Array, g: u32, at: u32, from: Uint8Array, c: u32): void {
+  const kn = r16(from, c)
+  addCell(m, g, at, from, c + 4, kn, from, c + 4 + kn, r16(from, c + 2))
+}
+
+/** Moves the cells together, in the order of the slots. */
+function compact(e: Engine, g: u32): void {
+  const m = e.mem!, tmp = e.tmp!, n = r16(m, g + 18)
+  tmp.set(m.subarray(g, g + PAGE))
+  clearCells(m, g)
+  for (let i: u32 = 0; i < n; i++) copyCell(m, g, i, tmp, cellAt(tmp, 0, i))
+}
+
+/** Puts a cell into a page, if it fits. */
+function insertCell(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): boolean {
+  const m = e.mem!, need: u32 = 6 + kn + vn
+  if (freeBytes(m, g) < need) return false
+  if (r16(m, g + 20) < PAGE_HEADER + 2 * r16(m, g + 18) + need) compact(e, g)
+  addCell(m, g, at, k, 0, kn, v, 0, vn)
+  return true
+}
+
+/**
+ * Splits the full page at `g` around a new cell for slot `at`. The new page
+ * gets the right half; its first key goes to `sep` and its length is returned,
+ * 0 after an error. `child` gets its number.
+ */
+function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32, sep: Uint8Array): u32 {
+  const m = e.mem!, tmp = e.tmp!, type = m[g + 16], n = r16(m, g + 18)
+  const h = newPage(e, type)
+  if (h === 0) return 0
+  tmp.set(m.subarray(g, g + PAGE))
+  const total: u32 = PAGE - PAGE_HEADER - freeBytes(tmp, 0) + 6 + kn + vn
+  clearCells(m, g)
+  // The left page takes cells until it has half of the bytes. The new cell is number `at` of n + 1.
+  let used: u32 = 0, sn: u32 = 0, to = g, first: u32 = 0
+  for (let i: u32 = 0; i <= n; i++) {
+    const c = i === at ? 0 : cellAt(tmp, 0, i < at ? i : i - 1)
+    if (to === g && 2 * used >= total) {
+      to = h
+      first = i
+      sn = c === 0 ? kn : r16(tmp, c)
+      if (c === 0) sep.set(k.subarray(0, kn))
+      else sep.set(tmp.subarray(c + 4, c + 4 + sn))
+      if (type === INNER) { // the key moves up, the child stays
+        if (c === 0) addCell(m, h, 0, k, 0, 0, v, 0, vn)
+        else addCell(m, h, 0, tmp, 0, 0, tmp, c + 4 + sn, 4)
+        continue
+      }
+    }
+    if (c === 0) {
+      addCell(m, to, i - first, k, 0, kn, v, 0, vn)
+      used += 6 + kn + vn
+    } else {
+      copyCell(m, to, i - first, tmp, c)
+      used += 2 + cellSize(tmp, c)
+    }
+  }
+  w32(e.child!, 0, r32(m, h + 4))
+  return sn
+}
+
+/** Makes an empty tree. */
+export function newTree(e: Engine): i32 {
+  const g = newPage(e, LEAF)
+  if (g === 0) return e.status
+  e.root = r32(e.mem!, g + 4)
+  e.height = 1
+  return OK
+}
+
+/** Puts a key, or replaces its value. The arguments are valid and `seq` is the number of this change. */
+export function insert(e: Engine, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
+  beginOperation(e)
+  const m = e.mem!, path = e.path!, slot = e.slot!
+  let g = descend(e, k, kn)
+  if (g === 0) return e.status
+  touch(e, g)
+  e.changes++
+  let at = search(m, g, k, kn)
+  if (at >= FOUND) {
+    at -= FOUND
+    const c = cellAt(m, g, at)
+    if (r16(m, c + 2) === vn) {
+      m.set(v.subarray(0, vn), c + 4 + kn)
+      return OK
+    }
+    removeCell(m, g, at)
+  } else e.rows++
+  if (insertCell(e, g, at, k, kn, v, vn)) return OK
+
+  let sep = e.upper!, before = e.lower!
+  let sn = split(e, g, at, k, kn, v, vn, sep)
+  if (sn === 0) return e.status
+  for (let depth: u32 = e.height - 1; depth > 0; ) {
+    depth--
+    g = fix(e, path[depth])
+    if (g === 0) return e.status
+    touch(e, g)
+    if (insertCell(e, g, slot[depth] + 1, sep, sn, e.child!, 4)) return OK
+    const swap = sep
+    sep = before
+    before = swap
+    sn = split(e, g, slot[depth] + 1, before, sn, e.child!, 4, sep)
+    if (sn === 0) return e.status
+  }
+  const old = e.root, right = r32(e.child!, 0), r = newPage(e, INNER)
+  if (r === 0) return e.status
+  w32(e.child!, 0, old)
+  addCell(m, r, 0, sep, 0, 0, e.child!, 0, 4)
+  w32(e.child!, 0, right)
+  addCell(m, r, 1, sep, 0, sn, e.child!, 0, 4)
+  e.root = r32(m, r + 4)
+  e.height++
+  return OK
+}
+
+/** Moves all cells of the page at `h` to the end of its left neighbour at `g`, if they fit. */
+function merge(e: Engine, g: u32, h: u32, parent: u32, right: u32): boolean {
+  const m = e.mem!, n = r16(m, g + 18), count = r16(m, h + 18)
+  // The first key of an inner page is empty; the parent has it.
+  const s = cellAt(m, parent, right), sn: u32 = m[h + 16] === INNER ? r16(m, s) : 0
+  const need: u32 = PAGE - PAGE_HEADER - freeBytes(m, h) + sn
+  if (freeBytes(m, g) < need) return false
+  touch(e, g)
+  if (r16(m, g + 20) < PAGE_HEADER + 2 * n + need) compact(e, g)
+  for (let i: u32 = 0; i < count; i++) {
+    const c = cellAt(m, h, i)
+    if (i === 0 && sn > 0) addCell(m, g, n, m, s + 4, sn, m, c + 4, 4)
+    else copyCell(m, g, n + i, m, c)
+  }
+  return true
+}
+
+/** Takes a key out of the tree. */
+export function remove(e: Engine, k: Uint8Array, kn: u32): i32 {
+  beginOperation(e)
+  const m = e.mem!, path = e.path!, slot = e.slot!
+  let g = descend(e, k, kn)
+  if (g === 0) return e.status
+  let at = search(m, g, k, kn)
+  if (at < FOUND) return NOT_FOUND
+  touch(e, g)
+  e.changes++
+  e.rows--
+  removeCell(m, g, at - FOUND)
+
+  for (let depth: u32 = e.height - 1; depth > 0; ) {
+    if (PAGE - PAGE_HEADER - freeBytes(m, g) >= SPARSE) return OK
+    depth--
+    const parent = fix(e, path[depth])
+    if (parent === 0) return e.status
+    const n = r16(m, parent + 18), i = slot[depth]
+    if (n < 2) return OK
+    // The right neighbour goes into this page, or this page into the left one.
+    const right: u32 = i + 1 < n ? i + 1 : i
+    const other = fix(e, childPage(m, parent, right === i ? i - 1 : right))
+    if (other === 0) return e.status
+    const from = right === i ? g : other
+    if (!merge(e, right === i ? other : g, from, parent, right)) return OK
+    dropPage(e, from)
+    touch(e, parent)
+    removeCell(m, parent, right)
+    g = parent
+  }
+  // An inner root with one child is not needed.
+  while (e.height > 1) {
+    g = fix(e, e.root)
+    if (g === 0) return e.status
+    if (r16(m, g + 18) > 1) return OK
+    e.root = childPage(m, g, 0)
+    e.height--
+    dropPage(e, g)
+  }
+  return OK
+}

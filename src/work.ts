@@ -1,0 +1,100 @@
+"use native"
+// The work of the benchmarks and of the comparison of files; rust/src/work.rs does the same.
+import { alloc, crc32c, free, type i32, type u32, type u64, u8 } from "@perryts/native"
+import { r16, w16, w64 } from "./bytes.ts"
+import { Cursor, next, seek } from "./cursor.ts"
+import { Engine, NOT_FOUND, OK } from "./engine.ts"
+import { PAGE } from "./page.ts"
+import { beginOperation, fix } from "./pool.ts"
+import { find, insert, remove } from "./tree.ts"
+
+const FACTOR = 6364136223846793005n
+const STEP = 1442695040888963407n
+
+export function rowKey(i: u64, k: Uint8Array): void {
+  let h: u64 = BigInt.asUintN(64, (i ^ (i >> 31n)) * 0x9e3779b97f4a7c15n)
+  h = BigInt.asUintN(64, (h ^ (h >> 29n)) * 0xbf58476d1ce4e5b9n)
+  w64(k, 0, h ^ (h >> 32n))
+  w64(k, 8, i)
+}
+
+/** `n` rows with keys of 16 and values of 100 bytes in random order. */
+export function fillRows(e: Engine, n: u32): i32 {
+  const k = alloc(u8, 16), v = alloc(u8, 100)
+  v.fill(7)
+  for (let i: u32 = 0; i < n; i++) {
+    rowKey(BigInt(i), k)
+    e.seq++
+    const status = insert(e, k, 16, v, 100)
+    if (status !== OK) return status
+  }
+  free(k)
+  free(v)
+  return OK
+}
+
+/** Reads `count` random rows of `n`; the sum of one byte of each. */
+export function readRows(e: Engine, n: u32, count: u32, seed: u32): u32 {
+  const k = alloc(u8, 16), many: u64 = BigInt(n)
+  let x: u64 = BigInt(seed), sum: u32 = 0
+  for (let i: u32 = 0; i < count; i++) {
+    x = BigInt.asUintN(64, x * FACTOR + STEP)
+    rowKey((x >> 20n) % many, k)
+    const c = find(e, k, 16)
+    if (c === 0) return 0
+    sum = (sum + e.mem![c + 20]) >>> 0
+  }
+  free(k)
+  return sum
+}
+
+export function scanRows(e: Engine, c: Cursor): u32 {
+  const m = e.mem!
+  using none = alloc(u8, 1)
+  seek(e, c, none, 0)
+  let sum: u32 = 0
+  while (true) {
+    const r = next(e, c)
+    if (r === 0) return sum
+    sum = (sum + m[r + 4 + r16(m, r)]) >>> 0
+  }
+}
+
+/** `steps` changes with keys and values of many sizes, more removed than added in every second part. */
+export function mixedWork(e: Engine, steps: u32, seed: u32): i32 {
+  const k = alloc(u8, 1024), v = alloc(u8, 4096)
+  let x: u64 = BigInt(seed)
+  for (let i: u32 = 0; i < steps; i++) {
+    x = BigInt.asUintN(64, x * FACTOR + STEP)
+    const r: u32 = Number(x >> 33n)
+    const kn: u32 = (r & 15) === 0 ? 700 + (r >>> 4) % 325 : 2 + (r >>> 4) % 60
+    k.fill(5, 0, kn)
+    w16(k, kn - 2, (r >>> 12) % 3000)
+    const vn: u32 = (r & 0xf0000) === 0 ? 3000 + (r >>> 20) % 1097 : (r >>> 20) % 300
+    const grow: u32 = (((i / 2000) >>> 0) & 1) === 0 ? 12 : 5
+    e.seq++
+    if (((r >>> 8) & 15) < grow) {
+      v.fill(i & 255, 0, vn)
+      const status = insert(e, k, kn, v, vn)
+      if (status !== OK) return status
+    } else {
+      const status = remove(e, k, kn)
+      if (status !== OK && status !== NOT_FOUND) return status
+    }
+  }
+  free(k)
+  free(v)
+  return OK
+}
+
+/** One number for all bytes of all pages. */
+export function digest(e: Engine): u32 {
+  let crc: u32 = 0
+  for (let p: u32 = 1; p < e.pages; p++) {
+    beginOperation(e)
+    const g = fix(e, p)
+    if (g === 0) return 0
+    crc = crc32c(crc, e.mem!, g, g + PAGE)
+  }
+  return crc
+}
