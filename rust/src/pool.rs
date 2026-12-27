@@ -5,6 +5,7 @@ pub unsafe fn begin_operation(e: &mut Engine) {
     e.operation = e.operation.wrapping_add(1);
     if e.operation == 0 { e.operation = 1 }
 }
+#[inline(always)] // without it LLVM stopped inlining when the store came, and a scan took 17 ns a row, not 9
 pub unsafe fn fix(e: &mut Engine, number: u32) -> u32 {
     let frame = *e.table.add(number as usize);
     if frame == 0 { return load(e, number) }
