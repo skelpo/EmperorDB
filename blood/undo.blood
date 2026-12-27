@@ -4,23 +4,26 @@ namespace twin
 pub const UNDO_ENTRY: u32 = 8
 
 @overflow(wrap)
-pub fn undo_has_room(e: Engine, kn: u32) -> bool { e.undo_end + kn + MAX_VALUE + UNDO_ENTRY <= GROUP }
+pub fn undo_has_room(e: Engine, kn: u32) -> bool { e.undo_end + kn + MAX_INLINE + UNDO_ENTRY <= GROUP }
 @overflow(wrap)
 pub fn take_back(mut e: Engine) -> i32 needs { std.Unsafe, C } {
     let b = e.undo
+    e.old_count = 0
     while e.undo_end > 0 {
         let i = e.undo_end - UNDO_ENTRY
         let kn = r16(b, i)
         let vn = r16(b, i + 2)
-        let v = i - vn
+        let v = i - (vn & SIZE)
         let k = v - kn
         e.undo_end = k
         let had = r32(b, i + 4)
         let t = had >> 1
         let kp = b + k.to_u64()
-        let status = if (had & 1) == 1 { insert(mut e, t, kp, kn, b + v.to_u64(), vn) } else { remove(mut e, t, kp, kn) }
+        let status = if (had & 1) == 1 { put_cell(mut e, t, kp, kn, b + v.to_u64(), vn) } else { remove(mut e, t, kp, kn) }
         if status != OK { return status }
     }
+    let freed = free_old(mut e)
+    if freed != OK { return freed }
     let frame: u32 = 1
     while frame < e.taken {
         if at(e.dirty, frame) != 0 && r64(e.mem, frame * PAGE + 8) > e.seq { w64(e.mem, frame * PAGE + 8, e.seq) }

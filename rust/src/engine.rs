@@ -1,5 +1,5 @@
 //! The state of one open database, as src/engine.ts. Plain memory, no checks.
-use crate::{journal::journal_header_size, page::{PAGE, TREES}};
+use crate::{journal::journal_header_size, page::{LONG_CELL, PAGE, TREES}, record::MAX_TRANSACTION};
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 
 pub const OK: i32 = 0;
@@ -16,6 +16,7 @@ pub const FRAMES_OF_ONE: u32 = 20;
 pub const GROUP: u32 = 1 << 20;
 pub const MAX_DEPTH: u32 = 16;
 pub const NO_PAGE: u32 = 0;
+const MOST_OLD: u32 = MAX_TRANSACTION / 8;
 
 /// A zeroed array whose length its owner knows.
 pub unsafe fn array<T>(n: u32) -> *mut T { alloc_zeroed(Layout::array::<T>(n as usize).unwrap()) as *mut T }
@@ -46,6 +47,9 @@ pub struct Engine {
     pub upper: *mut u8,
     pub lower: *mut u8,
     pub child: *mut u8,
+    pub long: *mut u8,
+    pub old: *mut u32,
+    pub old_count: u32,
 
     pub seq: u64,
     pub status: i32,
@@ -77,6 +81,7 @@ pub unsafe fn new_engine(frames: u32) -> Box<Engine> {
         dirty: array(frames + 1), frames: frames + 1, taken: 1, hand: 1, dirty_count: 0, operation: 1, capacity: 64,
         roots: array(TREES), heights: array(TREES), rows: array(TREES), changes: array(TREES), pages: 1, free_page: NO_PAGE,
         path: array(MAX_DEPTH), slot: array(MAX_DEPTH), upper: array(1024), lower: array(1024), child: array(4),
+        long: array(LONG_CELL), old: array(2 * MOST_OLD), old_count: 0,
         seq: 0, status: OK, pages_file: -1, journal_file: -1, log_file_0: -1, log_file_1: -1, group: array(GROUP), group_end: 0,
         inside: false, refused: OK, time: 0, change_end: 0, saving: false, undo: array(GROUP), undo_end: 0,
         list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, checkpoints: 0,
@@ -110,6 +115,8 @@ impl Drop for Engine {
             free_array(self.upper, 1024);
             free_array(self.lower, 1024);
             free_array(self.child, 4);
+            free_array(self.long, LONG_CELL);
+            free_array(self.old, 2 * MOST_OLD);
             free_array(self.group, GROUP);
             free_array(self.undo, GROUP);
             free_array(self.list, journal_header_size(self.frames));

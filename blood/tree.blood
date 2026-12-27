@@ -25,7 +25,7 @@ pub fn compare(a: u64, ai: u32, an: u32, b: u64, bi: u32, bn: u32) -> i32 needs 
 @overflow(wrap)
 pub fn cell_at(m: u64, g: u32, i: u32) -> u32 needs { std.Unsafe, C } { g + r16(m, g + PAGE_HEADER + 2 * i) }
 @overflow(wrap)
-pub fn cell_size(m: u64, c: u32) -> u32 needs { std.Unsafe, C } { 4 + r16(m, c) + r16(m, c + 2) }
+pub fn cell_size(m: u64, c: u32) -> u32 needs { std.Unsafe, C } { 4 + r16(m, c) + (r16(m, c + 2) & SIZE) }
 @overflow(wrap)
 pub fn search(m: u64, g: u32, k: u64, kn: u32) -> u32 needs { std.Unsafe, C } {
     let lo: u32 = 0
@@ -128,7 +128,7 @@ pub fn compact(e: Engine, g: u32) needs { std.Unsafe, C } {
 @overflow(wrap)
 pub fn insert_cell(e: Engine, g: u32, i: u32, k: u64, kn: u32, v: u64, vn: u32) -> bool needs { std.Unsafe, C } {
     let m = e.mem
-    let need = 6 + kn + vn
+    let need = 6 + kn + (vn & SIZE)
     if free_bytes(m, g) < need { return false }
     if r16(m, g + 20) < PAGE_HEADER + 2 * r16(m, g + 18) + need { compact(e, g) }
     add_cell(m, g, i, k, 0, kn, v, 0, vn)
@@ -143,7 +143,7 @@ pub fn split(mut e: Engine, g: u32, new: u32, k: u64, kn: u32, v: u64, vn: u32, 
     let h = new_page(mut e, kind)
     if h == 0 { return 0 }
     copy(tmp, 0, m, g, PAGE)
-    let total = PAGE - PAGE_HEADER - free_bytes(tmp, 0) + 6 + kn + vn
+    let total = PAGE - PAGE_HEADER - free_bytes(tmp, 0) + 6 + kn + (vn & SIZE)
     clear_cells(m, g)
     let used: u32 = 0
     let sn: u32 = 0
@@ -166,7 +166,7 @@ pub fn split(mut e: Engine, g: u32, new: u32, k: u64, kn: u32, v: u64, vn: u32, 
         if !up {
             if c == 0 {
                 add_cell(m, to, i - first, k, 0, kn, v, 0, vn)
-                used += 6 + kn + vn
+                used += 6 + kn + (vn & SIZE)
             } else {
                 copy_cell(m, to, i - first, tmp, c)
                 used += 2 + cell_size(tmp, c)
@@ -183,9 +183,10 @@ pub fn save_old(mut e: Engine, t: u32, k: u64, kn: u32, c: u32) needs { std.Unsa
     let b = e.undo
     let from = e.undo_end
     let vn: u32 = if c == 0 { 0 } else { r16(m, c + 2) }
-    let i = from + kn + vn
+    let size = vn & SIZE
+    let i = from + kn + size
     copy(b, from, k, 0, kn)
-    if vn > 0 { copy(b, from + kn, m, c + 4 + kn, vn) }
+    if size > 0 { copy(b, from + kn, m, c + 4 + kn, size) }
     w16(b, i, kn)
     w16(b, i + 2, vn)
     w32(b, i + 4, 2 * t + if c == 0 { 0u32 } else { 1u32 })
@@ -201,6 +202,13 @@ pub fn plant(mut e: Engine, t: u32) -> bool needs { std.Unsafe, C } {
 }
 @overflow(wrap)
 pub fn insert(mut e: Engine, t: u32, k: u64, kn: u32, v: u64, vn: u32) -> i32 needs { std.Unsafe, C } {
+    if vn <= MAX_INLINE { return put_cell(mut e, t, k, kn, v, vn) }
+    if !write_long(mut e, v, vn) { return e.status }
+    let long = e.long
+    put_cell(mut e, t, k, kn, long, LONG + LONG_CELL)
+}
+@overflow(wrap)
+pub fn put_cell(mut e: Engine, t: u32, k: u64, kn: u32, v: u64, vn: u32) -> i32 needs { std.Unsafe, C } {
     begin_operation(mut e)
     if get32(e.roots, t) == NO_PAGE && !plant(mut e, t) { return e.status }
     let m = e.mem
@@ -216,8 +224,9 @@ pub fn insert(mut e: Engine, t: u32, k: u64, kn: u32, v: u64, vn: u32) -> i32 ne
     if i >= FOUND {
         i -= FOUND
         let c = cell_at(m, g, i)
+        leave_old(mut e, c)
         if r16(m, c + 2) == vn {
-            copy(m, c + 4 + kn, v, 0, vn)
+            copy(m, c + 4 + kn, v, 0, vn & SIZE)
             return OK
         }
         remove_cell(m, g, i)
@@ -287,6 +296,7 @@ pub fn remove(mut e: Engine, t: u32, k: u64, kn: u32) -> i32 needs { std.Unsafe,
     let found = search(m, g, k, kn)
     if found < FOUND { return NOT_FOUND }
     if e.saving { save_old(mut e, t, k, kn, cell_at(m, g, found - FOUND)) }
+    leave_old(mut e, cell_at(m, g, found - FOUND))
     touch(mut e, g)
     set64(e.changes, t, get64(e.changes, t) + 1)
     set64(e.rows, t, get64(e.rows, t) - 1)

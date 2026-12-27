@@ -1,5 +1,5 @@
 //! Changes that last, as src/store.ts.
-use crate::{bytes::*, disk::*, engine::*, journal::*, page::*, pool::*, record::*, tree::*, undo::*};
+use crate::{bytes::*, disk::*, engine::*, journal::*, long::*, page::*, pool::*, record::*, tree::*, undo::*};
 
 const PAGES: usize = 0;
 const JOURNAL: usize = 1;
@@ -85,9 +85,13 @@ fn fail(e: &mut Engine, status: i32) -> i32 {
     status
 }
 fn log_of(e: &Engine, generation: u64) -> i32 { if generation & 1 == 0 { e.log_file_0 } else { e.log_file_1 } }
-unsafe fn prepare(e: &mut Engine, size: u32) -> i32 {
+fn memory_is_short(e: &Engine, vn: u32) -> bool {
+    let pages = if vn <= MAX_INLINE { 0 } else { pages_of(vn) };
+    e.dirty_count + e.old_count + pages + FRAMES_OF_ONE >= e.frames
+}
+unsafe fn prepare(e: &mut Engine, size: u32, vn: u32) -> i32 {
     if e.status != OK { return e.status }
-    if 2 * e.dirty_count >= e.frames { return checkpoint(e) }
+    if 2 * e.dirty_count >= e.frames || memory_is_short(e, vn) { return checkpoint(e) }
     if e.group_end + size > GROUP { return commit(e) }
     OK
 }
@@ -99,7 +103,7 @@ unsafe fn record(e: &mut Engine, t: u32, op: u8, time: u64, k: *const u8, kn: u3
 pub unsafe fn begin(e: &mut Engine, time: u64) -> i32 {
     if e.status != OK { return e.status }
     if e.inside { return BAD_ARGUMENT }
-    let status = prepare(e, RECORD_HEADER + MAX_TRANSACTION);
+    let status = prepare(e, RECORD_HEADER + MAX_TRANSACTION, 0);
     if status != OK { return status }
     e.inside = true;
     e.saving = true;
@@ -113,7 +117,7 @@ unsafe fn change_inside(e: &mut Engine, t: u32, op: u8, k: *const u8, kn: u32, v
     if e.status != OK { return e.status }
     if e.refused != OK { return e.refused }
     let (from, first) = (e.change_end, e.group_end + RECORD_HEADER);
-    if from + CHANGE_HEADER + kn + vn > first + MAX_TRANSACTION || !undo_has_room(e, kn) || e.dirty_count + FRAMES_OF_ONE >= e.frames {
+    if from + CHANGE_HEADER + kn + vn > first + MAX_TRANSACTION || !undo_has_room(e, kn) || memory_is_short(e, vn) {
         e.refused = TOO_LARGE;
         return TOO_LARGE;
     }
@@ -137,6 +141,8 @@ pub unsafe fn end(e: &mut Engine) -> i32 {
     e.inside = false;
     e.saving = false;
     if e.change_end == e.group_end + RECORD_HEADER { return OK }
+    let status = free_old(e);
+    if status != OK { return fail(e, status) }
     finish_record(e.group, e.group_end, e.change_end, e.seed, if e.group_end == 0 { FIRST_OF_GROUP } else { 0 }, e.seq, e.time);
     e.group_end = e.change_end;
     OK
@@ -158,10 +164,11 @@ fn bad_change(e: &mut Engine) -> i32 {
 pub unsafe fn put(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8, vn: u32, time: u64) -> i32 {
     if t >= TREES || kn == 0 || kn > MAX_KEY || vn > MAX_VALUE { return bad_change(e) }
     if e.inside { return change_inside(e, t, PUT, k, kn, v, vn) }
-    let mut status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn + vn);
+    let mut status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn + vn, vn);
     if status != OK { return status }
     e.seq += 1;
     status = insert(e, t, k, kn, v, vn);
+    if status == OK { status = free_old(e) }
     if status != OK { return fail(e, status) }
     record(e, t, PUT, time, k, kn, v, vn);
     OK
@@ -169,7 +176,7 @@ pub unsafe fn put(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8, v
 pub unsafe fn del(e: &mut Engine, t: u32, k: *const u8, kn: u32, time: u64) -> i32 {
     if t >= TREES || kn == 0 || kn > MAX_KEY { return bad_change(e) }
     if e.inside { return change_inside(e, t, DELETE, k, kn, k, 0) }
-    let mut status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn);
+    let mut status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn, 0);
     if status != OK { return status }
     e.seq += 1;
     status = remove(e, t, k, kn);
@@ -177,6 +184,7 @@ pub unsafe fn del(e: &mut Engine, t: u32, k: *const u8, kn: u32, time: u64) -> i
         e.seq -= 1;
         return NOT_FOUND;
     }
+    if status == OK { status = free_old(e) }
     if status != OK { return fail(e, status) }
     record(e, t, DELETE, time, k, kn, k, 0);
     OK
@@ -331,6 +339,7 @@ unsafe fn replay(e: &mut Engine) -> i32 {
             if status != OK { return if status == NOT_FOUND { DAMAGED } else { status } }
             c = change_end(b, c, end);
         }
+        if free_old(e) != OK { return e.status }
         i = end;
     }
     let mut from = base + i;

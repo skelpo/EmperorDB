@@ -116,9 +116,14 @@ pub fn fail_with(mut e: Engine, status: i32) -> i32 {
 }
 pub fn log_of(e: Engine, generation: u64) -> i32 { if (generation & 1) == 0 { e.log_file_0 } else { e.log_file_1 } }
 @overflow(wrap)
-pub fn prepare(mut e: Engine, size: u32) -> i32 needs { std.Unsafe, C } {
+pub fn memory_is_short(e: Engine, vn: u32) -> bool {
+    let pages: u32 = if vn <= MAX_INLINE { 0 } else { pages_of(vn) }
+    e.dirty_count + e.old_count + pages + FRAMES_OF_ONE >= e.frames
+}
+@overflow(wrap)
+pub fn prepare(mut e: Engine, size: u32, vn: u32) -> i32 needs { std.Unsafe, C } {
     if e.status != OK { return e.status }
-    if 2 * e.dirty_count >= e.frames { return checkpoint(mut e) }
+    if 2 * e.dirty_count >= e.frames || memory_is_short(e, vn) { return checkpoint(mut e) }
     if e.group_end + size > GROUP { return commit(mut e) }
     OK
 }
@@ -131,7 +136,7 @@ pub fn record(mut e: Engine, t: u32, op: u32, time: u64, k: u64, kn: u32, v: u64
 pub fn begin(mut e: Engine, time: u64) -> i32 needs { std.Unsafe, C } {
     if e.status != OK { return e.status }
     if e.inside { return BAD_ARGUMENT }
-    let status = prepare(mut e, RECORD_HEADER + MAX_TRANSACTION)
+    let status = prepare(mut e, RECORD_HEADER + MAX_TRANSACTION, 0)
     if status != OK { return status }
     e.inside = true
     e.saving = true
@@ -147,7 +152,7 @@ pub fn change_inside(mut e: Engine, t: u32, op: u32, k: u64, kn: u32, v: u64, vn
     if e.refused != OK { return e.refused }
     let from = e.change_end
     let first = e.group_end + RECORD_HEADER
-    if from + CHANGE_HEADER + kn + vn > first + MAX_TRANSACTION || !undo_has_room(e, kn) || e.dirty_count + FRAMES_OF_ONE >= e.frames {
+    if from + CHANGE_HEADER + kn + vn > first + MAX_TRANSACTION || !undo_has_room(e, kn) || memory_is_short(e, vn) {
         e.refused = TOO_LARGE
         return TOO_LARGE
     }
@@ -172,6 +177,8 @@ pub fn end(mut e: Engine) -> i32 needs { std.Unsafe, C } {
     e.inside = false
     e.saving = false
     if e.change_end == e.group_end + RECORD_HEADER { return OK }
+    let status = free_old(mut e)
+    if status != OK { return fail_with(mut e, status) }
     finish_record(e.group, e.group_end, e.change_end, e.seed, if e.group_end == 0 { FIRST_OF_GROUP } else { 0 }, e.seq, e.time)
     e.group_end = e.change_end
     OK
@@ -196,10 +203,11 @@ pub fn bad_change(mut e: Engine) -> i32 {
 pub fn put(mut e: Engine, t: u32, k: u64, kn: u32, v: u64, vn: u32, time: u64) -> i32 needs { std.Unsafe, C } {
     if t >= TREES || kn == 0 || kn > MAX_KEY || vn > MAX_VALUE { return bad_change(mut e) }
     if e.inside { return change_inside(mut e, t, PUT, k, kn, v, vn) }
-    let ready = prepare(mut e, RECORD_HEADER + CHANGE_HEADER + kn + vn)
+    let ready = prepare(mut e, RECORD_HEADER + CHANGE_HEADER + kn + vn, vn)
     if ready != OK { return ready }
     e.seq += 1
     let status = insert(mut e, t, k, kn, v, vn)
+    if status == OK { status = free_old(mut e) }
     if status != OK { return fail_with(mut e, status) }
     record(mut e, t, PUT, time, k, kn, v, vn)
     OK
@@ -208,7 +216,7 @@ pub fn put(mut e: Engine, t: u32, k: u64, kn: u32, v: u64, vn: u32, time: u64) -
 pub fn del(mut e: Engine, t: u32, k: u64, kn: u32, time: u64) -> i32 needs { std.Unsafe, C } {
     if t >= TREES || kn == 0 || kn > MAX_KEY { return bad_change(mut e) }
     if e.inside { return change_inside(mut e, t, DELETE, k, kn, k, 0) }
-    let ready = prepare(mut e, RECORD_HEADER + CHANGE_HEADER + kn)
+    let ready = prepare(mut e, RECORD_HEADER + CHANGE_HEADER + kn, 0)
     if ready != OK { return ready }
     e.seq += 1
     let status = remove(mut e, t, k, kn)
@@ -216,6 +224,7 @@ pub fn del(mut e: Engine, t: u32, k: u64, kn: u32, time: u64) -> i32 needs { std
         e.seq -= 1
         return NOT_FOUND
     }
+    if status == OK { status = free_old(mut e) }
     if status != OK { return fail_with(mut e, status) }
     record(mut e, t, DELETE, time, k, kn, k, 0)
     OK
@@ -412,6 +421,7 @@ pub fn replay(mut e: Engine) -> i32 needs { std.Unsafe, C } {
             if status != OK { return if status == NOT_FOUND { DAMAGED } else { status } }
             c = change_end(b, c, end)
         }
+        if free_old(mut e) != OK { return e.status }
         i = end
     }
     let from = base + i

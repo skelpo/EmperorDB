@@ -4,7 +4,8 @@ import { type Engine, freeEngine, newEngine, NOT_FOUND, OK, CHANGED } from "../s
 import { find, insert, remove } from "../src/tree.ts"
 import { cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
-import { copyCellOut, pageCount, rowCount, setSeq, treeHeight } from "../src/access.ts"
+import { freeOld } from "../src/long.ts"
+import { copyCellOut, copyValueOut, valueLength, pageCount, rowCount, setSeq, treeHeight } from "../src/access.ts"
 
 const first = Number(process.argv[2] ?? 1), seeds = Number(process.argv[3] ?? 12), steps = Number(process.argv[4] ?? 6000)
 let rng = 0
@@ -13,7 +14,7 @@ function random(n: number): number { // xorshift, the same everywhere
   return (rng >>> 0) % n
 }
 const text = (b: Uint8Array, n: number): string => { let s = ""; for (let i = 0; i < n; i++) s += String.fromCharCode(b[i]); return s }
-const key = new Uint8Array(1024), value = new Uint8Array(4096), row = new Uint8Array(8192)
+const key = new Uint8Array(1024), value = new Uint8Array(262144), long = new Uint8Array(262144), row = new Uint8Array(8192)
 
 // Kinds of keys: short with many repeats, shared long beginnings, any length up to the limit.
 function makeKey(kind: number): number {
@@ -28,11 +29,19 @@ function makeKey(kind: number): number {
   for (let i = 0; i < n; i++) key[i] = i < 2 ? random(256) : (i * 31) & 255
   return n
 }
+const LONG = [4096, 4097, 16352, 16353, 32704, 32705, 60000, 262144] // around the ends of a cell and of the pages of a long value
+let longOnes = 0
 function makeValue(kind: number): number {
-  const n = kind === 0 ? random(8) : random(10) === 0 || kind === 3 ? 4096 - random(3) : random(400)
+  const isLong = random(40) === 0
+  if (isLong) longOnes++
+  const n = isLong ? LONG[random(LONG.length)] : kind === 0 ? random(8) : random(10) === 0 || kind === 3 ? 4096 - random(3) : random(400)
   const b = random(256)
   for (let i = 0; i < n; i++) value[i] = (b + i * 3) & 255
   return n
+}
+function valueAt(e: Engine, at: number): string {
+  const n = valueLength(e, at)
+  return copyValueOut(e, at, long) ? text(long, n) : "not readable"
 }
 function fail(seed: number, step: number, what: string): never {
   console.log(`FAILED seed ${seed} step ${step}: ${what}`)
@@ -60,7 +69,7 @@ for (let seed = first; seed < first + seeds; seed++) {
     }
     if (random(100) < grow) {
       const vn = makeValue(kind)
-      if (insert(e, T, key, kn, value, vn) !== OK) fail(seed, step, "insert")
+      if (insert(e, T, key, kn, value, vn) !== OK || freeOld(e) !== OK) fail(seed, step, "insert")
       model.set(k, text(value, vn))
     } else {
       let gone = k
@@ -73,21 +82,19 @@ for (let seed = first; seed < first + seeds; seed++) {
           for (let i = 0; i < n; i++) key[i] = row[4 + i]
           gone = text(key, n)
           if (!model.has(gone)) fail(seed, step, "a cursor gave a key that is not there")
-          if (remove(e, T, key, n) !== OK) fail(seed, step, "remove")
+          if (remove(e, T, key, n) !== OK || freeOld(e) !== OK) fail(seed, step, "remove")
           if (next(e, c) !== 0 || cursorStatus(c) !== CHANGED) fail(seed, step, "a cursor goes on after a change")
           model.delete(gone)
           continue
         }
       }
-      if (remove(e, T, key, kn) !== (model.has(k) ? OK : NOT_FOUND)) fail(seed, step, "remove of any key")
+      if (remove(e, T, key, kn) !== (model.has(k) ? OK : NOT_FOUND) || freeOld(e) !== OK) fail(seed, step, "remove of any key")
       model.delete(k)
     }
     const probe = makeKey(kind), p = text(key, probe), at = find(e, T, key, probe), want = model.get(p)
     if ((at !== 0) !== (want !== undefined)) fail(seed, step, "find says " + (at !== 0))
     if (at !== 0) {
-      copyCellOut(e, at, row)
-      const n = row[2] | (row[3] << 8)
-      if (n !== want!.length || text(row.subarray(4 + probe), n) !== want) fail(seed, step, "wrong value")
+      if (valueAt(e, at) !== want) fail(seed, step, "wrong value")
     }
     if (pageCount(e) > peak) peak = pageCount(e)
     if (step % (kind === 0 ? 97 : 499) === 0 || step === steps - 1) {
@@ -104,8 +111,8 @@ for (let seed = first; seed < first + seeds; seed++) {
         const at = next(e, c)
         if (at === 0) fail(seed, step, "the scan ends early")
         copyCellOut(e, at, row)
-        const n = row[0] | (row[1] << 8), m = row[2] | (row[3] << 8)
-        if (text(row.subarray(4), n) !== k || text(row.subarray(4 + n), m) !== model.get(k)) fail(seed, step, "the scan gives another row")
+        const n = row[0] | (row[1] << 8)
+        if (text(row.subarray(4), n) !== k || valueAt(e, at) !== model.get(k)) fail(seed, step, "the scan gives another row")
       }
       if (next(e, c) !== 0 || cursorStatus(c) !== OK) fail(seed, step, "the scan goes on after the end")
     }
@@ -113,11 +120,11 @@ for (let seed = first; seed < first + seeds; seed++) {
   }
   for (const k of [...model.keys()]) { // empty it: all its pages are free
     for (let i = 0; i < k.length; i++) key[i] = k.charCodeAt(i)
-    if (remove(e, T, key, k.length) !== OK) fail(seed, steps, "the last removes")
+    if (remove(e, T, key, k.length) !== OK || freeOld(e) !== OK) fail(seed, steps, "the last removes")
   }
   if (treeProblem(e) !== 0 || Number(rowCount(e, T)) !== 0 || treeHeight(e, T) !== 0) fail(seed, steps, `an empty tree of height ${treeHeight(e, T)}, problem ${treeProblem(e)}`)
   if (peak > most) most = peak
   freeCursor(c)
   freeEngine(e)
 }
-console.log(`tree: ${seeds} seeds of ${steps} steps, at most ${most} pages, height ${highest}`)
+console.log(`tree: ${seeds} seeds of ${steps} steps, at most ${most} pages, height ${highest}, ${longOnes} long values`)

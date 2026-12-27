@@ -4,8 +4,10 @@
 import { type i32, type u32 } from "@perryts/native"
 import { be64, r16, r32, w16, w32 } from "./bytes.ts"
 import { Engine, NO_PAGE, NOT_FOUND, OK } from "./engine.ts"
-import { addCell, INNER, LEAF, PAGE, PAGE_HEADER } from "./page.ts"
+import { leaveOld, writeLong } from "./long.ts"
+import { addCell, INNER, LEAF, LONG, LONG_CELL, PAGE, PAGE_HEADER, SIZE } from "./page.ts"
 import { beginOperation, dropPage, fix, newPage, touch } from "./pool.ts"
+import { MAX_INLINE } from "./record.ts"
 
 export const FOUND = 0x10000 // added to a slot by `search` when its key is equal
 const SPARSE = (PAGE - PAGE_HEADER) / 4 // a page with less than this in use looks for a neighbour
@@ -30,7 +32,7 @@ export function compare(a: Uint8Array, ai: u32, an: u32, b: Uint8Array, bi: u32,
 
 /** Where cell `i` of the page at `g` starts in `m`. */
 export function cellAt(m: Uint8Array, g: u32, i: u32): u32 { return g + r16(m, g + PAGE_HEADER + 2 * i) }
-export function cellSize(m: Uint8Array, c: u32): u32 { return 4 + r16(m, c) + r16(m, c + 2) }
+export function cellSize(m: Uint8Array, c: u32): u32 { return 4 + r16(m, c) + (r16(m, c + 2) & SIZE) }
 
 /** The first slot whose key is not below `k`, with FOUND added when it is `k`. */
 export function search(m: Uint8Array, g: u32, k: Uint8Array, kn: u32): u32 {
@@ -127,7 +129,7 @@ function compact(e: Engine, g: u32): void {
 
 /** Puts a cell into a page, if it fits. */
 function insertCell(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): boolean {
-  const m = e.mem!, need: u32 = 6 + kn + vn
+  const m = e.mem!, need: u32 = 6 + kn + (vn & SIZE)
   if (freeBytes(m, g) < need) return false
   if (r16(m, g + 20) < PAGE_HEADER + 2 * r16(m, g + 18) + need) compact(e, g)
   addCell(m, g, at, k, 0, kn, v, 0, vn)
@@ -144,7 +146,7 @@ function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array
   const h = newPage(e, type)
   if (h === 0) return 0
   tmp.set(m.subarray(g, g + PAGE))
-  const total: u32 = PAGE - PAGE_HEADER - freeBytes(tmp, 0) + 6 + kn + vn
+  const total: u32 = PAGE - PAGE_HEADER - freeBytes(tmp, 0) + 6 + kn + (vn & SIZE)
   clearCells(m, g)
   // The left page takes cells until it has half of the bytes. The new cell is number `at` of n + 1.
   let used: u32 = 0, sn: u32 = 0, to = g, first: u32 = 0
@@ -164,7 +166,7 @@ function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array
     }
     if (c === 0) {
       addCell(m, to, i - first, k, 0, kn, v, 0, vn)
-      used += 6 + kn + vn
+      used += 6 + kn + (vn & SIZE)
     } else {
       copyCell(m, to, i - first, tmp, c)
       used += 2 + cellSize(tmp, c)
@@ -176,9 +178,9 @@ function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array
 
 /** Keeps for undo.ts what a key had: the cell at `c`, or nothing when that is 0. */
 function saveOld(e: Engine, t: u32, k: Uint8Array, kn: u32, c: u32): void {
-  const m = e.mem!, b = e.undo!, from = e.undoEnd, vn: u32 = c === 0 ? 0 : r16(m, c + 2), at: u32 = from + kn + vn
+  const m = e.mem!, b = e.undo!, from = e.undoEnd, vn: u32 = c === 0 ? 0 : r16(m, c + 2), size = vn & SIZE, at: u32 = from + kn + size
   b.set(k.subarray(0, kn), from)
-  if (vn > 0) b.set(m.subarray(c + 4 + kn, c + 4 + kn + vn), from + kn)
+  if (size > 0) b.set(m.subarray(c + 4 + kn, c + 4 + kn + size), from + kn)
   w16(b, at, kn)
   w16(b, at + 2, vn)
   w32(b, at + 4, 2 * t + (c === 0 ? 0 : 1))
@@ -194,8 +196,14 @@ function plant(e: Engine, t: u32): boolean {
   return true
 }
 
-/** Puts a key, or replaces its value. The arguments are valid and `seq` is the number of this change. */
+/** Puts a key, or replaces its value. The arguments are valid and `seq` is the number of this change. `freeOld` comes after it. */
 export function insert(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
+  if (vn <= MAX_INLINE) return putCell(e, t, k, kn, v, vn)
+  return writeLong(e, v, vn) ? putCell(e, t, k, kn, e.long!, LONG + LONG_CELL) : e.status
+}
+
+/** The same with what the cell gets: a value, or with LONG in `vn` where it is. */
+export function putCell(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
   beginOperation(e)
   if (e.roots![t] === NO_PAGE && !plant(e, t)) return e.status
   const m = e.mem!, path = e.path!, slot = e.slot!
@@ -208,8 +216,9 @@ export function insert(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array,
   if (at >= FOUND) {
     at -= FOUND
     const c = cellAt(m, g, at)
+    leaveOld(e, c)
     if (r16(m, c + 2) === vn) {
-      m.set(v.subarray(0, vn), c + 4 + kn)
+      m.set(v.subarray(0, vn & SIZE), c + 4 + kn)
       return OK
     }
     removeCell(m, g, at)
@@ -259,7 +268,7 @@ function merge(e: Engine, g: u32, h: u32, parent: u32, right: u32): boolean {
   return true
 }
 
-/** Takes a key out of a tree. */
+/** Takes a key out of a tree. `freeOld` comes after it. */
 export function remove(e: Engine, t: u32, k: Uint8Array, kn: u32): i32 {
   if (e.roots![t] === NO_PAGE) return NOT_FOUND
   beginOperation(e)
@@ -269,6 +278,7 @@ export function remove(e: Engine, t: u32, k: Uint8Array, kn: u32): i32 {
   let at = search(m, g, k, kn)
   if (at < FOUND) return NOT_FOUND
   if (e.saving) saveOld(e, t, k, kn, cellAt(m, g, at - FOUND))
+  leaveOld(e, cellAt(m, g, at - FOUND))
   touch(e, g)
   e.changes![t] = e.changes![t] + 1n
   e.rows![t] = e.rows![t] - 1n

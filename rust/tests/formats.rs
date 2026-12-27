@@ -1,5 +1,5 @@
 //! The formats against the files of golden.py.
-use twin::{bytes::*, journal::*, page::*, record::*};
+use twin::{bytes::*, engine::new_engine, journal::*, page::*, record::*};
 
 fn golden(name: &str) -> Vec<u8> { std::fs::read(format!("{}/../test/golden/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap() }
 fn same(a: &[u8], name: &str) {
@@ -35,6 +35,26 @@ fn pages() -> Vec<u8> {
 }
 #[test]
 fn pages_are_golden() { same(&pages(), "pages") }
+#[test]
+fn a_long_value_is_golden() {
+    let v: Vec<u8> = (0..20000u32).map(|i| (i * 11) as u8).collect();
+    let mut m = vec![0u8; 3 * PAGE as usize];
+    unsafe {
+        let mut e = new_engine(40);
+        e.seq = 9;
+        assert_eq!(twin::tree::insert(&mut e, 0, b"long".as_ptr(), 4, v.as_ptr(), 20000), 0);
+        assert_eq!(e.pages, 4);
+        for p in 1..4 {
+            let g = *e.table.add(p as usize) * PAGE;
+            seal_page(e.mem, g);
+            copy(m.as_mut_ptr(), (p - 1) * PAGE, e.mem, g, PAGE);
+        }
+        let c = twin::tree::find(&mut e, 0, b"long".as_ptr(), 4);
+        let mut out = vec![0u8; 20000];
+        assert!(twin::long::value_size(e.mem, c) == 20000 && twin::long::read_value(&mut e, c, out.as_mut_ptr()) && out == v);
+    }
+    same(&m, "pages-long");
+}
 #[test]
 fn log_is_golden() {
     let mut m = vec![0u8; 4 * BLOCK as usize];

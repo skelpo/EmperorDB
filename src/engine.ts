@@ -2,7 +2,8 @@
 // The state of one open database. All of it belongs to one thread.
 import { alloc, free, u32, type i32, u64, u8 } from "@perryts/native"
 import { journalHeaderSize } from "./journal.ts"
-import { PAGE, TREES } from "./page.ts"
+import { LONG_CELL, PAGE, TREES } from "./page.ts"
+import { MAX_TRANSACTION } from "./record.ts"
 
 export const OK = 0
 export const NOT_FOUND = 1
@@ -14,12 +15,13 @@ export const TOO_SMALL = 6 // the memory cannot hold all changed pages
 export const EXISTS = 7
 export const TOO_LARGE = 8 // a transaction with more than the memory or the log can take at once
 
-// Half of the frames may have changed pages, and one operation needs up to 20 more.
+// One operation changes up to 20 pages, and up to 17 more for a long value.
 export const LEAST_FRAMES = 40
 export const FRAMES_OF_ONE = 20
 export const GROUP = 1 << 20 // most bytes of a group; also the buffer that pages are gathered in
 
 export const MAX_DEPTH = 16
+const MOST_OLD = MAX_TRANSACTION / 8 // more changes than a transaction can have: each takes CHANGE_HEADER bytes and a key
 export const NO_PAGE = 0 // page 0 is the meta page, so no list or tree refers to it
 
 export class Engine {
@@ -49,6 +51,9 @@ export class Engine {
   upper: Uint8Array | null = null // key that a split sends to the parent
   lower: Uint8Array | null = null // the one before it
   child: Uint8Array | null = null // 4 bytes: the page number beside that key
+  long: Uint8Array | null = null // the 12 bytes in the cell of a long value
+  old: Uint32Array | null = null // first and last page of each long value that this record replaced or removed
+  oldCount: u32 = 0
 
   // Log and files
   seq: u64 = 0n // of the last change
@@ -95,6 +100,8 @@ export function newEngine(frames: u32): Engine {
   e.upper = alloc(u8, 1024)
   e.lower = alloc(u8, 1024)
   e.child = alloc(u8, 4)
+  e.long = alloc(u8, LONG_CELL)
+  e.old = alloc(u32, 2 * MOST_OLD)
   e.group = alloc(u8, GROUP)
   e.undo = alloc(u8, GROUP)
   e.list = alloc(u8, journalHeaderSize(frames + 1))
@@ -117,6 +124,8 @@ export function freeEngine(e: Engine): void {
   if (e.upper !== null) free(e.upper)
   if (e.lower !== null) free(e.lower)
   if (e.child !== null) free(e.child)
+  if (e.long !== null) free(e.long)
+  if (e.old !== null) free(e.old)
   if (e.group !== null) free(e.group)
   if (e.undo !== null) free(e.undo)
   if (e.list !== null) free(e.list)

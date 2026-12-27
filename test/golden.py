@@ -13,12 +13,15 @@ def crc32c(data, crc=0):
 
 assert crc32c(b"123456789") == 0xe3069283
 PAGE, BLOCK = 16384, 4096
-META, LEAF, INNER, FREE = 1, 2, 3, 4
+META, LEAF, INNER, FREE, VALUE = 1, 2, 3, 4, 5
 
 def page(number, seq, kind, cells=(), next_free=0, body=b""):
     slots, area, start = b"", b"", PAGE
     for key, value in cells:
-        cell = struct.pack("<HH", len(key), len(value)) + key + value
+        if isinstance(value, tuple): # length, first page, last page
+            cell = struct.pack("<HH", len(key), 0x8000 + 12) + key + struct.pack("<III", *value)
+        else:
+            cell = struct.pack("<HH", len(key), len(value)) + key + value
         start -= len(cell)
         area = cell + area
         slots += struct.pack("<H", start)
@@ -65,7 +68,9 @@ def main(folder):
     head = meta(12, 5, 4, 3, {0: (2, 2, 4), 7: (1, 1, 2**40 + 1), 999: (0xfffffffe, 3, 5)})
     records = [group([record(5, 1, 13, 1700000000000001, 1, b"k", b"v"), record(5, 0, 14, 0, 2, b"gone", b"")]),
                group([record(5, 1, 15, 2**63 + 5, 1, long_key, big)])]
-    files = {"pages": head + leaf + inner + free, "log": log_header(5, 13) + b"".join(records),
+    long_value = bytes(i * 11 & 255 for i in range(20000))
+    long_pages = page(1, 9, VALUE, next_free=2, body=long_value[:16352]) + page(2, 9, VALUE, body=long_value[16352:]) + page(3, 9, LEAF, [(b"long", (20000, 1, 2))])
+    files = {"pages-long": long_pages, "pages": head + leaf + inner + free, "log": log_header(5, 13) + b"".join(records),
              "log-many": log_header(5, 13) + group([transaction(5, 1, 13, 77, [(0, 1, b"k", b"v"), (3, 2, b"gone", b""), (999, 1, long_key, big)]), record(5, 0, 14, 0, 1, b"z", b"")]),
              "journal": journal(12, [head, leaf, free]),
              # 2,045 entries are the first count whose list needs a second header page.

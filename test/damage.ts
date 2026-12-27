@@ -3,7 +3,7 @@ import { BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, IO_ERROR, NOT_FOUND, OK, TO
 import { checkpoint, closeStore, commit, create, del, openStore, put } from "../src/store.ts"
 import { find } from "../src/tree.ts"
 import { beginOperation, fix } from "../src/pool.ts"
-import { durableSeq, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
+import { copyValueOut, valueLength, durableSeq, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
 import { simByte, simCalls, simCrash, simDamage, simPlan, simReset, simSize } from "../src/disk.ts"
 
 let checks = 0, failed = 0
@@ -29,6 +29,7 @@ function reopened(frames = 100): number {
   closeStore(e)
   return s
 }
+function openAndClose(): void { check(reopened() === OK, "open again") }
 // The generation of the first open is 2, so its records are in log-0, file 2.
 const LOG = 2
 
@@ -36,7 +37,7 @@ const LOG = 2
   const e = start(3, 1)
   check(put(e, 0, keyOf(1), 0, value, 1, 0n) === BAD_ARGUMENT, "an empty key")
   check(put(e, 0, new Uint8Array(1025), 1025, value, 1, 0n) === BAD_ARGUMENT, "a key of 1025 bytes")
-  check(put(e, 0, keyOf(1), 3, new Uint8Array(4097), 4097, 0n) === BAD_ARGUMENT, "a value of 4097 bytes")
+  check(put(e, 0, keyOf(1), 3, new Uint8Array(262145), 262145, 0n) === BAD_ARGUMENT, "a value of 262145 bytes")
   check(put(e, 0, new Uint8Array(1024), 1024, value, 4096, 0n) === OK, "the largest row")
   check(del(e, 0, keyOf(9), 3, 0n) === NOT_FOUND && Number(lastSeq(e)) === 4, "a delete of nothing is no change")
   check(find(e, 0, keyOf(2), 3) !== 0 && find(e, 0, keyOf(3), 3) === 0, "find")
@@ -100,6 +101,18 @@ const LOG = 2
     status = storeStatus(d)
   }
   check(status === DAMAGED, "a damaged value in a page")
+  closeStore(d)
+}
+{ // a page of a long value is damaged: the row is found, its value is not given
+  const e = start(0, 1), long = new Uint8Array(40000).fill(6)
+  check(put(e, 0, keyOf(1), 3, long, 40000, 0n) === OK && checkpoint(e) === OK, "a long value")
+  closeStore(e)
+  openAndClose()
+  simDamage(JOURNAL, 20, 1)
+  simDamage(PAGES, 2 * PAGE + 5000, 1) // it was written first, so it has the pages 1 to 3
+  const d = openStore(folder, 100), at = find(d, 0, keyOf(1), 3)
+  check(at !== 0 && valueLength(d, at) === 40000, "its length is there")
+  check(!copyValueOut(d, at, long) && storeStatus(d) === DAMAGED, "a damaged page of a long value")
   closeStore(d)
 }
 { // the log does not grow

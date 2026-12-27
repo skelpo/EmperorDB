@@ -1,18 +1,18 @@
 // Several changes as one, on the simulated disk: fixed cases, then random ones against a model.
 import { BAD_ARGUMENT, CHANGED, DAMAGED, type Engine, IO_ERROR, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { begin, checkpoint, closeStore, commit, create, del, end, openStore, put, undo } from "../src/store.ts"
-import { copyCellOut, durableSeq, lastSeq, rowCount, storeStatus, treeHeight } from "../src/access.ts"
+import { copyCellOut, copyValueOut, pageCount, valueLength, durableSeq, lastSeq, rowCount, storeStatus, treeHeight } from "../src/access.ts"
 import { cursorStatus, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
 import { find } from "../src/tree.ts"
-import { simCrash, simDamage, simPlan, simReset } from "../src/disk.ts"
+import { simByte, simCrash, simDamage, simPlan, simReset } from "../src/disk.ts"
 
 let checks = 0, failed = 0
 function check(ok: boolean, what: string): void {
   checks++
   if (!ok) { failed++; if (failed < 20) console.log("FAILED " + what) }
 }
-const folder = new Uint8Array([100]), value = new Uint8Array(4096), row = new Uint8Array(8192), BLOCK = 4096
+const folder = new Uint8Array([100]), value = new Uint8Array(262145), long = new Uint8Array(262145), row = new Uint8Array(8192), BLOCK = 4096
 const keyOf = (i: number): Uint8Array => new Uint8Array([107, i >> 8, i & 255])
 function start(frames = 200, logSize = 256 * BLOCK): Engine {
   simReset(3)
@@ -20,12 +20,15 @@ function start(frames = 200, logSize = 256 * BLOCK): Engine {
   return openStore(folder, frames)
 }
 function set(e: Engine, i: number, size: number, fill: number): number { value.fill(fill, 0, size); return put(e, 0, keyOf(i), 3, value, size, 0n) }
-/** The size of a value and its first byte, or -1. */
+/** The size of a value and its first byte, or -1; -2 when its bytes are not all the same. */
 function get(e: Engine, i: number): number {
   const at = find(e, 0, keyOf(i), 3)
   if (at === 0) return -1
-  copyCellOut(e, at, row)
-  return (row[2] | (row[3] << 8)) * 256 + row[7]
+  const n = valueLength(e, at)
+  if (n === 0) return 255
+  if (!copyValueOut(e, at, long)) return -3
+  for (let j = 1; j < n; j++) if (long[j] !== long[0]) return -2
+  return n * 256 + long[0]
 }
 
 /** One number for all rows in their order; how they lie in the pages does not count. */
@@ -34,8 +37,13 @@ function digest(e: Engine): number {
   let h = 7
   seek(e, c, 0, keyOf(0), 0)
   for (let at = next(e, c); at !== 0; at = next(e, c)) {
-    const n = copyCellOut(e, at, row)
-    for (let i = 0; i < n; i++) h = Math.imul(h ^ row[i], 16777619)
+    const vn = valueLength(e, at)
+    copyCellOut(e, at, row)
+    const kn = row[0] | (row[1] << 8)
+    for (let i = 4; i < 4 + kn; i++) h = Math.imul(h ^ row[i], 16777619)
+    check(copyValueOut(e, at, long), "a value can be read")
+    h = Math.imul(h ^ vn, 16777619)
+    for (let i = 0; i < vn; i++) h = Math.imul(h ^ long[i], 16777619)
   }
   check(cursorStatus(c) === OK, "all rows can be read")
   return h
@@ -218,6 +226,140 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
   check(commit(e) === IO_ERROR && begin(e, 0n) === IO_ERROR, "no begin after an error")
   closeStore(e)
 }
+{ // long values: every size around an end of a page, after a crash and from the pages
+  const sizes = [4096, 4097, 16352, 16353, 32704, 32705, 100000, 262144]
+  const e = start(400, 1024 * BLOCK)
+  sizes.forEach((n, i) => check(set(e, i, n, i + 1) === OK, "a value of " + n))
+  check(set(e, 99, 262145, 1) === BAD_ARGUMENT, "one that is too long")
+  const right = (f: Engine): boolean => sizes.every((n, i) => get(f, i) === n * 256 + i + 1) && treeProblem(f) === 0
+  check(right(e) && commit(e) === OK, "they are there")
+  simCrash()
+  let f = openStore(folder, 400)
+  check(storeStatus(f) === OK && right(f), "and after a crash")
+  closeStore(f)
+  f = openStore(folder, 40)
+  check(storeStatus(f) === OK && right(f), "and from the pages, in little memory")
+  const c = newCursor() // reading a long value in a scan does not disturb the scan
+  let n = 0
+  seek(f, c, 0, keyOf(0), 0)
+  for (let at = next(f, c); at !== 0; at = next(f, c)) { check(valueLength(f, at) === sizes[n] && copyValueOut(f, at, long) && long[0] === n + 1, "a long value in a scan"); n++ }
+  check(n === sizes.length && cursorStatus(c) === OK, "the scan reaches the end")
+  closeStore(f)
+}
+{ // replaced and deleted: the pages are used again, and only one of them has to be written
+  const e = start(400, 1024 * BLOCK)
+  set(e, 1, 10, 1); set(e, 2, 262144, 2)
+  const pages = pageCount(e)
+  for (let i = 0; i < 100; i++) {
+    check(set(e, 2, i % 3 === 0 ? 20 : 262144 - i, i) === OK, "replace")
+    if (i % 5 === 0) check(del(e, 0, keyOf(2), 3, 0n) === OK, "delete")
+  }
+  check(pageCount(e) <= pages + 17 && treeProblem(e) === 0, `${pageCount(e)} pages after 100 changes, ${pages} before`)
+  set(e, 2, 262144, 5)
+  check(checkpoint(e) === OK && del(e, 0, keyOf(2), 3, 0n) === OK && checkpoint(e) === OK && simByte(1, 16) === 3, `deleting it writes ${simByte(1, 16)} pages: meta, leaf and one more`)
+  closeStore(e)
+}
+{ // taken back: long to long, long to short, short to long, twice in a row, deleted and new
+  const e = start(400, 1024 * BLOCK)
+  for (let i = 0; i < 6; i++) set(e, i, i % 2 === 0 ? 50000 : 100, i + 1)
+  const before = digest(e)
+  let pages = 0
+  for (let round = 0; round < 20; round++) {
+    begin(e, 0n)
+    set(e, 0, 50000, 9); set(e, 0, 60000, 10); set(e, 2, 5, 9); set(e, 1, 70000, 9); set(e, 1, 5, 9); set(e, 7, 30000, 9)
+    check(del(e, 0, keyOf(4), 3, 0n) === OK && set(e, 4, 20000, 8) === OK && del(e, 0, keyOf(0), 3, 0n) === OK, "changes of long values")
+    check(get(e, 4) === 20000 * 256 + 8 && get(e, 0) === -1 && get(e, 7) === 30000 * 256 + 9, "it sees them")
+    check(undo(e) === OK && digest(e) === before && treeProblem(e) === 0, "undo gives them back, and no page is lost")
+    if (round === 0) pages = pageCount(e)
+  }
+  check(pageCount(e) === pages, `${pageCount(e)} pages after 20 rounds, ${pages} after one`)
+  begin(e, 0n)
+  set(e, 0, 50000, 9); set(e, 0, 60000, 10); set(e, 2, 5, 9); del(e, 0, keyOf(4), 3, 0n)
+  check(end(e) === OK && treeProblem(e) === 0 && commit(e) === OK, "the same, kept")
+  const after = digest(e)
+  simCrash()
+  const f = openStore(folder, 400)
+  check(storeStatus(f) === OK && digest(f) === after && treeProblem(f) === 0, "and after a crash")
+  closeStore(f)
+}
+{ // the longest value in the least memory, again and again
+  const e = start(40, 1024 * BLOCK)
+  for (let i = 0; i < 60; i++) {
+    set(e, 100 + i, 3000, 1)
+    check(set(e, i % 4, 262144, i) === OK, "the longest value in 40 frames: " + storeStatus(e))
+  }
+  begin(e, 0n)
+  let s = OK
+  for (let i = 0; i < 4 && s === OK; i++) s = set(e, i, 262144, 77)
+  check(s === TOO_LARGE && end(e) === TOO_LARGE && get(e, 0) === 262144 * 256 + 56 && treeProblem(e) === 0, "four in one transaction are too many")
+  closeStore(e)
+}
+{ // 4,096 bytes are the most that a leaf takes
+  const e = start()
+  check(set(e, 1, 4096, 1) === OK && pageCount(e) === 2 && set(e, 2, 4097, 1) === OK && pageCount(e) === 3, "a page of its own from 4,097 bytes on")
+  closeStore(e)
+}
+{ // little memory, most of it with changed pages, and then a long value is read or written
+  let e = start(400, 1024 * BLOCK)
+  for (let i = 0; i < 300; i++) set(e, i * 10, 3000, 1)
+  for (let i = 0; i < 5; i++) put(e, 10, keyOf(i), 3, value, 3000, 0n) // a full leaf
+  set(e, 5000, 262144, 5)
+  check(checkpoint(e) === OK, "a checkpoint, or the log would need more memory than there is next")
+  closeStore(e)
+  let tight = 0
+  for (let many = 0; many < 24; many++) {
+    for (const reading of [true, false]) {
+      e = openStore(folder, 40) // no page is changed
+      check(begin(e, 0n) === OK, "begin")
+      let s = OK
+      for (let i = 0; i < many && s === OK; i++) s = set(e, i * 130 + 5, 4096, 2) // each splits another leaf
+      if (s === OK) s = put(e, 10, keyOf(9), 3, value, 4096, 0n) // splits a root: three more
+      if (reading) check(get(e, 5000) === 262144 * 256 + 5, `read after ${many} changes: ${storeStatus(e)}`)
+      else if (s === OK) s = set(e, 5000, 262144, 6)
+      if (s === TOO_LARGE) tight++
+      check(undo(e) === OK, `after ${many} changes the engine is fine: ${storeStatus(e)}`)
+      closeStore(e)
+    }
+  }
+  e = openStore(folder, 40)
+  check(tight > 5 && get(e, 5000) === 262144 * 256 + 5 && treeProblem(e) === 0, tight + " times too large")
+  closeStore(e)
+}
+{ // the same for a long value that splits a full leaf below two inner pages
+  const far = (i: number, last: number): Uint8Array => { const k = new Uint8Array(1000).fill(107); k[997] = i >> 8; k[998] = i & 255; k[999] = last; return k }
+  const build = (extra: number): Engine => { // `extra` small rows go into the leaf of number 100
+    const e = start(400, 1024 * BLOCK)
+    for (let i = 0; i < 200; i++) set(e, i * 10, 3000, 1)
+    for (let i = 0; i < 200; i++) put(e, 11, far(i, 0), 1000, value, 3000, 0n)
+    for (let i = 1; i <= extra; i++) put(e, 11, far(100, i), 1000, value, 12, 0n)
+    return e
+  }
+  let full = 0
+  for (let n = 1, pages = pageCount(build(0)); full === 0 && n < 20; n++) if (pageCount(build(n)) > pages) full = n - 1
+  let e = build(full)
+  check(full > 0 && treeHeight(e, 11) === 3 && checkpoint(e) === OK, `a full leaf with ${full} more rows, height ${treeHeight(e, 11)}`)
+  closeStore(e)
+  let tight = 0
+  for (let many = 0; many < 24; many++) {
+    e = openStore(folder, 40)
+    begin(e, 0n)
+    let s = OK
+    for (let i = 0; i < many && s === OK; i++) s = set(e, i * 80, 3000, 2) // changes one page each
+    if (s === OK) s = put(e, 11, far(100, 200), 1000, value, 262144, 0n)
+    if (s === TOO_LARGE) tight++
+    check(undo(e) === OK, `after ${many} changes and a long value: ${storeStatus(e)}`)
+    closeStore(e)
+  }
+  check(tight > 5, tight + " times too large")
+}
+{ // many long values deleted in one transaction, more than memory could hold
+  const e = start(400, 1024 * BLOCK)
+  for (let i = 0; i < 100; i++) check(set(e, i, 100000, i) === OK, "100 of them")
+  check(begin(e, 0n) === OK, "begin")
+  for (let i = 0; i < 100; i++) check(del(e, 0, keyOf(i), 3, 0n) === OK, "delete " + i)
+  check(end(e) === OK && Number(rowCount(e, 0)) === 0 && treeProblem(e) === 0, "all in one")
+  closeStore(e)
+}
 { // random ones against a model, no disk between
   let x = 12345
   const random = (n: number): number => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) % n }
@@ -228,7 +370,7 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
     if (begin(e, 0n) !== OK) { check(false, "begin " + storeStatus(e)); break }
     let refused = false
     for (let j = 0; j < many && !refused; j++) {
-      const k = random(600), size = random(10) === 0 ? random(4097) : 1 + random(120), fill = random(256)
+      const k = random(600), size = random(40) === 0 ? 4097 + random(50000) : random(10) === 0 ? random(4097) : 1 + random(120), fill = random(256)
       const s = random(5) < 2 ? del(e, 0, keyOf(k), 3, 0n) : set(e, k, size, fill)
       refused = s === TOO_LARGE
       if (s === OK) { if (find(e, 0, keyOf(k), 3) === 0) inside.delete(k); else inside.set(k, size * 256 + (size === 0 ? -1 : fill)) }

@@ -9,6 +9,10 @@ export const META = 1
 export const LEAF = 2
 export const INNER = 3
 export const FREE = 4
+export const VALUE = 5 // a part of a long value
+export const LONG = 0x8000 // added to the value length of a cell when the value has pages of its own
+export const LONG_CELL = 12 // what the cell has then
+export const SIZE = 0x7fff // the bytes of the value in the cell itself
 export const TREES = 1000 // as many as the meta page has room for
 export const TREE_LIST = 64 // where they start in it: root (4), height (4), rows (8) each
 const VERSION = 1
@@ -33,13 +37,13 @@ export function pageIsWhole(b: Uint8Array, g: u32, number: u32): boolean {
   return r32(b, g) === pageCrc(b, g) && r32(b, g + 4) === number && b[g + 17] === VERSION
 }
 
-/** Adds a cell at the end of the free space and puts it in slot `at`. The caller knows that it fits. */
+/** Adds a cell at the end of the free space and puts it in slot `at`. The caller knows that it fits. `vn` is as in the cell, with LONG. */
 export function addCell(b: Uint8Array, g: u32, at: u32, k: Uint8Array, ki: u32, kn: u32, v: Uint8Array, vi: u32, vn: u32): void {
-  const n = r16(b, g + 18), cell: u32 = r16(b, g + 20) - (4 + kn + vn), c: u32 = g + cell, slot: u32 = g + PAGE_HEADER + 2 * at
+  const size = vn & SIZE, n = r16(b, g + 18), cell: u32 = r16(b, g + 20) - (4 + kn + size), c: u32 = g + cell, slot: u32 = g + PAGE_HEADER + 2 * at
   w16(b, c, kn)
   w16(b, c + 2, vn)
   b.set(k.subarray(ki, ki + kn), c + 4)
-  b.set(v.subarray(vi, vi + vn), c + 4 + kn)
+  b.set(v.subarray(vi, vi + size), c + 4 + kn)
   b.copyWithin(slot + 2, slot, g + PAGE_HEADER + 2 * n)
   w16(b, slot, cell)
   w16(b, g + 18, n + 1)

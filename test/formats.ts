@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs"
 import { addCell, FREE, initPage, INNER, LEAF, metaIsWhole, PAGE, PAGE_HEADER, pageCrc, pageIsWhole, sealPage, setTree, TREES, writeMeta } from "../src/page.ts"
 import { addChange, BLOCK, DELETE, finishRecord, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "../src/record.ts"
 import { claimedCount, entryCrc, entryPage, initJournal, journalHeaderIsWhole, journalHeaderSize, sealJournal, setEntry } from "../src/journal.ts"
+import { newEngine } from "../src/engine.ts"
+import { insert } from "../src/tree.ts"
+import { copyPageOut, pageCount, setSeq } from "../src/access.ts"
 import { r16, r32, w32, w64 } from "../src/bytes.ts"
 
 let checks = 0, failed = 0
@@ -55,6 +58,17 @@ for (let i = 0; i < PAGE; i += i < 64 ? 1 : 97) {
   check(!pageIsWhole(pages, PAGE, 1), "a page damaged at byte " + i)
   pages[PAGE + i] ^= 1 << (i & 7)
 }
+
+// A value with pages of its own.
+const engine = newEngine(40), longValue = new Uint8Array(20000), three = new Uint8Array(3 * PAGE)
+for (let i = 0; i < 20000; i++) longValue[i] = (i * 11) & 255
+setSeq(engine, 9n)
+check(insert(engine, 0, bytes("long"), 4, longValue, 20000) === 0 && pageCount(engine) === 4, "a long value takes two pages beside the leaf")
+if (pageCount(engine) === 4) for (let p = 0; p < 3; p++) {
+  copyPageOut(engine, p + 1, three.subarray(p * PAGE, (p + 1) * PAGE))
+  sealPage(three, p * PAGE)
+}
+same(three, golden("pages-long"), "pages-long")
 
 // A cell put before others moves their slots.
 const mixed = new Uint8Array(PAGE)
@@ -112,8 +126,8 @@ for (const [at, x, what] of [[4, 3, "an unknown operation"], [6, 0, "an empty ke
   check(recordEnd(many, BLOCK, many.length, seed) === 0, what)
   many[secondChange + at] = old
 }
-for (const [tree, kn, vn, op, good] of [[0, 1, 0, PUT, true], [0, 0, 5, PUT, false], [0, 1024, 4096, PUT, true], [0, 1025, 0, PUT, false], [0, 3, 4097, PUT, false], [0, 3, 0, DELETE, true], [0, 3, 1, DELETE, false], [TREES - 1, 3, 1, PUT, true], [TREES, 3, 1, PUT, false]] as [number, number, number, number, boolean][]) {
-  const one = new Uint8Array(3 * BLOCK), e = addChange(one, RECORD_HEADER, tree, op, new Uint8Array(1025), kn, new Uint8Array(4097), vn)
+for (const [tree, kn, vn, op, good] of [[0, 1, 0, PUT, true], [0, 0, 5, PUT, false], [0, 1024, 4096, PUT, true], [0, 1025, 0, PUT, false], [0, 3, 4097, PUT, true], [0, 1024, 262144, PUT, true], [0, 3, 262145, PUT, false], [0, 3, 0, DELETE, true], [0, 3, 1, DELETE, false], [TREES - 1, 3, 1, PUT, true], [TREES, 3, 1, PUT, false]] as [number, number, number, number, boolean][]) {
+  const one = new Uint8Array(70 * BLOCK), e = addChange(one, RECORD_HEADER, tree, op, new Uint8Array(1025), kn, new Uint8Array(262145), vn)
   finishRecord(one, 0, e, seed, FIRST_OF_GROUP, 1n, 0n)
   check(recordEnd(one, 0, one.length, seed) === (good ? e : 0), `a change of tree ${tree} with a key of ${kn}, a value of ${vn} and operation ${op}`)
 }

@@ -1,14 +1,25 @@
 "use native"
 // What regular files see of an engine: its fields are for native files only.
+import { readValue, valueSize } from "./long.ts"
 import { type i32, type u32, type u64 } from "@perryts/native"
 import { cellSize } from "./tree.ts"
 import { Engine } from "./engine.ts"
+import { PAGE } from "./page.ts"
 
 /** Copies the cell at `at` of `mem`: key length (2), value length (2), key, value. Returns its size. */
 export function copyCellOut(e: Engine, at: u32, out: Uint8Array): u32 {
   const m = e.mem!, size = cellSize(m, at)
   out.set(m.subarray(at, at + size))
   return size
+}
+/** How long the value of the cell at `at` is, wherever it lies. */
+export function valueLength(e: Engine, at: u32): u32 { return valueSize(e.mem!, at) }
+/** Copies the value of the cell at `at`, which is not valid any more afterwards. False after an error. */
+export function copyValueOut(e: Engine, at: u32, out: Uint8Array): boolean { return readValue(e, at, out) }
+/** Copies page `number`, which is in memory. */
+export function copyPageOut(e: Engine, number: u32, out: Uint8Array): void {
+  const g: u32 = e.table![number] * PAGE
+  out.set(e.mem!.subarray(g, g + PAGE))
 }
 export function rowCount(e: Engine, t: u32): u64 { return e.rows![t] }
 export function pageCount(e: Engine): u32 { return e.pages }

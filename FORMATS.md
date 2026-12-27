@@ -10,16 +10,20 @@ Page `n` starts at byte `n * 16384`.
 | 0-3 | crc of bytes 4 to 16,383 |
 | 4-7 | page number |
 | 8-15 | sequence number of the last change |
-| 16 | type: 1 meta, 2 leaf, 3 inner, 4 free |
+| 16 | type: 1 meta, 2 leaf, 3 inner, 4 free, 5 part of a long value |
 | 17 | format version, 1 |
 | 18-19 | slot count |
 | 20-21 | start of the cell area, 16,384 when it is empty |
 | 22-23 | unused bytes inside the cell area |
-| 24-27 | next free page, for type 4; 0 is the end of the list |
+| 24-27 | next page of the free list or of the long value; 0 is the end of the list. In the last page of a value it has no meaning |
 | 28-31 | 0 |
 | 32- | slots of 2 bytes: where the cell starts in the page |
 
 A cell is key length (2), value length (2), key, value. Cells grow down from the end of the page. In an inner page a value is the number of the child (4), and the first key is empty.
+
+A value of 4,097 to 262,144 bytes is long: it has pages of its own. Its cell has 32,780 (0x8000 + 12) as value length, and as value the length (4), the first page (4) and the last page (4). Each page of type 5 has the next 16,352 bytes of the value from byte 32 on, the last one what is left; what comes after that has no meaning.
+
+When a long value goes, its last page gets the first free page as next page, and its first page becomes the first free page. So the free list has pages of type 4 and 5.
 
 Page 0 is the meta page. From byte 32: `ENGPAGES`, checkpoint sequence (8), log generation (8), page count (4), first free page (4). From byte 64 the 1,000 trees, 16 bytes each: root (4), height (4), row count (8). A tree without rows has no page, and zeros here.
 

@@ -88,9 +88,9 @@ export function mixedWork(e: Engine, steps: u32, seed: u32): i32 {
   return OK
 }
 
-/** The same on files: in three trees, with commits and with transactions, some of them taken back. */
+/** The same on files: in three trees, with commits and with transactions, some of them taken back, and with some long values. */
 export function mixedStore(e: Engine, steps: u32, seed: u32): i32 {
-  const k = alloc(u8, 1024), v = alloc(u8, 4096)
+  const k = alloc(u8, 1024), v = alloc(u8, 70000)
   let x: u64 = BigInt(seed)
   for (let i: u32 = 0; i < steps; i++) {
     x = BigInt.asUintN(64, x * FACTOR + STEP)
@@ -98,7 +98,7 @@ export function mixedStore(e: Engine, steps: u32, seed: u32): i32 {
     const kn: u32 = (r & 15) === 0 ? 700 + (r >>> 4) % 325 : 2 + (r >>> 4) % 60
     k.fill(5, 0, kn)
     w16(k, kn - 2, (r >>> 12) % 3000)
-    const vn: u32 = (r & 0xf0000) === 0 ? 3000 + (r >>> 20) % 1097 : (r >>> 20) % 300
+    const vn: u32 = (r & 0xf0000) !== 0 ? (r >>> 20) % 300 : (r >>> 20 & 3) === 0 ? 4097 + (r >>> 4) % 60000 : 3000 + (r >>> 20) % 1097
     const grow: u32 = (((i / 2000) >>> 0) & 1) === 0 ? 12 : 5
     if (((r >>> 8) & 15) < grow) {
       v.fill(i & 255, 0, vn)

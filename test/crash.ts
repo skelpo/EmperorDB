@@ -5,7 +5,7 @@ import { type Engine, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { begin, closeStore, commit, create, del, end, openStore, put, undo } from "../src/store.ts"
 import { cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
-import { checkpointCount, copyCellOut, durableSeq, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
+import { checkpointCount, copyCellOut, copyValueOut, valueLength, durableSeq, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
 import { simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
 
 const first = Number(process.argv[2] ?? 1), seeds = Number(process.argv[3] ?? 60)
@@ -16,7 +16,7 @@ function random(n: number): number {
   return (rng >>> 0) % n
 }
 const folder = new Uint8Array([100])
-const key = new Uint8Array(1024), value = new Uint8Array(4096), row = new Uint8Array(8192)
+const key = new Uint8Array(1024), value = new Uint8Array(262144), long = new Uint8Array(262144), row = new Uint8Array(8192)
 type Change = { tree: number; key: number; size: number; value: number; put: boolean }
 let place = ""
 function fail(what: string): never {
@@ -40,7 +40,7 @@ function before(a: number, b: number): boolean {
 }
 const order: number[] = Array.from({ length: MOST_KEYS }, (_, i) => i).sort((a, b) => a === b ? 0 : before(a, b) ? -1 : 1)
 
-let crashes = 0, inRecovery = 0, failures = 0, checkpoints = 0, lostTail = 0, kept = 0, outgrown = 0, together = 0, undone = 0, refused = 0
+let crashes = 0, inRecovery = 0, failures = 0, checkpoints = 0, lostTail = 0, kept = 0, outgrown = 0, together = 0, undone = 0, refused = 0, longOnes = 0
 /** `history[i]` are the changes of number i + 1. */
 function compare(e: Engine, history: Change[][], seq: number): void {
   const last: (Change | null)[] = new Array(3 * MOST_KEYS).fill(null) // for each tree and key the change it has its value from
@@ -63,11 +63,12 @@ function compare(e: Engine, history: Change[][], seq: number): void {
       const at = next(e, cursor)
       if (at === 0) fail("a row is missing at sequence " + seq)
       copyCellOut(e, at, row)
-      const n = row[0] | (row[1] << 8), m = row[2] | (row[3] << 8)
+      const n = row[0] | (row[1] << 8), m = valueLength(e, at)
       if (n !== keyOf(k)) fail("a key of another size at sequence " + seq)
       for (let i = 0; i < n; i++) if (row[4 + i] !== key[i]) fail("another key at sequence " + seq)
       if (m !== c.size) fail("a value of another size at sequence " + seq)
-      for (let i = 0; i < m; i++) if (row[4 + n + i] !== ((c.value + i) & 255)) fail("another value at sequence " + seq)
+      if (!copyValueOut(e, at, long)) fail("a value cannot be read at sequence " + seq)
+      for (let i = 0; i < m; i++) if (long[i] !== ((c.value + i) & 255)) fail("another value at sequence " + seq)
     }
     const extra = next(e, cursor)
     if (extra !== 0 || cursorStatus(cursor) !== OK) fail(`after the last row there is ${extra}, status ${cursorStatus(cursor)}`)
@@ -105,10 +106,11 @@ for (let seed = first; seed < first + seeds; seed++) {
       if (status !== OK) break
       history.push(made) // from here on it may be there after a crash
       for (let j = 0; j < Math.max(many, 1) && status === OK; j++) {
-        const c: Change = { tree: random(3), key: random(keys), size: random(large) === 0 ? random(4097) : random(200), value: random(256), put: random(10) < 6 }
+        const c: Change = { tree: random(3), key: random(keys), size: random(30) === 0 ? 4097 + random(random(6) === 0 ? 258048 : 40000) : random(large) === 0 ? random(4097) : random(200), value: random(256), put: random(10) < 6 }
         const n = keyOf(c.key)
         if (c.put) {
           valueOf(c)
+          if (c.size > 4096) longOnes++
           made.push(c) // a change on its own can reach the disk before `put` returns an error
           status = put(e, USED[c.tree], key, n, value, c.size, 5n)
           if (status !== OK && many > 0) made.pop()
@@ -177,6 +179,6 @@ function storeStatusAfter(): number {
 }
 console.log(`crash: ${seeds} seeds, ${crashes} crashes (${failures} after a failed call, ${inRecovery} more in recovery), ` +
   `${checkpoints} checkpoints, ${kept} times all changes were there and ${lostTail} times some unconfirmed were gone, ${outgrown} times the memory was too small for all pages, ` +
-  `${together} transactions of several changes, ${undone} taken back, ${refused} too large`)
+  `${together} transactions of several changes, ${undone} taken back, ${refused} too large, ${longOnes} long values`)
 // A test that never reaches the hard cases proves nothing.
-if (seeds >= 40 && (inRecovery < 20 || checkpoints < seeds || lostTail < 20 || kept < 20 || outgrown < 20 || together < 1000 || undone < 200)) fail("the hard cases are missing")
+if (seeds >= 40 && (inRecovery < 20 || checkpoints < seeds || lostTail < 20 || kept < 20 || outgrown < 20 || together < 1000 || undone < 200 || longOnes < 500)) fail("the hard cases are missing")

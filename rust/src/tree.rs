@@ -1,5 +1,5 @@
 //! The B+ tree, as src/tree.ts.
-use crate::{bytes::*, engine::*, page::*, pool::*};
+use crate::{bytes::*, engine::*, long::*, page::*, pool::*, record::MAX_INLINE};
 
 pub const FOUND: u32 = 0x10000;
 const SPARSE: u32 = (PAGE - PAGE_HEADER) / 4;
@@ -20,7 +20,7 @@ pub unsafe fn compare(a: *const u8, ai: u32, an: u32, b: *const u8, bi: u32, bn:
     an as i32 - bn as i32
 }
 pub unsafe fn cell_at(m: *const u8, g: u32, i: u32) -> u32 { g + r16(m, g + PAGE_HEADER + 2 * i) }
-pub unsafe fn cell_size(m: *const u8, c: u32) -> u32 { 4 + r16(m, c) + r16(m, c + 2) }
+pub unsafe fn cell_size(m: *const u8, c: u32) -> u32 { 4 + r16(m, c) + (r16(m, c + 2) & SIZE) }
 
 pub unsafe fn search(m: *const u8, g: u32, k: *const u8, kn: u32) -> u32 {
     let (mut lo, mut hi) = (0, r16(m, g + 18));
@@ -98,7 +98,7 @@ unsafe fn compact(e: &mut Engine, g: u32) {
     for i in 0..n { copy_cell(m, g, i, tmp, cell_at(tmp, 0, i)) }
 }
 unsafe fn insert_cell(e: &mut Engine, g: u32, i: u32, k: *const u8, kn: u32, v: *const u8, vn: u32) -> bool {
-    let (m, need) = (e.mem, 6 + kn + vn);
+    let (m, need) = (e.mem, 6 + kn + (vn & SIZE));
     if free_bytes(m, g) < need { return false }
     if r16(m, g + 20) < PAGE_HEADER + 2 * r16(m, g + 18) + need { compact(e, g) }
     add_cell(m, g, i, k, 0, kn, v, 0, vn);
@@ -110,7 +110,7 @@ unsafe fn split(e: &mut Engine, g: u32, new: u32, k: *const u8, kn: u32, v: *con
     let h = new_page(e, kind);
     if h == 0 { return 0 }
     copy(tmp, 0, m, g, PAGE);
-    let total = PAGE - PAGE_HEADER - free_bytes(tmp, 0) + 6 + kn + vn;
+    let total = PAGE - PAGE_HEADER - free_bytes(tmp, 0) + 6 + kn + (vn & SIZE);
     clear_cells(m, g);
     let (mut used, mut sn, mut to, mut first) = (0, 0, g, 0);
     for i in 0..=n {
@@ -127,7 +127,7 @@ unsafe fn split(e: &mut Engine, g: u32, new: u32, k: *const u8, kn: u32, v: *con
         }
         if c == 0 {
             add_cell(m, to, i - first, k, 0, kn, v, 0, vn);
-            used += 6 + kn + vn;
+            used += 6 + kn + (vn & SIZE);
         } else {
             copy_cell(m, to, i - first, tmp, c);
             used += 2 + cell_size(tmp, c);
@@ -139,9 +139,10 @@ unsafe fn split(e: &mut Engine, g: u32, new: u32, k: *const u8, kn: u32, v: *con
 unsafe fn save_old(e: &mut Engine, t: u32, k: *const u8, kn: u32, c: u32) {
     let (m, b, from) = (e.mem, e.undo, e.undo_end);
     let vn = if c == 0 { 0 } else { r16(m, c + 2) };
-    let i = from + kn + vn;
+    let size = vn & SIZE;
+    let i = from + kn + size;
     copy(b, from, k, 0, kn);
-    if vn > 0 { copy(b, from + kn, m, c + 4 + kn, vn) }
+    if size > 0 { copy(b, from + kn, m, c + 4 + kn, size) }
     w16(b, i, kn);
     w16(b, i + 2, vn);
     w32(b, i + 4, 2 * t + if c == 0 { 0 } else { 1 });
@@ -155,6 +156,10 @@ unsafe fn plant(e: &mut Engine, t: u32) -> bool {
     true
 }
 pub unsafe fn insert(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8, vn: u32) -> i32 {
+    if vn <= MAX_INLINE { return put_cell(e, t, k, kn, v, vn) }
+    if write_long(e, v, vn) { put_cell(e, t, k, kn, e.long, LONG + LONG_CELL) } else { e.status }
+}
+pub unsafe fn put_cell(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8, vn: u32) -> i32 {
     begin_operation(e);
     if *e.root(t) == NO_PAGE && !plant(e, t) { return e.status }
     let (m, path, slot, child) = (e.mem, e.path, e.slot, e.child);
@@ -167,8 +172,9 @@ pub unsafe fn insert(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8
     if i >= FOUND {
         i -= FOUND;
         let c = cell_at(m, g, i);
+        leave_old(e, c);
         if r16(m, c + 2) == vn {
-            copy(m, c + 4 + kn, v, 0, vn);
+            copy(m, c + 4 + kn, v, 0, vn & SIZE);
             return OK;
         }
         remove_cell(m, g, i);
@@ -223,6 +229,7 @@ pub unsafe fn remove(e: &mut Engine, t: u32, k: *const u8, kn: u32) -> i32 {
     let i = search(m, g, k, kn);
     if i < FOUND { return NOT_FOUND }
     if e.saving { save_old(e, t, k, kn, cell_at(m, g, i - FOUND)) }
+    leave_old(e, cell_at(m, g, i - FOUND));
     touch(e, g);
     *e.change_count(t) += 1;
     *e.row_count(t) -= 1;

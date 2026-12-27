@@ -41,6 +41,9 @@ pub struct Engine {
     upper: u64
     lower: u64
     child: u64
+    long: u64
+    old: u64
+    old_count: u32 = 0
 
     seq: u64 = 0
     status: i32 = 0
@@ -85,6 +88,8 @@ pub fn new_engine(frames: u32) -> Engine needs { std.Unsafe, C } {
         upper: array(1024, 1)
         lower: array(1024, 1)
         child: array(4, 1)
+        long: array(LONG_CELL, 1)
+        old: array(2 * (MAX_TRANSACTION / 8), 4)
         group: array(GROUP, 1)
         undo: array(GROUP, 1)
         list: array(journal_header_size(frames + 1), 1)
@@ -92,7 +97,7 @@ pub fn new_engine(frames: u32) -> Engine needs { std.Unsafe, C } {
 }
 @overflow(wrap)
 pub fn free_engine(e: Engine) needs { std.Unsafe, C } {
-    for p in [e.mem, e.tmp, e.table, e.owner, e.stamp, e.dirty, e.roots, e.heights, e.rows, e.changes, e.path, e.slot, e.upper, e.lower, e.child, e.group, e.undo, e.list] {
+    for p in [e.mem, e.tmp, e.table, e.owner, e.stamp, e.dirty, e.roots, e.heights, e.rows, e.changes, e.path, e.slot, e.upper, e.lower, e.child, e.long, e.old, e.group, e.undo, e.list] {
         C.free(p)
     }
 }

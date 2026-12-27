@@ -6,6 +6,7 @@ pub mod disk;
 pub mod engine;
 pub mod file;
 pub mod journal;
+pub mod long;
 pub mod page;
 pub mod pool;
 pub mod record;

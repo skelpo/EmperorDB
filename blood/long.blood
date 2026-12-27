@@ -1,0 +1,79 @@
+/// Values that are too long for a cell, as src/long.ts.
+namespace twin
+
+pub const IN_PAGE: u32 = PAGE - PAGE_HEADER
+
+@overflow(wrap)
+pub fn pages_of(vn: u32) -> u32 { (vn + IN_PAGE - 1) / IN_PAGE }
+@overflow(wrap)
+pub fn value_size(m: u64, c: u32) -> u32 needs { std.Unsafe, C } {
+    let vn = r16(m, c + 2)
+    if vn < LONG { vn } else { r32(m, c + 4 + r16(m, c)) }
+}
+@overflow(wrap)
+pub fn read_value(mut e: Engine, c: u32, out: u64) -> bool needs { std.Unsafe, C } {
+    let m = e.mem
+    let vn = r16(m, c + 2)
+    let v = c + 4 + r16(m, c)
+    if vn < LONG {
+        copy(out, 0, m, v, vn)
+        return true
+    }
+    let size = r32(m, v)
+    let page = r32(m, v + 4)
+    let i: u32 = 0
+    while i < size {
+        begin_operation(mut e)
+        let g = fix(mut e, page)
+        if g == 0 { return false }
+        copy(out, i, m, g + PAGE_HEADER, if size - i < IN_PAGE { size - i } else { IN_PAGE })
+        page = r32(m, g + 24)
+        i += IN_PAGE
+    }
+    true
+}
+@overflow(wrap)
+pub fn write_long(mut e: Engine, v: u64, vn: u32) -> bool needs { std.Unsafe, C } {
+    let m = e.mem
+    let long = e.long
+    let last: u32 = 0
+    let i: u32 = 0
+    w32(long, 0, vn)
+    while i < vn {
+        let g = new_page(mut e, VALUE)
+        if g == 0 { return false }
+        let number = r32(m, g + 4)
+        if last == 0 { w32(long, 4, number) } else { w32(m, last + 24, number) }
+        copy(m, g + PAGE_HEADER, v, i, if vn - i < IN_PAGE { vn - i } else { IN_PAGE })
+        last = g
+        i += IN_PAGE
+    }
+    w32(long, 8, r32(m, last + 4))
+    true
+}
+@overflow(wrap)
+pub fn leave_old(mut e: Engine, c: u32) needs { std.Unsafe, C } {
+    let m = e.mem
+    if r16(m, c + 2) >= LONG {
+        let v = c + 4 + r16(m, c)
+        let n = e.old_count
+        set32(e.old, 2 * n, r32(m, v + 4))
+        set32(e.old, 2 * n + 1, r32(m, v + 8))
+        e.old_count = n + 1
+    }
+}
+@overflow(wrap)
+pub fn free_old(mut e: Engine) -> i32 needs { std.Unsafe, C } {
+    let i: u32 = 0
+    while i < e.old_count {
+        begin_operation(mut e)
+        let g = fix(mut e, get32(e.old, 2 * i + 1))
+        if g == 0 { return e.status }
+        w32(e.mem, g + 24, e.free_page)
+        touch(mut e, g)
+        e.free_page = get32(e.old, 2 * i)
+        i += 1
+    }
+    e.old_count = 0
+    OK
+}

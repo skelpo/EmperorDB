@@ -73,7 +73,7 @@ pub unsafe fn mixed_work(e: &mut Engine, steps: u32, seed: u32) -> i32 {
 }
 /// The same on files: in three trees, with commits and with transactions, some of them taken back.
 pub unsafe fn mixed_store(e: &mut Engine, steps: u32, seed: u32) -> i32 {
-    let (k, v) = (array::<u8>(1024), array::<u8>(4096));
+    let (k, v) = (array::<u8>(1024), array::<u8>(70000));
     let mut x = seed as u64;
     for i in 0..steps {
         x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -82,7 +82,7 @@ pub unsafe fn mixed_store(e: &mut Engine, steps: u32, seed: u32) -> i32 {
         let kn = if r & 15 == 0 { 700 + (r >> 4) % 325 } else { 2 + (r >> 4) % 60 };
         fill(k, 5, 0, kn);
         w16(k, kn - 2, (r >> 12) % 3000);
-        let vn = if r & 0xf0000 == 0 { 3000 + (r >> 20) % 1097 } else { (r >> 20) % 300 };
+        let vn = if r & 0xf0000 != 0 { (r >> 20) % 300 } else if (r >> 20) & 3 == 0 { 4097 + (r >> 4) % 60000 } else { 3000 + (r >> 20) % 1097 };
         let grow = if (i / 2000) & 1 == 0 { 12 } else { 5 };
         if (r >> 8) & 15 < grow {
             fill(v, i as u8, 0, vn);
@@ -103,7 +103,7 @@ pub unsafe fn mixed_store(e: &mut Engine, steps: u32, seed: u32) -> i32 {
         }
     }
     free_array(k, 1024);
-    free_array(v, 4096);
+    free_array(v, 70000);
     let status = if e.inside { end(e) } else { OK };
     if status == TOO_LARGE { OK } else { status }
 }

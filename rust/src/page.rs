@@ -7,6 +7,10 @@ pub const META: u8 = 1;
 pub const LEAF: u8 = 2;
 pub const INNER: u8 = 3;
 pub const FREE: u8 = 4;
+pub const VALUE: u8 = 5;
+pub const LONG: u32 = 0x8000;
+pub const LONG_CELL: u32 = 12;
+pub const SIZE: u32 = 0x7fff;
 pub const TREES: u32 = 1000;
 pub const TREE_LIST: u32 = 64;
 const VERSION: u8 = 1;
@@ -26,13 +30,13 @@ pub unsafe fn page_is_whole(b: *const u8, g: u32, number: u32) -> bool {
 }
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn add_cell(b: *mut u8, g: u32, slot_at: u32, k: *const u8, ki: u32, kn: u32, v: *const u8, vi: u32, vn: u32) {
-    let n = r16(b, g + 18);
-    let cell = r16(b, g + 20) - (4 + kn + vn);
+    let (size, n) = (vn & SIZE, r16(b, g + 18));
+    let cell = r16(b, g + 20) - (4 + kn + size);
     let (c, slot) = (g + cell, g + PAGE_HEADER + 2 * slot_at);
     w16(b, c, kn);
     w16(b, c + 2, vn);
     copy(b, c + 4, k, ki, kn);
-    copy(b, c + 4 + kn, v, vi, vn);
+    copy(b, c + 4 + kn, v, vi, size);
     copy(b, slot + 2, b, slot, 2 * (n - slot_at));
     w16(b, slot, cell);
     w16(b, g + 18, n + 1);
