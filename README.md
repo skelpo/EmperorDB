@@ -19,3 +19,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     node test/plant.ts                                               # plants mistakes; the tests must catch each
 
 These run in Node. `mini.sh` compiles them with Perry on another Mac, compares the files of both engines, and kills a writing process again and again (`test/kill.ts`).
+
+## Licence
+
+MIT, see `LICENSE`.

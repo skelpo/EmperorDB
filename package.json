@@ -1,6 +1,7 @@
 {
   "name": "emperordb",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "golden": "python3 test/golden.py test/golden",
