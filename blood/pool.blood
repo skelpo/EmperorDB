@@ -8,11 +8,16 @@ pub fn begin_operation(mut e: Engine) needs { std.Unsafe, C } {
 }
 @inline(always)
 @overflow(wrap)
-pub fn fix(mut e: Engine, number: u32) -> u32 needs { std.Unsafe, C } {
+pub fn fixed(mut e: Engine, number: u32) -> u32 needs { std.Unsafe, C } {
     let frame = get32(e.table, number)
-    if frame == 0 { return load(mut e, number) }
     set32(e.stamp, frame, e.operation)
     frame * PAGE
+}
+@inline(always)
+@overflow(wrap)
+pub fn fix(mut e: Engine, number: u32) -> u32 needs { std.Unsafe, C } {
+    let g = fixed(mut e, number)
+    if g != 0 { g } else { load(mut e, number) }
 }
 @overflow(wrap)
 pub fn load(mut e: Engine, number: u32) -> u32 needs { std.Unsafe, C } {

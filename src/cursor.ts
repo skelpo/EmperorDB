@@ -3,16 +3,20 @@
 import { alloc, free, type i32, u32, type u64 } from "@perryts/native"
 import { r16 } from "./bytes.ts"
 import { CHANGED, Engine, MAX_DEPTH, NO_PAGE, OK } from "./engine.ts"
-import { beginOperation, fix } from "./pool.ts"
+import { beginOperation, fix, fixed } from "./pool.ts"
 import { cellAt, childPage, childSlot, FOUND, search } from "./tree.ts"
 
+const EMPTY = -1 // the status of a cursor on a tree without rows
+
 export class Cursor {
-  path: Uint32Array | null = null // page numbers from the root, the leaf last
-  slot: Uint32Array | null = null // the child taken in each, and the next row of the leaf
+  path: Uint32Array | null = null // the inner pages from the root to the leaf
+  slot: Uint32Array | null = null // the child taken in each
+  inner: u32 = 0 // how many
+  page: u32 = NO_PAGE // the leaf, or NO_PAGE when the cursor has stopped
+  row: u32 = 0 // the next one in it
   tree: u32 = 0
-  leaf: u32 = 0 // index of the leaf in both
   changes: u64 = 0n
-  status: i32 = OK // why `next` gave 0; OK at the end of the rows
+  status: i32 = EMPTY // why `next` gave 0; OK at the end of the rows
 }
 
 export function newCursor(): Cursor {
@@ -27,81 +31,99 @@ export function freeCursor(c: Cursor): void {
   free(c)
 }
 
-const EMPTY = -1 // the status of a cursor on a tree without rows
-
 /** Goes to the first row of tree `t` whose key is not below `k`; `kn` 0 is the first row of all. */
 export function seek(e: Engine, c: Cursor, t: u32, k: Uint8Array, kn: u32): void {
   beginOperation(e)
-  const m = e.mem!, path = c.path!, slot = c.slot!, leaf: u32 = e.heights![t] - 1
+  const m = e.mem!, height = e.heights![t]
   c.tree = t
-  c.leaf = leaf
   c.changes = e.changes![t]
-  c.status = OK
   let number = e.roots![t]
   if (number === NO_PAGE) {
-    c.status = EMPTY
+    stop(c, EMPTY)
     return
   }
-  for (let depth: u32 = 0; depth <= leaf; depth++) {
+  c.status = OK
+  c.inner = height - 1
+  for (let depth: u32 = 0; depth < height - 1; depth++) {
     const g = fix(e, number)
     if (g === 0) {
-      c.status = e.status
+      stop(c, e.status)
       return
     }
-    path[depth] = number
-    if (depth === leaf) {
-      const at = kn === 0 ? 0 : search(m, g, k, kn)
-      slot[depth] = at >= FOUND ? at - FOUND : at
-    } else {
-      const i = kn === 0 ? 0 : childSlot(m, g, k, kn)
-      slot[depth] = i
-      number = childPage(m, g, i)
-    }
+    const i = kn === 0 ? 0 : childSlot(m, g, k, kn)
+    c.path![depth] = number
+    c.slot![depth] = i
+    number = childPage(m, g, i)
   }
+  const g = fix(e, number)
+  if (g === 0) {
+    stop(c, e.status)
+    return
+  }
+  const at = kn === 0 ? 0 : search(m, g, k, kn)
+  c.page = number
+  c.row = at >= FOUND ? at - FOUND : at
+}
+function stop(c: Cursor, status: i32): void {
+  c.status = status
+  c.page = NO_PAGE
 }
 
 /** Where the cell of the next row starts in `mem`, until the next call of the engine. 0 at the end; see `status`. */
 export function next(e: Engine, c: Cursor): u32 {
+  // The usual case alone, so that it is small enough to become part of a loop. A page that is not in memory, and
+  // NO_PAGE, is at 0, where there are never any rows.
+  if (c.changes === e.changes![c.tree]) {
+    const g = fixed(e, c.page), at = c.row
+    if (at < r16(e.mem!, g + 18)) {
+      c.row = at + 1
+      return cellAt(e.mem!, g, at)
+    }
+  }
+  return nextOfAny(e, c)
+}
+
+/** `next` in every case: a row, the end, another leaf, a page to be read, a cursor that has stopped. */
+function nextOfAny(e: Engine, c: Cursor): u32 {
   if (c.status !== OK && c.status !== EMPTY) return 0
   if (c.changes !== e.changes![c.tree]) {
-    c.status = CHANGED
+    stop(c, CHANGED)
     return 0
   }
   if (c.status === EMPTY) return 0
-  const m = e.mem!, leaf = c.leaf
-  while (true) {
-    const g = fix(e, c.path![leaf])
+  do {
+    const g = fix(e, c.page), at = c.row
     if (g === 0) break
-    const at = c.slot![leaf]
-    if (at < r16(m, g + 18)) {
-      c.slot![leaf] = at + 1
-      return cellAt(m, g, at)
+    if (at < r16(e.mem!, g + 18)) {
+      c.row = at + 1
+      return cellAt(e.mem!, g, at)
     }
-    if (!nextLeaf(e, c)) break
-  }
-  c.status = e.status
+  } while (nextLeaf(e, c))
+  if (e.status !== OK) stop(c, e.status)
   return 0
 }
 
 function nextLeaf(e: Engine, c: Cursor): boolean {
   beginOperation(e)
   const m = e.mem!, path = c.path!, slot = c.slot!
-  let depth = c.leaf
+  let depth = c.inner
   while (depth > 0) {
     depth--
     let g = fix(e, path[depth])
     if (g === 0) return false
     if (slot[depth] + 1 >= r16(m, g + 18)) continue
     slot[depth] = slot[depth] + 1
-    while (depth < c.leaf) {
-      const number = childPage(m, g, slot[depth])
-      depth++
-      path[depth] = number
-      slot[depth] = 0
-      if (depth === c.leaf) return true
+    let number = childPage(m, g, slot[depth])
+    while (++depth < c.inner) {
       g = fix(e, number)
       if (g === 0) return false
+      path[depth] = number
+      slot[depth] = 0
+      number = childPage(m, g, 0)
     }
+    c.page = number
+    c.row = 0
+    return true
   }
   return false
 }

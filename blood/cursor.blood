@@ -3,7 +3,7 @@ namespace twin
 
 pub const EMPTY: i32 = -1
 
-pub struct Cursor { path: u64, slot: u64, tree: u32 = 0, leaf: u32 = 0, changes: u64 = 0, status: i32 = 0 }
+pub struct Cursor { path: u64, slot: u64, inner: u32 = 0, page: u32 = 0, row: u32 = 0, tree: u32 = 0, changes: u64 = 0, status: i32 = -1 }
 
 @overflow(wrap)
 pub fn new_cursor() -> Cursor needs { std.Unsafe, C } { Cursor { path: array(MAX_DEPTH, 4), slot: array(MAX_DEPTH, 4) } }
@@ -12,65 +12,84 @@ pub fn new_cursor() -> Cursor needs { std.Unsafe, C } { Cursor { path: array(MAX
 pub fn seek(mut e: Engine, mut c: Cursor, t: u32, k: u64, kn: u32) needs { std.Unsafe, C } {
     begin_operation(mut e)
     let m = e.mem
-    let leaf = get32(e.heights, t) - 1
+    let height = get32(e.heights, t)
     c.tree = t
-    c.leaf = leaf
     c.changes = get64(e.changes, t)
-    c.status = OK
     let number = get32(e.roots, t)
     if number == NO_PAGE {
-        c.status = EMPTY
+        stop(mut c, EMPTY)
         return
     }
+    c.status = OK
+    c.inner = height - 1
     let depth: u32 = 0
-    while depth <= leaf {
+    while depth < height - 1 {
         let g = fix(mut e, number)
         if g == 0 {
-            c.status = e.status
+            stop(mut c, e.status)
             return
         }
+        let i: u32 = if kn == 0 { 0 } else { child_slot(m, g, k, kn) }
         set32(c.path, depth, number)
-        if depth == leaf {
-            let i: u32 = if kn == 0 { 0 } else { search(m, g, k, kn) }
-            set32(c.slot, depth, if i >= FOUND { i - FOUND } else { i })
-        } else {
-            let i: u32 = if kn == 0 { 0 } else { child_slot(m, g, k, kn) }
-            set32(c.slot, depth, i)
-            number = child_page(m, g, i)
-        }
+        set32(c.slot, depth, i)
+        number = child_page(m, g, i)
         depth += 1
     }
+    let g = fix(mut e, number)
+    if g == 0 {
+        stop(mut c, e.status)
+        return
+    }
+    let i: u32 = if kn == 0 { 0 } else { search(m, g, k, kn) }
+    c.page = number
+    c.row = if i >= FOUND { i - FOUND } else { i }
 }
+pub fn stop(mut c: Cursor, status: i32) {
+    c.status = status
+    c.page = NO_PAGE
+}
+@inline(always)
 @overflow(wrap)
 pub fn next(mut e: Engine, mut c: Cursor) -> u32 needs { std.Unsafe, C } {
+    if c.changes == get64(e.changes, c.tree) {
+        let g = fixed(mut e, c.page)
+        let i = c.row
+        if i < r16(e.mem, g + 18) {
+            c.row = i + 1
+            return cell_at(e.mem, g, i)
+        }
+    }
+    next_of_any(mut e, mut c)
+}
+@inline(never)
+@overflow(wrap)
+pub fn next_of_any(mut e: Engine, mut c: Cursor) -> u32 needs { std.Unsafe, C } {
     if c.status != OK && c.status != EMPTY { return 0 }
     if c.changes != get64(e.changes, c.tree) {
-        c.status = CHANGED
+        stop(mut c, CHANGED)
         return 0
     }
     if c.status == EMPTY { return 0 }
-    let m = e.mem
-    let leaf = c.leaf
     while true {
-        let g = fix(mut e, get32(c.path, leaf))
+        let g = fix(mut e, c.page)
         if g == 0 { break }
-        let i = get32(c.slot, leaf)
-        if i < r16(m, g + 18) {
-            set32(c.slot, leaf, i + 1)
-            return cell_at(m, g, i)
+        let i = c.row
+        if i < r16(e.mem, g + 18) {
+            c.row = i + 1
+            return cell_at(e.mem, g, i)
         }
-        if !next_leaf(mut e, c) { break }
+        if !next_leaf(mut e, mut c) { break }
     }
-    c.status = e.status
+    if e.status != OK { stop(mut c, e.status) }
     0
 }
 @overflow(wrap)
-pub fn next_leaf(mut e: Engine, c: Cursor) -> bool needs { std.Unsafe, C } {
+pub fn next_leaf(mut e: Engine, mut c: Cursor) -> bool needs { std.Unsafe, C } {
     begin_operation(mut e)
     let m = e.mem
     let path = c.path
     let slot = c.slot
-    let depth = c.leaf
+    let depth = c.inner
     while depth > 0 {
         depth -= 1
         let g = fix(mut e, get32(path, depth))
@@ -78,15 +97,19 @@ pub fn next_leaf(mut e: Engine, c: Cursor) -> bool needs { std.Unsafe, C } {
         let s = get32(slot, depth) + 1
         if s >= r16(m, g + 18) { continue }
         set32(slot, depth, s)
-        while depth < c.leaf {
-            let number = child_page(m, g, get32(slot, depth))
-            depth += 1
-            set32(path, depth, number)
-            set32(slot, depth, 0)
-            if depth == c.leaf { return true }
+        let number = child_page(m, g, s)
+        depth += 1
+        while depth < c.inner {
             g = fix(mut e, number)
             if g == 0 { return false }
+            set32(path, depth, number)
+            set32(slot, depth, 0)
+            number = child_page(m, g, 0)
+            depth += 1
         }
+        c.page = number
+        c.row = 0
+        return true
     }
     false
 }

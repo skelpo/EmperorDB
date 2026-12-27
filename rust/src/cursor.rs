@@ -1,66 +1,78 @@
 //! Reading rows in the order of their keys, as src/cursor.ts.
 use crate::{bytes::*, engine::*, pool::*, tree::*};
 
-pub struct Cursor { path: [u32; MAX_DEPTH as usize], slot: [u32; MAX_DEPTH as usize], tree: u32, leaf: u32, changes: u64, pub status: i32 }
+pub struct Cursor {
+    path: [u32; MAX_DEPTH as usize], slot: [u32; MAX_DEPTH as usize],
+    inner: u32, page: u32, row: u32, tree: u32, changes: u64, pub status: i32,
+}
 
-pub fn new_cursor() -> Box<Cursor> { Box::new(Cursor { path: [0; 16], slot: [0; 16], tree: 0, leaf: 0, changes: 0, status: OK }) }
+pub fn new_cursor() -> Box<Cursor> {
+    Box::new(Cursor { path: [0; 16], slot: [0; 16], inner: 0, page: NO_PAGE, row: 0, tree: 0, changes: 0, status: EMPTY })
+}
 
 const EMPTY: i32 = -1;
 pub unsafe fn seek(e: &mut Engine, c: &mut Cursor, t: u32, k: *const u8, kn: u32) {
     begin_operation(e);
-    let (m, path, slot, leaf) = (e.mem, c.path.as_mut_ptr(), c.slot.as_mut_ptr(), (*e.height(t)).wrapping_sub(1));
+    let (m, height) = (e.mem, *e.height(t));
     c.tree = t;
-    c.leaf = leaf;
     c.changes = *e.change_count(t);
-    c.status = OK;
     let mut number = *e.root(t);
-    if number == NO_PAGE {
-        c.status = EMPTY;
-        return;
-    }
-    for depth in 0..=leaf {
+    if number == NO_PAGE { return stop(c, EMPTY) }
+    c.status = OK;
+    c.inner = height - 1;
+    for depth in 0..height - 1 {
         let g = fix(e, number);
-        if g == 0 {
-            c.status = e.status;
-            return;
-        }
-        *path.add(depth as usize) = number;
-        if depth == leaf {
-            let i = if kn == 0 { 0 } else { search(m, g, k, kn) };
-            *slot.add(depth as usize) = if i >= FOUND { i - FOUND } else { i };
-        } else {
-            let i = if kn == 0 { 0 } else { child_slot(m, g, k, kn) };
-            *slot.add(depth as usize) = i;
-            number = child_page(m, g, i);
+        if g == 0 { return stop(c, e.status) }
+        let i = if kn == 0 { 0 } else { child_slot(m, g, k, kn) };
+        *c.path.as_mut_ptr().add(depth as usize) = number;
+        *c.slot.as_mut_ptr().add(depth as usize) = i;
+        number = child_page(m, g, i);
+    }
+    let g = fix(e, number);
+    if g == 0 { return stop(c, e.status) }
+    let i = if kn == 0 { 0 } else { search(m, g, k, kn) };
+    c.page = number;
+    c.row = if i >= FOUND { i - FOUND } else { i };
+}
+fn stop(c: &mut Cursor, status: i32) {
+    c.status = status;
+    c.page = NO_PAGE;
+}
+#[inline(always)]
+pub unsafe fn next(e: &mut Engine, c: &mut Cursor) -> u32 {
+    if c.changes == *e.change_count(c.tree) {
+        let (g, i) = (fixed(e, c.page), c.row);
+        if i < r16(e.mem, g + 18) {
+            c.row = i + 1;
+            return cell_at(e.mem, g, i);
         }
     }
+    next_of_any(e, c)
 }
-pub unsafe fn next(e: &mut Engine, c: &mut Cursor) -> u32 {
+#[inline(never)]
+unsafe fn next_of_any(e: &mut Engine, c: &mut Cursor) -> u32 {
     if c.status != OK && c.status != EMPTY { return 0 }
     if c.changes != *e.change_count(c.tree) {
-        c.status = CHANGED;
+        stop(c, CHANGED);
         return 0;
     }
     if c.status == EMPTY { return 0 }
-    let (m, leaf) = (e.mem, c.leaf);
     loop {
-        let g = fix(e, *c.path.as_ptr().add(leaf as usize));
+        let (g, i) = (fix(e, c.page), c.row);
         if g == 0 { break }
-        let slot = c.slot.as_mut_ptr().add(leaf as usize);
-        let i = *slot;
-        if i < r16(m, g + 18) {
-            *slot = i + 1;
-            return cell_at(m, g, i);
+        if i < r16(e.mem, g + 18) {
+            c.row = i + 1;
+            return cell_at(e.mem, g, i);
         }
         if !next_leaf(e, c) { break }
     }
-    c.status = e.status;
+    if e.status != OK { stop(c, e.status) }
     0
 }
 unsafe fn next_leaf(e: &mut Engine, c: &mut Cursor) -> bool {
     begin_operation(e);
     let (m, path, slot) = (e.mem, c.path.as_mut_ptr(), c.slot.as_mut_ptr());
-    let mut depth = c.leaf;
+    let mut depth = c.inner;
     while depth > 0 {
         depth -= 1;
         let mut g = fix(e, *path.add(depth as usize));
@@ -68,15 +80,19 @@ unsafe fn next_leaf(e: &mut Engine, c: &mut Cursor) -> bool {
         let s = slot.add(depth as usize);
         if *s + 1 >= r16(m, g + 18) { continue }
         *s += 1;
-        while depth < c.leaf {
-            let number = child_page(m, g, *slot.add(depth as usize));
-            depth += 1;
-            *path.add(depth as usize) = number;
-            *slot.add(depth as usize) = 0;
-            if depth == c.leaf { return true }
+        let mut number = child_page(m, g, *s);
+        depth += 1;
+        while depth < c.inner {
             g = fix(e, number);
             if g == 0 { return false }
+            *path.add(depth as usize) = number;
+            *slot.add(depth as usize) = 0;
+            number = child_page(m, g, 0);
+            depth += 1;
         }
+        c.page = number;
+        c.row = 0;
+        return true;
     }
     false
 }

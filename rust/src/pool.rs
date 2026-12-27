@@ -5,12 +5,16 @@ pub unsafe fn begin_operation(e: &mut Engine) {
     e.operation = e.operation.wrapping_add(1);
     if e.operation == 0 { e.operation = 1 }
 }
-#[inline(always)] // without it LLVM stopped inlining when the store came, and a scan took 17 ns a row, not 9
-pub unsafe fn fix(e: &mut Engine, number: u32) -> u32 {
+#[inline(always)]
+pub unsafe fn fixed(e: &mut Engine, number: u32) -> u32 {
     let frame = *e.table.add(number as usize);
-    if frame == 0 { return load(e, number) }
     *e.stamp.add(frame as usize) = e.operation;
     frame * PAGE
+}
+#[inline(always)] // without it LLVM stopped inlining when the store came, and a scan took 17 ns a row, not 9
+pub unsafe fn fix(e: &mut Engine, number: u32) -> u32 {
+    let g = fixed(e, number);
+    if g != 0 { g } else { load(e, number) }
 }
 unsafe fn load(e: &mut Engine, number: u32) -> u32 {
     let frame = take_frame(e);

@@ -10,16 +10,18 @@ import { beginOperation, dropPage, fix, newPage, touch } from "./pool.ts"
 export const FOUND = 0x10000 // added to a slot by `search` when its key is equal
 const SPARSE = (PAGE - PAGE_HEADER) / 4 // a page with less than this in use looks for a neighbour
 
+// `>>> 0` keeps the places in 32 bits. Without it LLVM makes them ready for a long loop, which costs a short one more
+// than it saves: about 1 % of a read.
 export function compare(a: Uint8Array, ai: u32, an: u32, b: Uint8Array, bi: u32, bn: u32): i32 {
   const n: u32 = an < bn ? an : bn
   let i: u32 = 0
   while (i + 8 <= n) {
-    const x = be64(a, ai + i), y = be64(b, bi + i)
+    const x = be64(a, (ai + i) >>> 0), y = be64(b, (bi + i) >>> 0)
     if (x !== y) return x < y ? -1 : 1
     i += 8
   }
   while (i < n) {
-    const x = a[ai + i], y = b[bi + i]
+    const x = a[(ai + i) >>> 0], y = b[(bi + i) >>> 0]
     if (x !== y) return x - y
     i++
   }

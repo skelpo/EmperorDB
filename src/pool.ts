@@ -13,12 +13,17 @@ export function beginOperation(e: Engine): void {
   if (e.operation === 0) e.operation = 1
 }
 
-/** Where page `number` is in `mem`, or 0 after an error, which is then in `status`. */
-export function fix(e: Engine, number: u32): u32 {
+/** Where page `number` is in `mem`, or 0 when it is not there. Nothing reads the stamp of frame 0, which has no page. */
+export function fixed(e: Engine, number: u32): u32 {
   const frame = e.table![number]
-  if (frame === 0) return load(e, number)
   e.stamp![frame] = e.operation
   return frame * PAGE
+}
+
+/** Where page `number` is in `mem`, or 0 after an error, which is then in `status`. */
+export function fix(e: Engine, number: u32): u32 {
+  const g = fixed(e, number)
+  return g !== 0 ? g : load(e, number)
 }
 
 function load(e: Engine, number: u32): u32 {
