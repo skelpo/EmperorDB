@@ -1,0 +1,36 @@
+/// The header of the file `journal`, as src/journal.ts.
+namespace twin
+
+pub const JOURNAL_VERSION: u32 = 1
+pub const JOURNAL_MAGIC: u64 = 0x004c4e524a474e45 // ENGJRNL
+pub const ENTRIES: u32 = 32
+
+@overflow(wrap)
+pub fn journal_header_size(count: u32) -> u32 { (ENTRIES + 8 * count + PAGE - 1) & (0 - PAGE) }
+@overflow(wrap)
+pub fn init_journal(b: u64, count: u32, checkpoint: u64) needs { std.Unsafe, C } {
+    fill(b, 0, 0, journal_header_size(count))
+    w32(b, 4, JOURNAL_VERSION)
+    w64(b, 8, JOURNAL_MAGIC)
+    w32(b, 16, count)
+    w64(b, 24, checkpoint)
+}
+@overflow(wrap)
+pub fn set_entry(b: u64, i: u32, number: u32, crc: u32) needs { std.Unsafe, C } {
+    w32(b, ENTRIES + 8 * i, number)
+    w32(b, ENTRIES + 8 * i + 4, crc)
+}
+@overflow(wrap)
+pub fn entry_page(b: u64, i: u32) -> u32 needs { std.Unsafe, C } { r32(b, ENTRIES + 8 * i) }
+@overflow(wrap)
+pub fn entry_crc(b: u64, i: u32) -> u32 needs { std.Unsafe, C } { r32(b, ENTRIES + 8 * i + 4) }
+@overflow(wrap)
+pub fn seal_journal(b: u64, count: u32) needs { std.Unsafe, C } { w32(b, 0, crc32c(0, b, 4, journal_header_size(count))) }
+@overflow(wrap)
+pub fn claimed_count(b: u64) -> u32 needs { std.Unsafe, C } {
+    if r32(b, 4) == JOURNAL_VERSION && r64(b, 8) == JOURNAL_MAGIC { r32(b, 16) } else { 0 }
+}
+@overflow(wrap)
+pub fn journal_header_is_whole(b: u64, count: u32) -> bool needs { std.Unsafe, C } {
+    claimed_count(b) == count && r32(b, 0) == crc32c(0, b, 4, journal_header_size(count))
+}

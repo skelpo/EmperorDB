@@ -1,0 +1,76 @@
+/// Numbers in raw memory, as src/bytes.ts. An array is its address. Nothing is checked but what `std.ffi.Ptr` insists on: that an address is not null.
+namespace twin
+
+pub extern service C {
+    fn calloc(n: u64, size: u64) -> u64 = "calloc"
+    fn free(p: u64) = "free"
+    fn memmove(to: u64, from: u64, n: u64) -> u64 = "memmove"
+    fn memset(p: u64, v: i32, n: u64) -> u64 = "memset"
+    fn open(path: u64, flags: i32) -> i32 = "open"
+    fn creat(path: u64, mode: i32) -> i32 = "creat"
+    fn close(fd: i32) -> i32 = "close"
+    fn pread(fd: i32, b: u64, n: u64, at: i64) -> i64 = "pread"
+    fn pwrite(fd: i32, b: u64, n: u64, at: i64) -> i64 = "pwrite"
+    fn lseek(fd: i32, at: i64, from: i32) -> i64 = "lseek"
+    fn fcntl(fd: i32, command: i32) -> i32 = "fcntl"
+    fn fdatasync(fd: i32) -> i32 = "fdatasync"
+    fn clock_gettime(clock: i32, out: u64) -> i32 = "clock_gettime"
+    fn crc(crc: u32, b: u64, from: u32, to: u32) -> u32 = "twin_crc32c"
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn r16(b: u64, i: u32) -> u32 needs { std.Unsafe, C } { std.ffi.Ptr.from_raw<u16>(b + i.to_u64()).read().to_u32() }
+@inline(always)
+@overflow(wrap)
+pub fn r32(b: u64, i: u32) -> u32 needs { std.Unsafe, C } { std.ffi.Ptr.from_raw<u32>(b + i.to_u64()).read() }
+@inline(always)
+@overflow(wrap)
+pub fn r64(b: u64, i: u32) -> u64 needs { std.Unsafe, C } { std.ffi.Ptr.from_raw<u64>(b + i.to_u64()).read() }
+@inline(always)
+@overflow(wrap)
+pub fn be64(b: u64, i: u32) -> u64 needs { std.Unsafe, C } { r64(b, i).swap_bytes() }
+@inline(always)
+@overflow(wrap)
+pub fn at(b: u64, i: u32) -> u32 needs { std.Unsafe, C } { std.ffi.Ptr.from_raw<u8>(b + i.to_u64()).read().to_u32() }
+@inline(always)
+@overflow(wrap)
+pub fn w16(b: u64, i: u32, v: u32) needs { std.Unsafe, C } { std.ffi.MutPtr.from_raw<u16>(b + i.to_u64()).write(v.to_u16()) }
+@inline(always)
+@overflow(wrap)
+pub fn w32(b: u64, i: u32, v: u32) needs { std.Unsafe, C } { std.ffi.MutPtr.from_raw<u32>(b + i.to_u64()).write(v) }
+@inline(always)
+@overflow(wrap)
+pub fn w64(b: u64, i: u32, v: u64) needs { std.Unsafe, C } { std.ffi.MutPtr.from_raw<u64>(b + i.to_u64()).write(v) }
+@inline(always)
+@overflow(wrap)
+pub fn put8(b: u64, i: u32, v: u32) needs { std.Unsafe, C } { std.ffi.MutPtr.from_raw<u8>(b + i.to_u64()).write(v.to_u8()) }
+// Element `i` of an array of numbers.
+@inline(always)
+@overflow(wrap)
+pub fn get32(a: u64, i: u32) -> u32 needs { std.Unsafe, C } { std.ffi.Ptr.from_raw<u32>(a + 4 * i.to_u64()).read() }
+@inline(always)
+@overflow(wrap)
+pub fn set32(a: u64, i: u32, v: u32) needs { std.Unsafe, C } { std.ffi.MutPtr.from_raw<u32>(a + 4 * i.to_u64()).write(v) }
+@inline(always)
+@overflow(wrap)
+pub fn get64(a: u64, i: u32) -> u64 needs { std.Unsafe, C } { std.ffi.Ptr.from_raw<u64>(a + 8 * i.to_u64()).read() }
+@inline(always)
+@overflow(wrap)
+pub fn set64(a: u64, i: u32, v: u64) needs { std.Unsafe, C } { std.ffi.MutPtr.from_raw<u64>(a + 8 * i.to_u64()).write(v) }
+@inline(always)
+@overflow(wrap)
+pub fn fill(b: u64, v: i32, from: u32, to: u32) needs { std.Unsafe, C } {
+    let _ = C.memset(b + from.to_u64(), v, (to - from).to_u64())
+}
+@inline(always)
+@overflow(wrap)
+pub fn copy(to: u64, ti: u32, from: u64, fi: u32, n: u32) needs { std.Unsafe, C } {
+    let _ = C.memmove(to + ti.to_u64(), from + fi.to_u64(), n.to_u64())
+}
+@inline(always)
+@overflow(wrap)
+pub fn crc32c(crc: u32, b: u64, from: u32, to: u32) -> u32 needs { std.Unsafe, C } { C.crc(crc, b, from, to) }
+@inline(always)
+@overflow(wrap)
+pub fn array(n: u32, size: u64) -> u64 needs { std.Unsafe, C } { C.calloc(n.to_u64(), size) }

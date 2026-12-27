@@ -6,7 +6,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
 - One thread, one process. macOS only for now.
 
-`FORMATS.md` describes the files. `rust/` has the same engine in Rust. It is there to compare speed and files, not to be used.
+`FORMATS.md` describes the files. `rust/` and `blood/` have the same engine in Rust and in Blood. They are there to compare speed and files, not to be used.
 
 ## Tests
 

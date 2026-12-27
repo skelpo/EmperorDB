@@ -1,0 +1,112 @@
+/// What bench/store.ts and bench/tree.ts do, in Blood: `mixed`, `fill`, `more`, `read` and `tree`, with the same output.
+namespace twin.tool
+
+fn must(ok: bool, what: str) needs { std.sys.Stdio } {
+    if !ok {
+        std.sys.Stdio.eprintln("FAILED $what")
+        assert false
+    }
+}
+fn number(a: Vec<str>, i: u64) -> u32 {
+    if i >= a.len() { return 0 }
+    try { std.num.parse_u64(a[i])?.to_u32() } catch { _ => 0u32 }
+}
+/// Nanoseconds of processor time of this process.
+fn cpu() -> f64 needs { std.Unsafe, twin.C } {
+    let b = twin.array(16, 1)
+    let _ = twin.C.clock_gettime(if std.os.target_os() == 1u8 { 12 } else { 2 }, b)
+    let ns = twin.r64(b, 0).to_f64() * 1000000000.0 + twin.r64(b, 8).to_f64()
+    twin.C.free(b)
+    ns
+}
+fn per(ns: u64, n: u32) -> f64 { ns.to_f64() / n.to_f64() }
+fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(s)? }
+
+@overflow(wrap)
+fn sevens(n: u32) -> u32 { n * 7 }
+
+fn opened(folder: u64, frames: u32) -> twin.Engine needs { std.Unsafe, twin.C, std.sys.Stdio } {
+    let e = twin.open_store(folder, frames)
+    must(e.status == twin.OK, "open")
+    e
+}
+fn writes(mut e: twin.Engine, first: u32, rows: u32, group: u32) needs { std.Unsafe, twin.C, std.sys.Stdio } fails { std.sys.IoError } {
+    let from = std.perf.now_ns()
+    let c = cpu()
+    must(twin.write_rows(mut e, first, rows, group) == twin.OK, "write")
+    let wall = per(std.perf.now_ns() - from, rows)
+    let used = (cpu() - c) / rows.to_f64()
+    say("write $wall cpu $used\n")?
+    must(twin.close_store(mut e) == twin.OK, "close")
+}
+fn reads(mut e: twin.Engine, rows: u32, count: u32, rounds: u32) needs { std.Unsafe, twin.C, std.sys.Stdio } fails { std.sys.IoError } {
+    let c = twin.new_cursor()
+    for r in 0..rounds {
+        let from = std.perf.now_ns()
+        must(twin.read_rows(mut e, rows, count, r + 1) == sevens(count), "get")
+        let get = per(std.perf.now_ns() - from, count)
+        say("get $get\n")?
+        from = std.perf.now_ns()
+        must(twin.scan_rows(mut e, mut c) == sevens(rows), "scan")
+        let scan = per(std.perf.now_ns() - from, rows)
+        say("scan $scan\n")?
+    }
+}
+fn work(a: Vec<str>, folder: u64) needs { std.Unsafe, twin.C, std.sys.Stdio } fails { std.sys.IoError } {
+    let what = a[0]
+    if what == "mixed" {
+        let made = twin.create(folder, number(a, 5) * 4096)
+        must(made == twin.OK || made == twin.EXISTS, "create")
+        let e = opened(folder, number(a, 4))
+        must(twin.mixed_store(mut e, number(a, 2), number(a, 3)) == twin.OK, "mixed")
+        let d = twin.digest(mut e)
+        let r0 = twin.get64(e.rows, 0)
+        let r1 = twin.get64(e.rows, 1)
+        let r2 = twin.get64(e.rows, 2)
+        say("seq ${e.seq} rows $r0 $r1 $r2 pages ${e.pages} checkpoints ${e.checkpoints} digest $d\n")?
+        must(twin.close_store(mut e) == twin.OK, "close")
+    } else if what == "fill" {
+        must(twin.create(folder, 67108864) == twin.OK, "create")
+        let e = opened(folder, number(a, 4))
+        writes(mut e, 0, number(a, 2), number(a, 3))?
+    } else if what == "more" {
+        let e = opened(folder, number(a, 5))
+        writes(mut e, number(a, 2), number(a, 3), number(a, 4))?
+    } else if what == "read" {
+        let e = opened(folder, number(a, 4))
+        let c = twin.new_cursor()
+        must(twin.scan_rows(mut e, mut c) == sevens(number(a, 2)), "scan")
+        let _ = twin.read_rows(mut e, number(a, 2), number(a, 3), 99)
+        reads(mut e, number(a, 2), number(a, 3), 3)?
+        must(twin.close_store(mut e) == twin.OK, "close")
+    } else if what == "tree" {
+        let n = number(a, 1)
+        let steps = number(a, 3)
+        let m = twin.new_engine(4000)
+        must(twin.mixed_work(mut m, steps, 1) == twin.OK, "mixed")
+        let d = twin.digest(mut m)
+        let h = twin.get32(m.heights, 0)
+        let rows = twin.get64(m.rows, 0)
+        say("mixed $steps pages ${m.pages} height $h rows $rows digest $d\n")?
+        let e = twin.new_engine(16000)
+        let from = std.perf.now_ns()
+        must(twin.fill_rows(mut e, n) == twin.OK, "insert")
+        let insert = per(std.perf.now_ns() - from, n)
+        say("insert $insert\n")?
+        reads(mut e, n, number(a, 2), 5)?
+        let d2 = twin.digest(mut e)
+        let h2 = twin.get32(e.heights, 0)
+        say("rows $n pages ${e.pages} height $h2 digest $d2\n")?
+    } else { must(false, "mixed, fill, more, read or tree") }
+}
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+    let a = std.os.args()
+    provide { std.Unsafe, twin.C } {
+        // The name of the folder in raw memory, with a 0 byte.
+        let name: str = a[1]
+        let folder = twin.array(name.len().to_u32() + 1, 1)
+        for i in 0..name.len() { twin.put8(folder, i.to_u32(), name.byte(i).to_u32()) }
+        work(a, folder)?
+        twin.C.free(folder)
+    }
+}

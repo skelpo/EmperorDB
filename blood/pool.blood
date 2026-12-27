@@ -1,0 +1,112 @@
+/// Pages in memory, as src/pool.ts, and reading one, as src/file.ts.
+namespace twin
+
+@overflow(wrap)
+pub fn begin_operation(mut e: Engine) needs { std.Unsafe, C } {
+    e.operation += 1
+    if e.operation == 0 { e.operation = 1 }
+}
+@inline(always)
+@overflow(wrap)
+pub fn fix(mut e: Engine, number: u32) -> u32 needs { std.Unsafe, C } {
+    let frame = get32(e.table, number)
+    if frame == 0 { return load(mut e, number) }
+    set32(e.stamp, frame, e.operation)
+    frame * PAGE
+}
+@overflow(wrap)
+pub fn load(mut e: Engine, number: u32) -> u32 needs { std.Unsafe, C } {
+    let frame = take_frame(mut e)
+    if frame == 0 { return 0 }
+    let status = load_page(e, number, frame * PAGE)
+    if status != OK {
+        e.status = status
+        return 0
+    }
+    settle(e, number, frame)
+    frame * PAGE
+}
+@overflow(wrap)
+pub fn load_page(e: Engine, number: u32, g: u32) -> i32 needs { std.Unsafe, C } {
+    let got = disk_read(e.pages_file, e.mem, g, PAGE, number.to_i64() * PAGE.to_i64())
+    if got < 0 { return IO_ERROR }
+    if got == PAGE.to_i32() && page_is_whole(e.mem, g, number) { OK } else { DAMAGED }
+}
+@overflow(wrap)
+pub fn settle(e: Engine, number: u32, frame: u32) needs { std.Unsafe, C } {
+    set32(e.table, number, frame)
+    set32(e.owner, frame, number)
+    set32(e.stamp, frame, e.operation)
+    put8(e.dirty, frame, 0)
+}
+@overflow(wrap)
+pub fn take_frame(mut e: Engine) -> u32 needs { std.Unsafe, C } {
+    if e.taken < e.frames {
+        e.taken += 1
+        return e.taken - 1
+    }
+    let stamp = e.stamp
+    let dirty = e.dirty
+    let left = 2 * e.frames
+    while left > 0 {
+        left -= 1
+        let frame = e.hand
+        e.hand = if frame + 1 == e.frames { 1 } else { frame + 1 }
+        let s = get32(stamp, frame)
+        if at(dirty, frame) != 0 || s == e.operation { continue }
+        if s != 0 {
+            set32(stamp, frame, 0)
+            continue
+        }
+        set32(e.table, get32(e.owner, frame), 0)
+        return frame
+    }
+    e.status = TOO_SMALL
+    0
+}
+@overflow(wrap)
+pub fn touch(mut e: Engine, g: u32) needs { std.Unsafe, C } {
+    let frame = g / PAGE
+    w64(e.mem, g + 8, e.seq)
+    if at(e.dirty, frame) == 0 {
+        put8(e.dirty, frame, 1)
+        e.dirty_count += 1
+    }
+}
+@overflow(wrap)
+pub fn new_page(mut e: Engine, kind: u32) -> u32 needs { std.Unsafe, C } {
+    let number = e.free_page
+    let g: u32 = 0
+    if number != NO_PAGE {
+        g = fix(mut e, number)
+        if g == 0 { return 0 }
+        e.free_page = r32(e.mem, g + 24)
+    } else {
+        number = e.pages
+        if number == e.capacity { grow_table(mut e, 2 * number) }
+        let frame = take_frame(mut e)
+        if frame == 0 { return 0 }
+        settle(e, number, frame)
+        e.pages += 1
+        g = frame * PAGE
+    }
+    init_page(e.mem, g, number, kind)
+    touch(mut e, g)
+    g
+}
+@overflow(wrap)
+pub fn drop_page(mut e: Engine, g: u32) needs { std.Unsafe, C } {
+    let number = r32(e.mem, g + 4)
+    init_page(e.mem, g, number, FREE)
+    w32(e.mem, g + 24, e.free_page)
+    touch(mut e, g)
+    e.free_page = number
+}
+@overflow(wrap)
+pub fn grow_table(mut e: Engine, capacity: u32) needs { std.Unsafe, C } {
+    let table = array(capacity, 4)
+    copy(table, 0, e.table, 0, 4 * e.capacity)
+    C.free(e.table)
+    e.table = table
+    e.capacity = capacity
+}

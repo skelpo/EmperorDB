@@ -1,0 +1,49 @@
+/// The files of the system, as src/disk.ts: the same calls of the C library.
+namespace twin
+
+@overflow(wrap)
+pub fn disk_open(path: u64) -> i32 needs { std.Unsafe, C } { C.open(path, 2) }
+@overflow(wrap)
+pub fn disk_create(path: u64) -> i32 needs { std.Unsafe, C } {
+    let fd = C.creat(path, 420)
+    if fd < 0 || C.close(fd) != 0 { return -1 }
+    disk_open(path)
+}
+@overflow(wrap)
+pub fn disk_close(fd: i32) needs { std.Unsafe, C } {
+    let _ = C.close(fd)
+}
+@overflow(wrap)
+pub fn disk_size(fd: i32) -> i64 needs { std.Unsafe, C } { C.lseek(fd, 0, 2) }
+@overflow(wrap)
+pub fn disk_read(fd: i32, b: u64, from: u32, n: u32, at: i64) -> i32 needs { std.Unsafe, C } {
+    let done: u32 = 0
+    while done < n {
+        let got = C.pread(fd, b + (from + done).to_u64(), (n - done).to_u64(), at + done.to_i64())
+        if got < 0 { return -1 }
+        if got == 0 { break }
+        done += got.to_u32()
+    }
+    done.to_i32()
+}
+@overflow(wrap)
+pub fn disk_write(fd: i32, b: u64, from: u32, n: u32, at: i64) -> bool needs { std.Unsafe, C } {
+    let done: u32 = 0
+    while done < n {
+        let put = C.pwrite(fd, b + (from + done).to_u64(), (n - done).to_u64(), at + done.to_i64())
+        if put <= 0 { return false }
+        done += put.to_u32()
+    }
+    true
+}
+@overflow(wrap)
+pub fn disk_sync(fd: i32) -> bool needs { std.Unsafe, C } {
+    if std.os.target_os() == 1u8 { C.fcntl(fd, 51) != -1 } else { C.fdatasync(fd) != -1 }
+}
+@overflow(wrap)
+pub fn disk_sync_folder(path: u64) -> bool needs { std.Unsafe, C } {
+    let fd = C.open(path, 0)
+    if fd < 0 { return false }
+    let ok = disk_sync(fd)
+    C.close(fd) == 0 && ok
+}

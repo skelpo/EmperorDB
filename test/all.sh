@@ -1,6 +1,7 @@
 #!/bin/bash
 # all.sh [long]: all tests as compiled programs, side by side: formats, tree, transactions, damage and crashes on the
 # simulated disk, both engines on real files, and real kills. `long` adds 10,000 kills and over 10,000 simulated crashes.
+# With BLOOD, that compiler, the Blood twin takes part too.
 # PERRY is the compiler, DATA an empty folder for database files (a folder in memory is fine: a kill shows the same there).
 set -u
 cd "$(dirname "$0")/.."; E=$PWD; mkdir -p out; bad=0
@@ -11,9 +12,11 @@ rust() ( cd rust && cargo build --release 2>&1 | grep -E "^(error|warning)" -A6 
 rust_tests() ( cd rust && cargo test --release 2>&1 | grep -E "^test |error|panicked" )
 sim() ( cd out/sim && "../$1" "${@:2}" )
 all() { local p; for p in "$@"; do wait "$p" || bad=1; done; }
-P="formats tree store damage crash transactions kill-child kill-slow"
+blood() { blood/build.sh blood "$E/out/blood" > out/blood.log 2>&1 || { echo "NOT COMPILED blood"; head -30 out/blood.log; }; }
+P="blood formats tree store damage crash transactions kill-child kill-slow"
 for p in $P; do rm -f "out/$p"; done # an old program must not pass for a new one
 test/sim.sh out/sim; test/slow.sh out/slow; t=$SECONDS
+[ -n "${BLOOD:-}" ] && blood &
 rust & compile . test/formats.ts formats & compile . test/tree.ts tree & compile . bench/store.ts store & wait
 compile out/sim test/damage.ts damage & compile out/sim test/transactions.ts transactions & compile out/sim test/crash.ts crash & wait
 compile . test/kill-child.ts kill-child & compile out/slow test/kill-child.ts kill-slow & rust_tests > out/rust.out & wait
@@ -24,6 +27,7 @@ part formats out/formats & a+=($!); part damage sim damage & a+=($!); part trans
 part tree1 out/tree 1 8 6000 & a+=($!); part tree2 out/tree 9 8 6000 & a+=($!)
 part crash1 sim crash 1 40 & a+=($!); part crash2 sim crash 41 40 & a+=($!)
 part twins test/twins.sh "$E/out/store" "$E/rust/target/release/store_tool" "$DATA/twins" & a+=($!)
+[ -n "${BLOOD:-}" ] && { part twins-blood test/twins.sh "$E/out/store" "$E/out/blood" "$DATA/twins-blood" & a+=($!); }
 all "${a[@]}"; a=()
 n=200; [ "${1:-}" = long ] && n=5000
 part kill node test/kill.ts out/kill-child "$DATA/kill" $n $((n > 200 ? 4 : 2)) & a+=($!)

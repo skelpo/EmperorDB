@@ -1,0 +1,98 @@
+/// The state of one open database, as src/engine.ts.
+namespace twin
+
+pub const OK: i32 = 0
+pub const NOT_FOUND: i32 = 1
+pub const BAD_ARGUMENT: i32 = 2
+pub const IO_ERROR: i32 = 3
+pub const DAMAGED: i32 = 4
+pub const CHANGED: i32 = 5
+pub const TOO_SMALL: i32 = 6
+pub const EXISTS: i32 = 7
+pub const TOO_LARGE: i32 = 8
+pub const LEAST_FRAMES: u32 = 40
+pub const FRAMES_OF_ONE: u32 = 20
+pub const GROUP: u32 = 1048576
+pub const MAX_DEPTH: u32 = 16
+pub const NO_PAGE: u32 = 0
+
+pub struct Engine {
+    mem: u64
+    tmp: u64
+    table: u64
+    owner: u64
+    stamp: u64
+    dirty: u64
+    frames: u32
+    taken: u32 = 1
+    hand: u32 = 1
+    dirty_count: u32 = 0
+    operation: u32 = 1
+    capacity: u32 = 64
+
+    roots: u64
+    heights: u64
+    rows: u64
+    changes: u64
+    pages: u32 = 1
+    free_page: u32 = 0
+    path: u64
+    slot: u64
+    upper: u64
+    lower: u64
+    child: u64
+
+    seq: u64 = 0
+    status: i32 = 0
+    pages_file: i32 = -1
+    journal_file: i32 = -1
+    log_file_0: i32 = -1
+    log_file_1: i32 = -1
+    group: u64
+    group_end: u32 = 0
+    inside: bool = false
+    refused: i32 = 0
+    time: u64 = 0
+    change_end: u32 = 0
+    saving: bool = false
+    undo: u64
+    undo_end: u32 = 0
+    list: u64
+    generation: u64 = 0
+    seed: u32 = 0
+    log_end: u32 = 0
+    log_size: u32 = 0
+    durable: u64 = 0
+    checkpoints: u32 = 0
+}
+
+@overflow(wrap)
+pub fn new_engine(frames: u32) -> Engine needs { std.Unsafe, C } {
+    Engine {
+        mem: C.calloc((frames + 1).to_u64(), PAGE.to_u64())
+        tmp: array(PAGE, 1)
+        table: array(64, 4)
+        owner: array(frames + 1, 4)
+        stamp: array(frames + 1, 4)
+        dirty: array(frames + 1, 1)
+        frames: frames + 1
+        roots: array(TREES, 4)
+        heights: array(TREES, 4)
+        rows: array(TREES, 8)
+        changes: array(TREES, 8)
+        path: array(MAX_DEPTH, 4)
+        slot: array(MAX_DEPTH, 4)
+        upper: array(1024, 1)
+        lower: array(1024, 1)
+        child: array(4, 1)
+        group: array(GROUP, 1)
+        undo: array(GROUP, 1)
+        list: array(journal_header_size(frames + 1), 1)
+    }
+}
+@overflow(wrap)
+pub fn free_engine(e: Engine) needs { std.Unsafe, C } {
+    for p in [e.mem, e.tmp, e.table, e.owner, e.stamp, e.dirty, e.roots, e.heights, e.rows, e.changes, e.path, e.slot, e.upper, e.lower, e.child, e.group, e.undo, e.list] {
+        C.free(p)
+    }
+}

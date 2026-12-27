@@ -1,0 +1,66 @@
+/// Pages of the file `pages`, as src/page.ts.
+namespace twin
+
+pub const PAGE: u32 = 16384
+pub const PAGE_HEADER: u32 = 32
+pub const META: u32 = 1
+pub const LEAF: u32 = 2
+pub const INNER: u32 = 3
+pub const FREE: u32 = 4
+pub const TREES: u32 = 1000
+pub const TREE_LIST: u32 = 64
+pub const PAGE_VERSION: u32 = 1
+pub const PAGE_MAGIC: u64 = 0x5345474150474e45 // ENGPAGES
+
+@overflow(wrap)
+pub fn init_page(b: u64, g: u32, number: u32, kind: u32) needs { std.Unsafe, C } {
+    fill(b, 0, g, g + PAGE)
+    w32(b, g + 4, number)
+    put8(b, g + 16, kind)
+    put8(b, g + 17, PAGE_VERSION)
+    w16(b, g + 20, PAGE)
+}
+@overflow(wrap)
+pub fn page_crc(b: u64, g: u32) -> u32 needs { std.Unsafe, C } { crc32c(0, b, g + 4, g + PAGE) }
+@overflow(wrap)
+pub fn seal_page(b: u64, g: u32) needs { std.Unsafe, C } { w32(b, g, page_crc(b, g)) }
+@overflow(wrap)
+pub fn page_is_whole(b: u64, g: u32, number: u32) -> bool needs { std.Unsafe, C } {
+    r32(b, g) == page_crc(b, g) && r32(b, g + 4) == number && at(b, g + 17) == PAGE_VERSION
+}
+@overflow(wrap)
+pub fn add_cell(b: u64, g: u32, slot_at: u32, k: u64, ki: u32, kn: u32, v: u64, vi: u32, vn: u32) needs { std.Unsafe, C } {
+    let n = r16(b, g + 18)
+    let cell = r16(b, g + 20) - (4 + kn + vn)
+    let c = g + cell
+    let slot = g + PAGE_HEADER + 2 * slot_at
+    w16(b, c, kn)
+    w16(b, c + 2, vn)
+    copy(b, c + 4, k, ki, kn)
+    copy(b, c + 4 + kn, v, vi, vn)
+    copy(b, slot + 2, b, slot, 2 * (n - slot_at))
+    w16(b, slot, cell)
+    w16(b, g + 18, n + 1)
+    w16(b, g + 20, cell)
+}
+@overflow(wrap)
+pub fn write_meta(b: u64, g: u32, checkpoint: u64, generation: u64, pages: u32, free: u32) needs { std.Unsafe, C } {
+    init_page(b, g, 0, META)
+    w64(b, g + 8, checkpoint)
+    w64(b, g + 32, PAGE_MAGIC)
+    w64(b, g + 40, checkpoint)
+    w64(b, g + 48, generation)
+    w32(b, g + 56, pages)
+    w32(b, g + 60, free)
+}
+@overflow(wrap)
+pub fn set_tree(b: u64, g: u32, t: u32, root: u32, height: u32, rows: u64) needs { std.Unsafe, C } {
+    let i = g + TREE_LIST + 16 * t
+    w32(b, i, root)
+    w32(b, i + 4, height)
+    w64(b, i + 8, rows)
+}
+@overflow(wrap)
+pub fn meta_is_whole(b: u64, g: u32) -> bool needs { std.Unsafe, C } {
+    page_is_whole(b, g, 0) && at(b, g + 16) == META && r64(b, g + 32) == PAGE_MAGIC
+}

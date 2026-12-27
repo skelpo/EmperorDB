@@ -1,0 +1,103 @@
+/// The log's file header and records, as src/record.ts.
+namespace twin
+
+pub const BLOCK: u32 = 4096
+pub const RECORD_HEADER: u32 = 48
+pub const CHANGE_HEADER: u32 = 12
+pub const MAX_TRANSACTION: u32 = 524288
+pub const PUT: u32 = 1
+pub const DELETE: u32 = 2
+pub const FIRST_OF_GROUP: u32 = 1
+pub const MAX_KEY: u32 = 1024
+pub const MAX_VALUE: u32 = 4096
+pub const LOG_VERSION: u32 = 1
+pub const TRANSACTION: u32 = 1
+pub const LOG_MAGIC: u64 = 0x0000474f4c474e45 // ENGLOG
+
+@overflow(wrap)
+pub fn write_log_header(b: u64, generation: u64, first: u64) needs { std.Unsafe, C } {
+    fill(b, 0, 0, BLOCK)
+    w32(b, 4, LOG_VERSION)
+    w64(b, 8, LOG_MAGIC)
+    w64(b, 16, generation)
+    w64(b, 24, first)
+    w32(b, 0, crc32c(0, b, 4, BLOCK))
+}
+@overflow(wrap)
+pub fn log_header_is_whole(b: u64) -> bool needs { std.Unsafe, C } {
+    r32(b, 0) == crc32c(0, b, 4, BLOCK) && r32(b, 4) == LOG_VERSION && r64(b, 8) == LOG_MAGIC
+}
+@overflow(wrap)
+pub fn generation_seed(generation: u64) -> u32 needs { std.Unsafe, C } {
+    let b = array(8, 1)
+    w64(b, 0, generation)
+    let seed = crc32c(0, b, 0, 8)
+    C.free(b)
+    seed
+}
+@overflow(wrap)
+pub fn record_crc(b: u64, from: u32, end: u32, seed: u32) -> u32 needs { std.Unsafe, C } {
+    crc32c(crc32c(seed, b, from, from + 12), b, from + 16, end)
+}
+@overflow(wrap)
+pub fn add_change(b: u64, from: u32, t: u32, op: u32, k: u64, kn: u32, v: u64, vn: u32) -> u32 needs { std.Unsafe, C } {
+    w32(b, from, t)
+    put8(b, from + 4, op)
+    put8(b, from + 5, 0)
+    w16(b, from + 6, kn)
+    w32(b, from + 8, vn)
+    copy(b, from + CHANGE_HEADER, k, 0, kn)
+    copy(b, from + CHANGE_HEADER + kn, v, 0, vn)
+    from + CHANGE_HEADER + kn + vn
+}
+@overflow(wrap)
+pub fn finish_record(b: u64, from: u32, end: u32, seed: u32, flags: u32, seq: u64, time: u64) needs { std.Unsafe, C } {
+    put8(b, from, LOG_VERSION)
+    put8(b, from + 1, TRANSACTION)
+    w16(b, from + 2, flags)
+    w32(b, from + 4, end - from - RECORD_HEADER)
+    w32(b, from + 8, 0)
+    w64(b, from + 16, seq)
+    w64(b, from + 24, 0)
+    w64(b, from + 32, time)
+    w64(b, from + 40, 0)
+    w32(b, from + 12, record_crc(b, from, end, seed))
+}
+@overflow(wrap)
+pub fn write_record(b: u64, from: u32, seed: u32, flags: u32, seq: u64, time: u64, t: u32, op: u32, k: u64, kn: u32, v: u64, vn: u32) -> u32 needs { std.Unsafe, C } {
+    let end = add_change(b, from + RECORD_HEADER, t, op, k, kn, v, vn)
+    finish_record(b, from, end, seed, flags, seq, time)
+    end
+}
+@overflow(wrap)
+pub fn claimed_length(b: u64, from: u32) -> u32 needs { std.Unsafe, C } {
+    let length = r32(b, from + 4)
+    RECORD_HEADER + if length < MAX_TRANSACTION { length } else { MAX_TRANSACTION }
+}
+@overflow(wrap)
+pub fn change_end(b: u64, from: u32, limit: u32) -> u32 needs { std.Unsafe, C } {
+    if from + CHANGE_HEADER > limit { return 0 }
+    let op = at(b, from + 4)
+    let kn = r16(b, from + 6)
+    let vn = r32(b, from + 8)
+    if r32(b, from) >= TREES || kn == 0 || kn > MAX_KEY || vn > MAX_VALUE || (op != PUT && (op != DELETE || vn != 0)) { return 0 }
+    let end = from + CHANGE_HEADER + kn + vn
+    if end <= limit { end } else { 0 }
+}
+@overflow(wrap)
+pub fn record_end(b: u64, from: u32, limit: u32, seed: u32) -> u32 needs { std.Unsafe, C } {
+    if from + RECORD_HEADER > limit || at(b, from) != LOG_VERSION || at(b, from + 1) != TRANSACTION { return 0 }
+    let length = r32(b, from + 4)
+    if length == 0 || length > MAX_TRANSACTION { return 0 }
+    let end = from + RECORD_HEADER + length
+    if end > limit || r32(b, from + 12) != record_crc(b, from, end, seed) { return 0 }
+    let c = from + RECORD_HEADER
+    while c != 0 && c < end { c = change_end(b, c, end) }
+    c
+}
+@overflow(wrap)
+pub fn pad_group(b: u64, end: u32) -> u32 needs { std.Unsafe, C } {
+    let next = (end + BLOCK - 1) & (0 - BLOCK)
+    fill(b, 0, end, next)
+    next
+}
