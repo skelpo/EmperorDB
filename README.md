@@ -2,9 +2,9 @@
 
 A small storage engine in native TypeScript, compiled by [Perry](https://github.com/PerryTS/perry). Early work: the file format can still change.
 
-- Bytes to bytes, in order of the keys: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Up to 1,000 trees in one database, each with its own keys: a table is one, an index is another, and one transaction can change several. `begin` and `end` make several changes one: after a crash all of them are there or none. `undo` takes them back. Keys up to 1024 bytes, values up to 4096.
+- Bytes to bytes, in order of the keys: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Up to 1,000 trees in one database, each with its own keys: a table is one, an index is another, and one transaction can change several. `begin` and `end` make several changes one: after a crash all of them are there or none. `undo` takes them back. Keys up to 1024 bytes, values up to 256 KB; those over 4 KB have pages of their own.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
-- One thread, one process. macOS only for now.
+- One thread, one process. macOS and Linux.
 
 `FORMATS.md` describes the files. `rust/` and `blood/` have the same engine in Rust and in Blood. They are there to compare speed and files, not to be used.
 
