@@ -33,14 +33,16 @@ A record:
 | 0 | version, 1 |
 | 1 | type, 1: transaction |
 | 2-3 | flags; 1: first record of a group |
-| 4-7 | payload length |
+| 4-7 | payload length, 1 to 524,288 |
 | 8-11 | shard, 0 |
 | 12-15 | crc of the generation (8 bytes), then bytes 0 to 11, then 16 to the end of the payload |
 | 16-23 | sequence number |
 | 24-31 | sequencer position, 0 |
 | 32-39 | timestamp |
 | 40-47 | reserved, 0 |
-| 48- | payload: table 0 (4), operation 1 put or 2 delete (1), 0 (1), key length (2), value length (4), key, value |
+| 48- | payload: the changes of the transaction, one after the other |
+
+A change: table 0 (4), operation 1 put or 2 delete (1), 0 (1), key length (2), value length (4), key, value. A transaction has one record and one sequence number, so its checksum decides over all of its changes.
 
 Records of a group follow each other without gaps. A group starts at a block and is padded with zeros to the end of its last block.
 

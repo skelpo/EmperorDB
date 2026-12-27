@@ -5,12 +5,13 @@
 import { alloc, free, type i32, type i64, type u32, type u64, u8 } from "@perryts/native"
 import { r16, r32, r64 } from "./bytes.ts"
 import { diskClose, diskCreate, diskOpen, diskRead, diskSize, diskSync, diskSyncFolder, diskWrite } from "./disk.ts"
-import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, freeEngine, GROUP, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK } from "./engine.ts"
+import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "./engine.ts"
 import { claimedCount, entryCrc, entryPage, initJournal, journalHeaderIsWhole, journalHeaderSize, sealJournal, setEntry } from "./journal.ts"
 import { initPage, INNER, LEAF, metaIsWhole, PAGE, pageIsWhole, sealPage, writeMeta } from "./page.ts"
 import { beginOperation, fix, growTable } from "./pool.ts"
-import { BLOCK, DELETE, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, MAX_KEY, MAX_VALUE, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "./record.ts"
+import { addChange, BLOCK, CHANGE_HEADER, changeEnd, claimedLength, DELETE, finishRecord, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, MAX_KEY, MAX_TRANSACTION, MAX_VALUE, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "./record.ts"
 import { childPage, insert, remove } from "./tree.ts"
+import { takeBack, undoHasRoom } from "./undo.ts"
 
 const PAGES = 0
 const JOURNAL = 1
@@ -107,8 +108,9 @@ export function openStore(folder: Uint8Array, frames: u32): Engine {
   return e
 }
 
-/** Commits, and closes the files. Returns whether the last changes are safe. */
+/** Commits, and closes the files. Returns whether the last changes are safe. A transaction without its `end` is taken back. */
 export function closeStore(e: Engine): i32 {
+  if (e.inside) undo(e)
   const status = commit(e)
   if (e.pagesFile >= 0) diskClose(e.pagesFile)
   if (e.journalFile >= 0) diskClose(e.journalFile)
@@ -123,6 +125,11 @@ function fail(e: Engine, status: i32): i32 {
   return status
 }
 
+function badChange(e: Engine): i32 {
+  if (e.inside && e.refused === OK) e.refused = BAD_ARGUMENT
+  return BAD_ARGUMENT
+}
+
 /** Room for one more record and the pages that a change may need. */
 function prepare(e: Engine, size: u32): i32 {
   if (e.status !== OK) return e.status
@@ -135,10 +142,79 @@ function record(e: Engine, op: u32, time: u64, k: Uint8Array, kn: u32, v: Uint8A
   e.groupEnd = writeRecord(e.group!, e.groupEnd, e.seed, e.groupEnd === 0 ? FIRST_OF_GROUP : 0, e.seq, time, op, k, kn, v, vn)
 }
 
-/** Puts a key or replaces its value. It lasts once `commit` has returned OK. `time` goes into the log. */
+/**
+ * Starts a transaction: the changes up to `end` are all there after a crash, or none.
+ * `find` and cursors see them at once. `time` goes into the log for all of them.
+ */
+export function begin(e: Engine, time: u64): i32 {
+  if (e.status !== OK) return e.status
+  if (e.inside) return BAD_ARGUMENT
+  const status = prepare(e, RECORD_HEADER + MAX_TRANSACTION)
+  if (status !== OK) return status
+  e.inside = true
+  e.saving = true
+  e.refused = OK
+  e.time = time
+  e.changeEnd = e.groupEnd + RECORD_HEADER
+  e.undoEnd = 0
+  return OK
+}
+
+function changeInside(e: Engine, op: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
+  if (e.status !== OK) return e.status
+  if (e.refused !== OK) return e.refused
+  const from = e.changeEnd, first: u32 = e.groupEnd + RECORD_HEADER
+  if (from + CHANGE_HEADER + kn + vn > first + MAX_TRANSACTION || !undoHasRoom(e, kn) || e.dirtyCount + FRAMES_OF_ONE >= e.frames) {
+    e.refused = TOO_LARGE
+    return TOO_LARGE
+  }
+  if (from === first) e.seq++
+  const status = op === PUT ? insert(e, k, kn, v, vn) : remove(e, k, kn)
+  if (status === NOT_FOUND) {
+    if (from === first) e.seq--
+    return NOT_FOUND
+  }
+  if (status !== OK) return fail(e, status)
+  e.changeEnd = addChange(e.group!, from, op, k, kn, v, vn)
+  return OK
+}
+
+/**
+ * Ends a transaction. It lasts once `commit` has returned OK. If one of its
+ * changes was refused, all are taken back and the reason is returned.
+ */
+export function end(e: Engine): i32 {
+  if (!e.inside) return BAD_ARGUMENT
+  const refused = e.refused
+  if (e.status !== OK || refused !== OK) {
+    const status = undo(e)
+    return status === OK ? refused : status
+  }
+  e.inside = false
+  e.saving = false
+  if (e.changeEnd === e.groupEnd + RECORD_HEADER) return OK // no change
+  finishRecord(e.group!, e.groupEnd, e.changeEnd, e.seed, e.groupEnd === 0 ? FIRST_OF_GROUP : 0, e.seq, e.time)
+  e.groupEnd = e.changeEnd
+  return OK
+}
+
+/** Ends a transaction and takes all its changes back. */
+export function undo(e: Engine): i32 {
+  if (!e.inside) return BAD_ARGUMENT
+  e.inside = false
+  e.saving = false
+  if (e.status !== OK) return e.status
+  if (e.changeEnd === e.groupEnd + RECORD_HEADER) return OK // no change
+  e.seq--
+  const status = takeBack(e)
+  return status === OK ? OK : fail(e, status === NOT_FOUND ? DAMAGED : status)
+}
+
+/** Puts a key or replaces its value. It lasts once `commit` has returned OK. `time` goes into the log, but not inside a transaction. */
 export function put(e: Engine, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32, time: u64): i32 {
-  if (kn === 0 || kn > MAX_KEY || vn > MAX_VALUE) return BAD_ARGUMENT
-  let status = prepare(e, RECORD_HEADER + kn + vn)
+  if (kn === 0 || kn > MAX_KEY || vn > MAX_VALUE) return badChange(e)
+  if (e.inside) return changeInside(e, PUT, k, kn, v, vn)
+  let status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn + vn)
   if (status !== OK) return status
   e.seq++
   status = insert(e, k, kn, v, vn)
@@ -149,8 +225,9 @@ export function put(e: Engine, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32, t
 
 /** Takes a key out; NOT_FOUND if there is none, and then nothing changes. */
 export function del(e: Engine, k: Uint8Array, kn: u32, time: u64): i32 {
-  if (kn === 0 || kn > MAX_KEY) return BAD_ARGUMENT
-  let status = prepare(e, RECORD_HEADER + kn)
+  if (kn === 0 || kn > MAX_KEY) return badChange(e)
+  if (e.inside) return changeInside(e, DELETE, k, kn, k, 0)
+  let status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn)
   if (status !== OK) return status
   e.seq++
   status = remove(e, k, kn)
@@ -166,6 +243,7 @@ export function del(e: Engine, k: Uint8Array, kn: u32, time: u64): i32 {
 /** Returns OK when no change so far can be lost any more. After an error nobody knows, until the next open. */
 export function commit(e: Engine): i32 {
   if (e.status !== OK) return e.status
+  if (e.inside) return BAD_ARGUMENT
   if (e.groupEnd === 0) return OK
   const size = padGroup(e.group!, e.groupEnd)
   if (size > e.logSize - e.logEnd) return checkpoint(e) // it has the changes of the group too
@@ -180,6 +258,7 @@ export function commit(e: Engine): i32 {
 /** Brings `pages` to the state of now and starts the other log file. */
 export function checkpoint(e: Engine): i32 {
   if (e.status !== OK) return e.status
+  if (e.inside) return BAD_ARGUMENT
   const mem = e.mem!, tmp = e.tmp!, dirty = e.dirty!, table = e.table!, list = e.list!, b = e.group!
   const count: u32 = e.dirtyCount + 1, header = journalHeaderSize(count), generation: u64 = e.generation + 1n
   const log = (generation & 1n) === 0n ? e.logFile0 : e.logFile1
@@ -299,10 +378,10 @@ function replay(e: Engine): i32 {
   if (size < 0n) return IO_ERROR
   e.logSize = Number(size)
   if (diskRead(log, b, 0, BLOCK, 0n) !== BLOCK || !logHeaderIsWhole(b) || r64(b, 16) !== e.generation || r64(b, 24) !== e.seq + 1n) return DAMAGED
-  // `b` has `have` bytes of the file from `base` on; a record needs less than two blocks.
+  // `b` has `have` bytes of the file from `base` on. A group is not larger than `b`, so after a read its next record is there.
   let base: u32 = BLOCK, have: u32 = 0, at: u32 = 0, first = true
   while (true) {
-    if (at + 2 * BLOCK > have && base + have < e.logSize) {
+    if (base + have < e.logSize && (at + RECORD_HEADER > have || at + claimedLength(b, at) > have)) {
       base += at & -BLOCK
       at &= BLOCK - 1
       const got = diskRead(log, b, 0, GROUP, BigInt(base))
@@ -317,28 +396,30 @@ function replay(e: Engine): i32 {
       continue
     }
     first = false
-    const kn = r16(b, at + 54), vn = r32(b, at + 56), k = at + RECORD_HEADER
     e.seq++
-    const status = b[at + 52] === PUT
-      ? insert(e, b.subarray(k, k + kn), kn, b.subarray(k + kn, k + kn + vn), vn)
-      : remove(e, b.subarray(k, k + kn), kn)
-    if (status !== OK) return status === NOT_FOUND ? DAMAGED : status
+    for (let c: u32 = at + RECORD_HEADER; c < end; c = changeEnd(b, c, end)) {
+      const kn = r16(b, c + 6), vn = r32(b, c + 8), k: u32 = c + CHANGE_HEADER
+      const status = b[c + 4] === PUT
+        ? insert(e, b.subarray(k, k + kn), kn, b.subarray(k + kn, k + kn + vn), vn)
+        : remove(e, b.subarray(k, k + kn), kn)
+      if (status !== OK) return status === NOT_FOUND ? DAMAGED : status
+    }
     at = end
   }
   // A group is written after the one before it is safe. So if a later one is
   // here, what is missing was there once, and somebody was told that it lasts.
-  for (let from: u32 = base + at; from < e.logSize; from += GROUP) {
+  let from: u32 = base + at
+  while (from < e.logSize) {
     const got = diskRead(log, b, 0, GROUP, BigInt(from))
     if (got < 0) return IO_ERROR
-    for (let i: u32 = 0; i < got; i += BLOCK) {
-      // A record at the end of the buffer may go on in the next part: read it whole.
+    if (got === 0) break
+    let i: u32 = 0
+    for (; i < got; i += BLOCK) {
       if (b[i] !== 1 || (r16(b, i + 2) & FIRST_OF_GROUP) === 0) continue
-      if (i + 2 * BLOCK > got) {
-        const n = diskRead(log, e.tmp!, 0, 2 * BLOCK, BigInt(from + i))
-        if (n < 0) return IO_ERROR
-        if (recordEnd(e.tmp!, 0, n, e.seed) !== 0) return DAMAGED
-      } else if (recordEnd(b, i, got, e.seed) !== 0) return DAMAGED
+      if (i > 0 && i + claimedLength(b, i) > got) break // read again from here, to have all of it
+      if (recordEnd(b, i, got, e.seed) !== 0) return DAMAGED
     }
+    from += i
   }
   return OK
 }

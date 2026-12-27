@@ -135,6 +135,17 @@ unsafe fn split(e: &mut Engine, g: u32, new: u32, k: *const u8, kn: u32, v: *con
     w32(e.child, 0, r32(m, h + 4));
     sn
 }
+unsafe fn save_old(e: &mut Engine, k: *const u8, kn: u32, c: u32) {
+    let (m, b, from) = (e.mem, e.undo, e.undo_end);
+    let vn = if c == 0 { 0 } else { r16(m, c + 2) };
+    let i = from + kn + vn;
+    copy(b, from, k, 0, kn);
+    if vn > 0 { copy(b, from + kn, m, c + 4 + kn, vn) }
+    w16(b, i, kn);
+    w16(b, i + 2, vn);
+    w32(b, i + 4, if c == 0 { 0 } else { 1 });
+    e.undo_end = i + 8;
+}
 pub unsafe fn new_tree(e: &mut Engine) -> i32 {
     let g = new_page(e, LEAF);
     if g == 0 { return e.status }
@@ -150,6 +161,7 @@ pub unsafe fn insert(e: &mut Engine, k: *const u8, kn: u32, v: *const u8, vn: u3
     touch(e, g);
     e.changes += 1;
     let mut i = search(m, g, k, kn);
+    if e.saving { save_old(e, k, kn, if i >= FOUND { cell_at(m, g, i - FOUND) } else { 0 }) }
     if i >= FOUND {
         i -= FOUND;
         let c = cell_at(m, g, i);
@@ -207,6 +219,7 @@ pub unsafe fn remove(e: &mut Engine, k: *const u8, kn: u32) -> i32 {
     if g == 0 { return e.status }
     let i = search(m, g, k, kn);
     if i < FOUND { return NOT_FOUND }
+    if e.saving { save_old(e, k, kn, cell_at(m, g, i - FOUND)) }
     touch(e, g);
     e.changes += 1;
     e.rows -= 1;

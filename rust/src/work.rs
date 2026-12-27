@@ -71,7 +71,7 @@ pub unsafe fn mixed_work(e: &mut Engine, steps: u32, seed: u32) -> i32 {
     free_array(v, 4096);
     OK
 }
-/// The same on files: a commit after 1 to 32 changes.
+/// The same on files: with commits and with transactions, some of them taken back.
 pub unsafe fn mixed_store(e: &mut Engine, steps: u32, seed: u32) -> i32 {
     let (k, v) = (array::<u8>(1024), array::<u8>(4096));
     let mut x = seed as u64;
@@ -86,19 +86,25 @@ pub unsafe fn mixed_store(e: &mut Engine, steps: u32, seed: u32) -> i32 {
         if (r >> 8) & 15 < grow {
             fill(v, i as u8, 0, vn);
             let status = put(e, k, kn, v, vn, i as u64);
-            if status != OK { return status }
+            if status != OK && status != TOO_LARGE { return status }
         } else {
             let status = del(e, k, kn, i as u64);
-            if status != OK && status != NOT_FOUND { return status }
+            if status != OK && status != NOT_FOUND && status != TOO_LARGE { return status }
         }
-        if r >> 26 == 0 || i & 31 == 31 {
+        let turn = (r >> 15) & 15;
+        if if e.inside { turn < 2 } else { turn == 2 } {
+            let status = if !e.inside { begin(e, i as u64) } else if turn == 0 { undo(e) } else { end(e) };
+            if status != OK && status != TOO_LARGE { return status }
+        }
+        if !e.inside && (r >> 26 == 0 || i & 31 == 31) {
             let status = commit(e);
             if status != OK { return status }
         }
     }
     free_array(k, 1024);
     free_array(v, 4096);
-    OK
+    let status = if e.inside { end(e) } else { OK };
+    if status == TOO_LARGE { OK } else { status }
 }
 /// Puts the rows `first` to `first + n`, with a commit after `group` of them.
 pub unsafe fn write_rows(e: &mut Engine, first: u32, n: u32, group: u32) -> i32 {

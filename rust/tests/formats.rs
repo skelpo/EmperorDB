@@ -46,6 +46,17 @@ fn log_is_golden() {
         assert_eq!(pad_group(b, end), 4 * BLOCK);
         assert!(log_header_is_whole(b));
         assert_eq!(record_end(b, BLOCK, 4 * BLOCK, seed), second);
+        let mut many = vec![0u8; 3 * BLOCK as usize];
+        let m = many.as_mut_ptr();
+        write_log_header(m, 5, 13);
+        let mut c = add_change(m, BLOCK + RECORD_HEADER, PUT, b"k".as_ptr(), 1, b"v".as_ptr(), 1);
+        c = add_change(m, c, DELETE, b"gone".as_ptr(), 4, b"".as_ptr(), 0);
+        c = add_change(m, c, PUT, long().as_ptr(), 1024, big().as_ptr(), 4096);
+        finish_record(m, BLOCK, c, seed, FIRST_OF_GROUP, 13, 77);
+        let last = write_record(m, c, seed, 0, 14, 0, PUT, b"z".as_ptr(), 1, b"".as_ptr(), 0);
+        pad_group(m, last);
+        assert!(many == golden("log-many"), "log-many");
+        assert_eq!(record_end(many.as_ptr(), BLOCK, 3 * BLOCK, seed), c);
         assert_eq!(record_end(b, next, end, seed), end);
         assert_eq!(record_end(b, next, end - 1, seed), 0);
         assert_eq!(record_end(b, next, end, generation_seed(3)), 0);

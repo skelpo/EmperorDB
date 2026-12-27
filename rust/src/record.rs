@@ -2,7 +2,9 @@
 use crate::bytes::*;
 
 pub const BLOCK: u32 = 4096;
-pub const RECORD_HEADER: u32 = 60;
+pub const RECORD_HEADER: u32 = 48;
+pub const CHANGE_HEADER: u32 = 12;
+pub const MAX_TRANSACTION: u32 = 1 << 19;
 pub const PUT: u8 = 1;
 pub const DELETE: u8 = 2;
 pub const FIRST_OF_GROUP: u32 = 1;
@@ -27,36 +29,52 @@ pub unsafe fn generation_seed(generation: u64) -> u32 { crc32c(0, generation.to_
 unsafe fn record_crc(b: *const u8, from: u32, end: u32, seed: u32) -> u32 {
     crc32c(crc32c(seed, b, from, from + 12), b, from + 16, end)
 }
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn write_record(b: *mut u8, from: u32, seed: u32, flags: u32, seq: u64, time: u64, op: u8,
-    k: *const u8, kn: u32, v: *const u8, vn: u32) -> u32 {
-    let end = from + RECORD_HEADER + kn + vn;
+pub unsafe fn add_change(b: *mut u8, from: u32, op: u8, k: *const u8, kn: u32, v: *const u8, vn: u32) -> u32 {
+    w32(b, from, 0);
+    set(b, from + 4, op);
+    set(b, from + 5, 0);
+    w16(b, from + 6, kn);
+    w32(b, from + 8, vn);
+    copy(b, from + CHANGE_HEADER, k, 0, kn);
+    copy(b, from + CHANGE_HEADER + kn, v, 0, vn);
+    from + CHANGE_HEADER + kn + vn
+}
+pub unsafe fn finish_record(b: *mut u8, from: u32, end: u32, seed: u32, flags: u32, seq: u64, time: u64) {
     set(b, from, VERSION);
     set(b, from + 1, TRANSACTION);
     w16(b, from + 2, flags);
-    w32(b, from + 4, 12 + kn + vn);
+    w32(b, from + 4, end - from - RECORD_HEADER);
     w32(b, from + 8, 0);
     w64(b, from + 16, seq);
     w64(b, from + 24, 0);
     w64(b, from + 32, time);
     w64(b, from + 40, 0);
-    w32(b, from + 48, 0);
-    set(b, from + 52, op);
-    set(b, from + 53, 0);
-    w16(b, from + 54, kn);
-    w32(b, from + 56, vn);
-    copy(b, from + RECORD_HEADER, k, 0, kn);
-    copy(b, from + RECORD_HEADER + kn, v, 0, vn);
     w32(b, from + 12, record_crc(b, from, end, seed));
+}
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn write_record(b: *mut u8, from: u32, seed: u32, flags: u32, seq: u64, time: u64, op: u8,
+    k: *const u8, kn: u32, v: *const u8, vn: u32) -> u32 {
+    let end = add_change(b, from + RECORD_HEADER, op, k, kn, v, vn);
+    finish_record(b, from, end, seed, flags, seq, time);
     end
+}
+pub unsafe fn claimed_length(b: *const u8, from: u32) -> u32 { RECORD_HEADER + r32(b, from + 4).min(MAX_TRANSACTION) }
+pub unsafe fn change_end(b: *const u8, from: u32, limit: u32) -> u32 {
+    if from + CHANGE_HEADER > limit { return 0 }
+    let (op, kn, vn) = (at(b, from + 4), r16(b, from + 6), r32(b, from + 8));
+    if kn == 0 || kn > MAX_KEY || vn > MAX_VALUE || (op != PUT && (op != DELETE || vn != 0)) { return 0 }
+    let end = from + CHANGE_HEADER + kn + vn;
+    if end <= limit { end } else { 0 }
 }
 pub unsafe fn record_end(b: *const u8, from: u32, limit: u32, seed: u32) -> u32 {
     if from + RECORD_HEADER > limit || at(b, from) != VERSION || at(b, from + 1) != TRANSACTION { return 0 }
-    let (length, kn, vn, op) = (r32(b, from + 4), r16(b, from + 54), r32(b, from + 56), at(b, from + 52));
-    if kn == 0 || kn > MAX_KEY || vn > MAX_VALUE || length != 12 + kn + vn { return 0 }
-    let end = from + 48 + length;
+    let length = r32(b, from + 4);
+    if length == 0 || length > MAX_TRANSACTION { return 0 }
+    let end = from + RECORD_HEADER + length;
     if end > limit || r32(b, from + 12) != record_crc(b, from, end, seed) { return 0 }
-    if op == PUT || (op == DELETE && vn == 0) { end } else { 0 }
+    let mut c = from + RECORD_HEADER;
+    while c != 0 && c < end { c = change_end(b, c, end) }
+    c
 }
 pub unsafe fn pad_group(b: *mut u8, end: u32) -> u32 {
     let next = (end + BLOCK - 1) & BLOCK.wrapping_neg();

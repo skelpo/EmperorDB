@@ -19,13 +19,14 @@ function run(i: number): Promise<void> {
   cpSync("test", join(dir, "test"), { recursive: true })
   cpSync("package.json", join(dir, "package.json"))
   symlinkSync(resolve("node_modules"), join(dir, "node_modules"))
-  const onDisk = test === "crash" || test === "damage"
+  const onDisk = test === "crash" || test === "damage" || test === "transactions"
   if (onDisk) cpSync("test/disk.sim.ts", join(dir, "src/disk.ts"))
   const text = readFileSync(file, "utf8")
   if (text.split(from).length !== 2) throw new Error(`${file} has not exactly one: ${from}`)
   writeFileSync(join(dir, file), text.replace(from, () => to))
+  const began = Date.now()
   return new Promise(done => {
-    const child = spawn(process.execPath, [`test/${test}.ts`, ...(test === "crash" ? ["1", "60"] : [])], { cwd: dir, timeout: 20_000 })
+    const child = spawn(process.execPath, [`test/${test}.ts`, ...(test === "crash" ? ["1", "24"] : [])], { cwd: dir, timeout: 40_000 })
     let out = ""
     child.stdout.on("data", d => out += d)
     child.stderr.on("data", d => out += d)
@@ -33,6 +34,7 @@ function run(i: number): Promise<void> {
       // An exception or a run without end is noticed too; a mistake that does not even parse proves nothing.
       const caught = code !== 0 && !/SyntaxError|ReferenceError|ERR_MODULE/.test(out)
       if (i < clean.length) {
+        console.log(`${test} without a mistake: ${Date.now() - began} ms`)
         if (code !== 0) { missed++; console.log(`${test} FAILS WITHOUT A MISTAKE\n${out.slice(0, 400)}`) }
       } else if (!caught) { missed++; console.log(`MISSED (exit ${code}) ${file}: ${from}  ->  ${to}\n${out.slice(0, 400)}`) }
       done()

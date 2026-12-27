@@ -10,7 +10,9 @@ pub const DAMAGED: i32 = 4;
 pub const CHANGED: i32 = 5;
 pub const TOO_SMALL: i32 = 6;
 pub const EXISTS: i32 = 7;
+pub const TOO_LARGE: i32 = 8;
 pub const LEAST_FRAMES: u32 = 40;
+pub const FRAMES_OF_ONE: u32 = 20;
 pub const GROUP: u32 = 1 << 20;
 pub const MAX_DEPTH: u32 = 16;
 pub const NO_PAGE: u32 = 0;
@@ -53,6 +55,13 @@ pub struct Engine {
     pub log_file_1: i32,
     pub group: *mut u8,
     pub group_end: u32,
+    pub inside: bool,
+    pub refused: i32,
+    pub time: u64,
+    pub change_end: u32,
+    pub saving: bool,
+    pub undo: *mut u8,
+    pub undo_end: u32,
     pub list: *mut u8,
     pub generation: u64,
     pub seed: u32,
@@ -69,6 +78,7 @@ pub unsafe fn new_engine(frames: u32) -> Box<Engine> {
         root: 0, height: 0, pages: 1, free_page: NO_PAGE, rows: 0, changes: 0,
         path: array(MAX_DEPTH), slot: array(MAX_DEPTH), upper: array(1024), lower: array(1024), child: array(4),
         seq: 0, status: OK, pages_file: -1, journal_file: -1, log_file_0: -1, log_file_1: -1, group: array(GROUP), group_end: 0,
+        inside: false, refused: OK, time: 0, change_end: 0, saving: false, undo: array(GROUP), undo_end: 0,
         list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, checkpoints: 0,
     })
 }
@@ -87,6 +97,7 @@ impl Drop for Engine {
             free_array(self.lower, 1024);
             free_array(self.child, 4);
             free_array(self.group, GROUP);
+            free_array(self.undo, GROUP);
             free_array(self.list, journal_header_size(self.frames));
         }
     }

@@ -12,9 +12,11 @@ export const DAMAGED = 4
 export const CHANGED = 5 // a cursor whose tree was changed after its start
 export const TOO_SMALL = 6 // the memory cannot hold all changed pages
 export const EXISTS = 7
+export const TOO_LARGE = 8 // a transaction with more than the memory or the log can take at once
 
 // Half of the frames may have changed pages, and one operation needs up to 20 more.
 export const LEAST_FRAMES = 40
+export const FRAMES_OF_ONE = 20
 export const GROUP = 1 << 20 // most bytes of a group; also the buffer that pages are gathered in
 
 export const MAX_DEPTH = 16
@@ -57,6 +59,13 @@ export class Engine {
   logFile1: i32 = -1
   group: Uint8Array | null = null // records since the last commit
   groupEnd: u32 = 0
+  inside: boolean = false // between `begin` and `end` or `undo`
+  refused: i32 = OK // why a change of this transaction was refused; then all of it is
+  time: u64 = 0n
+  changeEnd: u32 = 0 // where its next change goes in `group`
+  saving: boolean = false // changes of the tree keep what was there before
+  undo: Uint8Array | null = null
+  undoEnd: u32 = 0
   list: Uint8Array | null = null // the header of the journal
   generation: u64 = 0n
   seed: u32 = 0 // of the generation's checksums
@@ -83,6 +92,7 @@ export function newEngine(frames: u32): Engine {
   e.lower = alloc(u8, 1024)
   e.child = alloc(u8, 4)
   e.group = alloc(u8, GROUP)
+  e.undo = alloc(u8, GROUP)
   e.list = alloc(u8, journalHeaderSize(frames + 1))
   return e
 }
@@ -100,6 +110,7 @@ export function freeEngine(e: Engine): void {
   if (e.lower !== null) free(e.lower)
   if (e.child !== null) free(e.child)
   if (e.group !== null) free(e.group)
+  if (e.undo !== null) free(e.undo)
   if (e.list !== null) free(e.list)
   free(e)
 }

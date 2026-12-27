@@ -11,4 +11,5 @@ pub mod pool;
 pub mod record;
 pub mod store;
 pub mod tree;
+pub mod undo;
 pub mod work;

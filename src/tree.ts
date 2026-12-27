@@ -171,6 +171,17 @@ function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array
   return sn
 }
 
+/** Keeps for undo.ts what a key had: the cell at `c`, or nothing when that is 0. */
+function saveOld(e: Engine, k: Uint8Array, kn: u32, c: u32): void {
+  const m = e.mem!, b = e.undo!, from = e.undoEnd, vn: u32 = c === 0 ? 0 : r16(m, c + 2), at: u32 = from + kn + vn
+  b.set(k.subarray(0, kn), from)
+  if (vn > 0) b.set(m.subarray(c + 4 + kn, c + 4 + kn + vn), from + kn)
+  w16(b, at, kn)
+  w16(b, at + 2, vn)
+  w32(b, at + 4, c === 0 ? 0 : 1)
+  e.undoEnd = at + 8
+}
+
 /** Makes an empty tree. */
 export function newTree(e: Engine): i32 {
   const g = newPage(e, LEAF)
@@ -189,6 +200,7 @@ export function insert(e: Engine, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32
   touch(e, g)
   e.changes++
   let at = search(m, g, k, kn)
+  if (e.saving) saveOld(e, k, kn, at >= FOUND ? cellAt(m, g, at - FOUND) : 0)
   if (at >= FOUND) {
     at -= FOUND
     const c = cellAt(m, g, at)
@@ -251,6 +263,7 @@ export function remove(e: Engine, k: Uint8Array, kn: u32): i32 {
   if (g === 0) return e.status
   let at = search(m, g, k, kn)
   if (at < FOUND) return NOT_FOUND
+  if (e.saving) saveOld(e, k, kn, cellAt(m, g, at - FOUND))
   touch(e, g)
   e.changes++
   e.rows--

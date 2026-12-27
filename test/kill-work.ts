@@ -1,11 +1,11 @@
 "use native"
-// What a child of kill.ts does. Change number n follows from the seed and n alone,
-// so the state after any number of changes can be worked out without a record of them.
+// What a child of kill.ts does. Transaction n has 1 to 4 changes, which follow from the seed and n
+// alone, so the state after any number of them can be worked out without a record of them.
 import { alloc, free, type i32, type i64, u32, type u64, u8 } from "@perryts/native"
 import { copyCellOut } from "../src/access.ts"
 import { treeProblem } from "../src/check.ts"
 import { Engine, NOT_FOUND, OK } from "../src/engine.ts"
-import { commit, del, put } from "../src/store.ts"
+import { begin, commit, del, end, put, undo } from "../src/store.ts"
 import { find } from "../src/tree.ts"
 
 declare function write(fd: i32, b: Uint8Array, n: i64): i64
@@ -31,13 +31,16 @@ function valueOf(r: u32, n: u32, v: Uint8Array): u32 {
   return size
 }
 
+/** How many changes transaction `n` has. Change `j` of it has the number 4 * n + j. */
+function changesOf(seed: u32, n: u32): u32 { return 1 + (mix(seed, n + 0x80000000) & 3) }
+
 /** 0 if the database has exactly the state after its last change, else the number of what is wrong. */
 export function verify(e: Engine, seed: u32): i32 {
   const last = alloc(u32, KEYS), k = alloc(u8, 64), v = alloc(u8, 400), row = alloc(u8, 1024)
   const seq: u32 = Number(e.seq)
   let rows: u32 = 0
-  for (let n: u32 = 1; n <= seq; n++) {
-    const r = mix(seed, n), i: u32 = r % KEYS
+  for (let t: u32 = 1; t <= seq; t++) for (let j: u32 = 0; j < changesOf(seed, t); j++) {
+    const n: u32 = 4 * t + j, r = mix(seed, n), i: u32 = r % KEYS
     const remove = (r >>> 28) < 6 && last[i] !== 0
     if (remove) rows--
     else if (last[i] === 0) rows++
@@ -70,13 +73,23 @@ export function tell(b: Uint8Array, x: u64): boolean {
 export function writeForever(e: Engine, seed: u32): i32 {
   const k = alloc(u8, 64), v = alloc(u8, 400), b = alloc(u8, 8)
   while (true) {
-    const n: u32 = Number(e.seq) + 1, r = mix(seed, n), kn = keyOf(r % KEYS, k)
-    let status: i32 = NOT_FOUND
-    if ((r >>> 28) < 6) status = del(e, k, kn, BigInt(n))
-    if (status === NOT_FOUND) status = put(e, k, kn, v, valueOf(r, n, v), BigInt(n))
-    if (status !== OK) return status
+    const n: u32 = Number(e.seq) + 1, back = (mix(seed, n + 0x20000000) & 7) === 0
+    // One in eight is made twice, and the first time taken back.
+    for (let round: u32 = back ? 0 : 1; round < 2; round++) {
+      let status = begin(e, BigInt(n))
+      if (status !== OK) return status
+      for (let j: u32 = 0; j < changesOf(seed, n); j++) {
+        const c: u32 = 4 * n + j + (round === 0 ? 1000 : 0), r = mix(seed, c), kn = keyOf(r % KEYS, k)
+        status = NOT_FOUND
+        if ((r >>> 28) < 6) status = del(e, k, kn, 0n)
+        if (status === NOT_FOUND) status = put(e, k, kn, v, valueOf(r, c, v), 0n)
+        if (status !== OK) return status
+      }
+      status = round === 0 ? undo(e) : end(e)
+      if (status !== OK) return status
+    }
     if ((mix(seed, n + 0x40000000) & 7) === 0) {
-      status = commit(e)
+      const status = commit(e)
       if (status !== OK) return status
       if (!tell(b, e.durable)) return -1
     }

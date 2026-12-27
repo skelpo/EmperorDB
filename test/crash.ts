@@ -1,8 +1,8 @@
 // crash.ts [first seed] [seeds]: random changes on the simulated disk, which loses its power or fails
 // at a random call, also in the middle of a recovery. After each, the database must have a state that it
 // went through, not older than the last one that was confirmed. Then it goes on from there.
-import { type Engine, NOT_FOUND, OK } from "../src/engine.ts"
-import { closeStore, commit, create, del, openStore, put } from "../src/store.ts"
+import { type Engine, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
+import { begin, closeStore, commit, create, del, end, openStore, put, undo } from "../src/store.ts"
 import { cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
 import { checkpointCount, copyCellOut, durableSeq, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
@@ -39,14 +39,14 @@ function before(a: number, b: number): boolean {
 }
 const order: number[] = Array.from({ length: MOST_KEYS }, (_, i) => i).sort((a, b) => a === b ? 0 : before(a, b) ? -1 : 1)
 
-let crashes = 0, inRecovery = 0, failures = 0, checkpoints = 0, lostTail = 0, kept = 0, outgrown = 0
-function compare(e: Engine, history: Change[], seq: number): void {
-  const last: number[] = new Array(MOST_KEYS).fill(-1) // for each key the change it has its value from
+let crashes = 0, inRecovery = 0, failures = 0, checkpoints = 0, lostTail = 0, kept = 0, outgrown = 0, together = 0, undone = 0, refused = 0
+/** `history[i]` are the changes of number i + 1. */
+function compare(e: Engine, history: Change[][], seq: number): void {
+  const last: (Change | null)[] = new Array(MOST_KEYS).fill(null) // for each key the change it has its value from
   let rows = 0
-  for (let i = 0; i < seq; i++) {
-    const c = history[i]
-    rows += (c.put ? 1 : 0) - (last[c.key] >= 0 ? 1 : 0)
-    last[c.key] = c.put ? i : -1
+  for (let i = 0; i < seq; i++) for (const c of history[i]) {
+    rows += (c.put ? 1 : 0) - (last[c.key] !== null ? 1 : 0)
+    last[c.key] = c.put ? c : null
   }
   const problem = treeProblem(e)
   if (problem !== 0) fail("tree problem " + problem)
@@ -55,11 +55,12 @@ function compare(e: Engine, history: Change[], seq: number): void {
   seek(e, cursor, key, 0)
   for (let o = 0; o < MOST_KEYS; o++) {
     const k = order[o]
-    if (last[k] < 0) continue
+    const c = last[k]
+    if (c === null) continue
     const at = next(e, cursor)
     if (at === 0) fail("a row is missing at sequence " + seq)
     copyCellOut(e, at, row)
-    const n = row[0] | (row[1] << 8), m = row[2] | (row[3] << 8), c = history[last[k]]
+    const n = row[0] | (row[1] << 8), m = row[2] | (row[3] << 8)
     if (n !== keyOf(k)) fail("a key of another size at sequence " + seq)
     for (let i = 0; i < n; i++) if (row[4 + i] !== key[i]) fail("another key at sequence " + seq)
     if (m !== c.size) fail("a value of another size at sequence " + seq)
@@ -85,7 +86,7 @@ for (let seed = first; seed < first + seeds; seed++) {
     if (storeStatusAfter() !== OK && create(folder, logSize) !== OK) fail("create after a crash")
   } else simPlan(0, 0)
 
-  let history: Change[] = [], confirmed = 0
+  let history: Change[][] = [], confirmed = 0
   let e = openStore(folder, frames)
   if (storeStatus(e) !== OK) fail("first open gives " + storeStatus(e))
   for (let crash = 0; crash < CRASHES; crash++) {
@@ -94,16 +95,39 @@ for (let seed = first; seed < first + seeds; seed++) {
     simPlan(broken ? 0 : when, broken ? when : 0)
     let status = OK
     while (status === OK) {
-      const c: Change = { key: random(keys), size: random(large) === 0 ? random(4097) : random(200), value: random(256), put: random(10) < 6 }
-      const n = keyOf(c.key)
-      history.push(c)
-      if (c.put) {
-        valueOf(c)
-        status = put(e, key, n, value, c.size, 5n)
-      } else status = del(e, key, n, 5n)
-      if (status === NOT_FOUND) { history.pop(); status = OK; continue }
+      // Half are changes on their own, the others 1 to 12 as one, and some of these are taken back.
+      const many = random(2) === 0 ? 0 : 1 + random(12), back = many > 0 && random(4) === 0, made: Change[] = []
+      if (many > 0) status = begin(e, 5n)
       if (status !== OK) break
-      if (Number(lastSeq(e)) !== history.length) fail("the sequence number is not the number of changes")
+      history.push(made) // from here on it may be there after a crash
+      for (let j = 0; j < Math.max(many, 1) && status === OK; j++) {
+        const c: Change = { key: random(keys), size: random(large) === 0 ? random(4097) : random(200), value: random(256), put: random(10) < 6 }
+        const n = keyOf(c.key)
+        if (c.put) {
+          valueOf(c)
+          made.push(c) // a change on its own can reach the disk before `put` returns an error
+          status = put(e, key, n, value, c.size, 5n)
+          if (status !== OK && many > 0) made.pop()
+        } else {
+          made.push(c)
+          status = del(e, key, n, 5n)
+          if (status !== OK) made.pop()
+          if (status === NOT_FOUND) status = OK
+        }
+      }
+      if (status === TOO_LARGE) {
+        refused++
+        status = end(e)
+        if (status === OK) fail("end after a refused change says OK")
+        if (status === TOO_LARGE) status = OK
+        history.pop()
+      } else if (many > 0 && status === OK) {
+        status = back ? undo(e) : end(e)
+        if (back) { undone++; history.pop() } else if (made.length === 0) history.pop()
+        else together++
+      } else if (made.length === 0) history.pop()
+      if (status !== OK) break
+      if (Number(lastSeq(e)) !== history.length) fail(`the sequence number is ${lastSeq(e)} after ${history.length} transactions`)
       if (random(group) === 0) status = commit(e)
       if (status === OK) confirmed = Number(durableSeq(e))
       if (status === OK && random(40) === 0) { // what it holds in memory, before any crash
@@ -148,6 +172,7 @@ function storeStatusAfter(): number {
   return s
 }
 console.log(`crash: ${seeds} seeds, ${crashes} crashes (${failures} after a failed call, ${inRecovery} more in recovery), ` +
-  `${checkpoints} checkpoints, ${kept} times all changes were there and ${lostTail} times some unconfirmed were gone, ${outgrown} times the memory was too small for all pages`)
+  `${checkpoints} checkpoints, ${kept} times all changes were there and ${lostTail} times some unconfirmed were gone, ${outgrown} times the memory was too small for all pages, ` +
+  `${together} transactions of several changes, ${undone} taken back, ${refused} too large`)
 // A test that never reaches the hard cases proves nothing.
-if (seeds >= 40 && (inRecovery < 20 || checkpoints < seeds || lostTail < 20 || kept < 20 || outgrown < 20)) fail("the hard cases are missing")
+if (seeds >= 40 && (inRecovery < 20 || checkpoints < seeds || lostTail < 20 || kept < 20 || outgrown < 20 || together < 1000 || undone < 200)) fail("the hard cases are missing")

@@ -1,7 +1,7 @@
 // The formats against the files of golden.py, and every damaged byte noticed.
 import { readFileSync } from "node:fs"
 import { addCell, FREE, initPage, INNER, LEAF, metaIsWhole, PAGE, PAGE_HEADER, pageCrc, pageIsWhole, sealPage, writeMeta } from "../src/page.ts"
-import { BLOCK, DELETE, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, padGroup, PUT, recordEnd, writeLogHeader, writeRecord } from "../src/record.ts"
+import { addChange, BLOCK, DELETE, finishRecord, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "../src/record.ts"
 import { claimedCount, entryCrc, entryPage, initJournal, journalHeaderIsWhole, journalHeaderSize, sealJournal, setEntry } from "../src/journal.ts"
 import { r16, r32, w32, w64 } from "../src/bytes.ts"
 
@@ -88,6 +88,36 @@ for (let i = 0; i < BLOCK; i += i < 40 ? 1 : 31) {
   check(!logHeaderIsWhole(log), "a log header damaged at byte " + i)
   log[i] ^= 1 << (i & 7)
 }
+
+// a record of several changes
+const many = new Uint8Array(3 * BLOCK)
+writeLogHeader(many, 5n, 13n)
+let c = addChange(many, BLOCK + RECORD_HEADER, PUT, bytes("k"), 1, bytes("v"), 1)
+const secondChange = c
+c = addChange(many, c, DELETE, bytes("gone"), 4, none, 0)
+c = addChange(many, c, PUT, long, 1024, big, 4096)
+finishRecord(many, BLOCK, c, seed, FIRST_OF_GROUP, 13n, 77n)
+const manyEnd = writeRecord(many, c, seed, 0, 14n, 0n, PUT, bytes("z"), 1, none, 0)
+padGroup(many, manyEnd)
+same(many, golden("log-many"), "log-many")
+check(recordEnd(many, BLOCK, many.length, seed) === c && recordEnd(many, c, many.length, seed) === manyEnd, "a record of three changes and one after it")
+// The checksum is right, but what is in it is not.
+for (const [at, x, what] of [[4, 3, "an unknown operation"], [6, 0, "an empty key"], [7, 5, "a key that is too long"], [10, 1, "a value that is too long"], [8, 9, "a delete with a value"]] as [number, number, string][]) {
+  const old = many[secondChange + at]
+  many[secondChange + at] = x
+  finishRecord(many, BLOCK, c, seed, FIRST_OF_GROUP, 13n, 77n)
+  check(recordEnd(many, BLOCK, many.length, seed) === 0, what)
+  many[secondChange + at] = old
+}
+for (const [kn, vn, op, good] of [[1, 0, PUT, true], [0, 5, PUT, false], [1024, 4096, PUT, true], [1025, 0, PUT, false], [3, 4097, PUT, false], [3, 0, DELETE, true], [3, 1, DELETE, false]] as [number, number, number, boolean][]) {
+  const one = new Uint8Array(3 * BLOCK), e = addChange(one, RECORD_HEADER, op, new Uint8Array(1025), kn, new Uint8Array(4097), vn)
+  finishRecord(one, 0, e, seed, FIRST_OF_GROUP, 1n, 0n)
+  check(recordEnd(one, 0, one.length, seed) === (good ? e : 0), `a change with a key of ${kn}, a value of ${vn} and operation ${op}`)
+}
+finishRecord(many, BLOCK, c - 1, seed, FIRST_OF_GROUP, 13n, 77n)
+check(recordEnd(many, BLOCK, many.length, seed) === 0, "the last change goes past the record")
+finishRecord(many, BLOCK, BLOCK + RECORD_HEADER, seed, FIRST_OF_GROUP, 13n, 77n)
+check(recordEnd(many, BLOCK, many.length, seed) === 0, "a record without a change")
 
 // journal
 const list = [0, 1, 3], journal = new Uint8Array(4 * PAGE)

@@ -20,6 +20,7 @@
   "exclude": [
     "test/crash.ts",
     "test/damage.ts",
+    "test/transactions.ts",
     "out",
     "node_modules",
     "vendor",

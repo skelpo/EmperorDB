@@ -2,7 +2,7 @@
 
 A small storage engine in native TypeScript, compiled by [Perry](https://github.com/PerryTS/perry). Early work: the file format can still change.
 
-- One table, bytes to bytes: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Keys up to 1024 bytes, values up to 4096.
+- One table, bytes to bytes: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. `begin` and `end` make several changes one: after a crash all of them are there or none. `undo` takes them back. Keys up to 1024 bytes, values up to 4096.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
 - One thread, one process. macOS only for now.
 
@@ -16,6 +16,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     node test/tree.ts                                                # random changes against a model
     test/sim.sh out/sim && (cd out/sim && node test/crash.ts)        # power failures on a simulated disk
     test/sim.sh out/sim && (cd out/sim && node test/damage.ts)       # damaged files
+    test/sim.sh out/sim && (cd out/sim && node test/transactions.ts) # several changes as one
     node test/plant.ts                                               # plants mistakes; the tests must catch each
 
 These run in Node. `mini.sh` compiles them with Perry on another Mac, compares the files of both engines, and kills a writing process again and again (`test/kill.ts`).
