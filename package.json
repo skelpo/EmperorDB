@@ -5,7 +5,7 @@
   "scripts": {
     "golden": "python3 test/golden.py test/golden",
     "test": "node test/formats.ts",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit && test/sim.sh out/sim && tsc --noEmit -p out/sim"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
