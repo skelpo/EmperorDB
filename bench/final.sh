@@ -1,10 +1,10 @@
 #!/bin/bash
 # final.sh [rounds]: on the mini, after ./mini.sh. Both engines take turns, on files with the same bytes.
 set -eu
-export PATH=~/.cargo/bin:/opt/homebrew/opt/llvm@23/bin:/opt/homebrew/bin:$PATH PERRY_RUNTIME_DIR=$HOME/m7-perry/bin TMPDIR=$HOME/m7-perry/tmp RUSTFLAGS=-Ctarget-cpu=apple-m1
+export PATH=~/.cargo/bin:/opt/homebrew/opt/llvm@23/bin:/opt/homebrew/bin:$PATH PERRY_RUNTIME_DIR=$HOME/m7-perry/bin-new TMPDIR=$HOME/m7-perry/tmp RUSTFLAGS=-Ctarget-cpu=apple-m1
 R=${1:-5}; D=~/m7-perry/data/bench; O=out/final; rm -rf "$D" "$O"; mkdir -p "$D" "$O"
 bench/nosync.sh out/nosync
-(cd out/nosync && ~/m7-perry/bin/perry compile bench/store.ts -o store > store.log 2>&1) & p=$!
+(cd out/nosync && ~/m7-perry/bin-new/perry compile bench/store.ts -o store > store.log 2>&1) & p=$!
 (cd out/nosync/rust && cargo build --release 2>&1 | grep -E "^error" -A6 || true) & q=$!
 wait $p; wait $q
 ts() { out/store "$@"; }; rs() { rust/target/release/store_tool "$@"; }
@@ -14,8 +14,8 @@ for s in ts rs; do mkdir "$D/$s"; $s fill "$D/$s" 1000000 4096 16384 | sed "s/^/
 cmp "$D/ts/pages" "$D/rs/pages" && echo "same pages"
 for r in $(seq "$R"); do
   for s in ts rs; do
-    $s read "$D/$s" 1000000 1000000 16384 >> "$O/$s.read256"
-    $s read "$D/$s" 1000000 300000 2048 >> "$O/$s.read32"
+    $s read "$D/$s" 1000000 300000 16384 >> "$O/$s.read256"
+    $s read "$D/$s" 1000000 100000 2048 >> "$O/$s.read32"
   done
 done
 at=1000000

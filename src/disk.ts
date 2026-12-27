@@ -1,16 +1,13 @@
 "use native"
 // The files of the system. The tests put disk.sim.ts in the place of this file.
 import { type i32, type i64, type u32 } from "@perryts/native"
-import { close, creat, open, pread, pwrite } from "@perryts/native/c"
+import { close, creat, F_FULLFSYNC, fcntl, fdatasync, O_RDONLY, O_RDWR, open, pread, pwrite } from "@perryts/native/c"
 
-declare function fcntl(fd: i32, command: i32, value: i32): i32
+declare const __platform__: number // of Perry: 0 is macOS, 4 is Linux
 declare function lseek(fd: i32, at: i64, from: i32): i64
 
-const READ_WRITE = 2
-const F_FULLFSYNC = 51 // macOS: only this waits until the disk has it
-
 /** Opens a file for reading and writing; -1 if that fails. A path ends with a 0 byte. */
-export function diskOpen(path: Uint8Array): i32 { return open(path, READ_WRITE, 0) }
+export function diskOpen(path: Uint8Array): i32 { return open(path, O_RDWR, 0) }
 
 /** Makes a file, or empties it. */
 export function diskCreate(path: Uint8Array): i32 {
@@ -47,11 +44,14 @@ export function diskWrite(fd: i32, b: Uint8Array, from: u32, n: u32, at: i64): b
 }
 
 /** Returns when the disk has everything written to the file so far, or false. */
-export function diskSync(fd: i32): boolean { return fcntl(fd, F_FULLFSYNC, 0) !== -1 }
+export function diskSync(fd: i32): boolean {
+  // On macOS only this waits for the disk itself.
+  return __platform__ === 0 ? fcntl(fd, F_FULLFSYNC, 0) !== -1 : fdatasync(fd) === 0
+}
 
 /** The same for the names of the files in a folder. */
 export function diskSyncFolder(path: Uint8Array): boolean {
-  const fd = open(path, 0, 0)
+  const fd = open(path, O_RDONLY, 0)
   if (fd < 0) return false
   const ok = diskSync(fd)
   return close(fd) === 0 && ok

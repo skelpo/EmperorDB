@@ -6,8 +6,8 @@ rsync -a --delete --exclude .git --exclude node_modules --exclude rust/target --
 rsync -aL --delete node_modules/@perryts "$HOST:m7-perry/engine/node_modules/"
 ssh "$HOST" 'bash -s' <<'R'
 cd ~/m7-perry/engine; mkdir -p out
-export PATH=~/nodebin:~/.cargo/bin:/opt/homebrew/opt/llvm@23/bin:/opt/homebrew/bin:$PATH PERRY_RUNTIME_DIR=$HOME/m7-perry/bin TMPDIR=$HOME/m7-perry/tmp RUSTFLAGS=-Ctarget-cpu=apple-m1
-compile() { ( cd "$1" && ~/m7-perry/bin/perry compile "$2" -o "$HOME/m7-perry/engine/out/$3" > "$HOME/m7-perry/engine/out/$3.log" 2>&1 || { echo "NOT COMPILED $3"; grep -iE "error|-->" -A5 "$HOME/m7-perry/engine/out/$3.log" | head -20; } ) }
+export PATH=~/nodebin:~/.cargo/bin:/opt/homebrew/opt/llvm@23/bin:/opt/homebrew/bin:$PATH PERRY_RUNTIME_DIR=$HOME/m7-perry/bin-new TMPDIR=$HOME/m7-perry/tmp RUSTFLAGS=-Ctarget-cpu=apple-m1
+compile() { ( cd "$1" && ~/m7-perry/bin-new/perry compile "$2" -o "$HOME/m7-perry/engine/out/$3" > "$HOME/m7-perry/engine/out/$3.log" 2>&1 || { echo "NOT COMPILED $3"; grep -iE "error|-->" -A5 "$HOME/m7-perry/engine/out/$3.log" | head -20; } ) }
 part() { local n=$1 t=$SECONDS; shift; "$@" > "out/$n.out" 2>&1; local c=$?; echo "== $n: exit $c, $((SECONDS - t)) s"; tail -8 "out/$n.out"; }
 rust() ( cd rust && cargo build --release 2>&1 | grep -E "^(error|warning)" -A6 | head -40; )
 sim() ( cd out/sim && "../$1" "${@:2}" )
