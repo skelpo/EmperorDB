@@ -147,5 +147,22 @@
   ["tree", "src/tree.ts", "need: u32 = 6 + kn + (vn & SIZE)", "need: u32 = 4 + kn + (vn & SIZE)"],
   ["transactions", "src/store.ts", " || memoryIsShort(e, vn)) {\n    e.refused", ") {\n    e.refused"],
   ["transactions", "src/store.ts", "prepare(e, RECORD_HEADER + MAX_TRANSACTION, 0)", "prepare(e, RECORD_HEADER, 0)"],
-  ["transactions", "src/store.ts", "  if (e.changeEnd === e.groupEnd + RECORD_HEADER) return OK // no change\n  const status = freeOld", "  const status = freeOld"]
+  ["transactions", "src/store.ts", "  if (e.changeEnd === e.groupEnd + RECORD_HEADER) return OK // no change\n  const status = freeOld", "  const status = freeOld"],
+  ["rows", "src/row.ts", "((count + 7) >>> 3)", "(count >>> 3)"],
+  ["rows", "src/row.ts", "      l.before![f] = text\n", ""],
+  ["rows", "src/row.ts", "  b.fill(0, 0, l.fixed)\n", ""],
+  ["rows", "src/row.ts", "  if (l.texts![f] === 1) w32(b, l.place![f], w.end)\n", ""],
+  ["rows", "src/row.ts", "(w.end | OUTSIDE) >>> 0", "w.end"],
+  ["rows", "src/row.ts", "(r32(b, r + before) & ~OUTSIDE) >>> 0", "r32(b, r + before)"],
+  ["rows", "src/row.ts", "end >= OUTSIDE ? r32(b, start) : r + end - start", "r + end - start"],
+  ["rows", "src/row.ts", "  w.end += 4\n", ""],
+  ["rows", "src/row.ts", "  w64(b, 4, seq)\n", ""],
+  ["rows", "src/key.ts", "(v ^ 0x80000000) >>> 0", "v >>> 0"],
+  ["rows", "src/key.ts", "BigInt.asUintN(64, v) ^ 0x8000000000000000n", "BigInt.asUintN(64, v)"],
+  ["rows", "src/key.ts", "    if (x === 0) b[to++] = 255\n", ""],
+  ["rows", "src/key.ts", "b[to++] = 255", "b[to++] = 1"],
+  ["rows", "src/key.ts", "  b[to + 1] = 0\n  return to + 2", "  return to + 1"],
+  ["rows", "src/key.ts", "  if (to + 2 > room) return 0\n  b[to] = 0", "  b[to] = 0"],
+  ["rows", "src/key.ts", "b[i] = 255 - b[i]", "b[i] = b[i]"],
+  ["rows", "src/key.ts", "b[at] = 1; return at + 1", "b[at] = 0; return at + 1"]
 ]

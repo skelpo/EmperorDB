@@ -52,3 +52,28 @@ Records of a group follow each other without gaps. A group starts at a block and
 
 ## `journal`
 Header: crc of the rest of the header (4), version 1 (4), `ENGJRNL\0`, page count (4), 0 (4), checkpoint sequence (8), then page number (4) and page crc (4) for each page, then zeros up to a multiple of 16,384. The pages follow in the same order.
+
+## Rows
+The value of a row in the tree of a table. The fields have the order and the kinds that the version of the table says.
+
+| Bytes | Field |
+| --- | --- |
+| 0-1 | version of the table |
+| 2-3 | 0 |
+| 4-11 | sequence number of the change that wrote it |
+| 12- | one bit a field, the lowest first: 1 is null |
+| then | the fields without gaps: bool 1 byte, i32 4, i64 8, and for a text 4: where it ends in the row. A null is 0, or for a text the end of the one before |
+| then | the texts, one after the other |
+
+A text that is stored outside of the row has 0x80000000 added to its end, and in the row only its length (4).
+
+## Keys
+The bytes of a key sort as its fields do, one after the other.
+
+| Field | Bytes |
+| --- | --- |
+| one that may be null | 0 for null, and nothing more; else 1, then the value |
+| bool | 0 or 1 |
+| i32, i64 | the highest byte first, with the highest bit turned round |
+| text | its bytes, with 0 255 for each 0, then 0 0 |
+| one that sorts down | all of its bytes, also the first one of a null, as 255 minus the byte |

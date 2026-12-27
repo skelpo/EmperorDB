@@ -13,6 +13,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     (cd vendor/perry-native && npm install && npm run build)
     npm install
     node test/formats.ts                                             # file formats against files made by test/golden.py
+    node test/rows.ts                                                # rows and keys
     node test/tree.ts                                                # random changes against a model
     test/sim.sh out/sim && (cd out/sim && node test/crash.ts)        # power failures on a simulated disk
     test/sim.sh out/sim && (cd out/sim && node test/damage.ts)       # damaged files

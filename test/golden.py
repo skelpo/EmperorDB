@@ -57,6 +57,20 @@ def journal(checkpoint, pages):
     rest = rest.ljust(size - 4, b"\0")
     return struct.pack("<I", crc32c(rest)) + rest + b"".join(pages)
 
+def row(version, seq, fields):
+    """fields: (kind, value); a text is bytes, an int stands for one stored outside, None is null."""
+    nulls, fixed, texts = 0, b"", b""
+    start = 12 + (len(fields) + 7) // 8 + sum({"bool": 1, "i32": 4, "i64": 8, "text": 4}[k] for k, _ in fields)
+    for i, (kind, value) in enumerate(fields):
+        nulls |= (value is None) << i
+        if kind == "text":
+            outside = isinstance(value, int)
+            texts += struct.pack("<I", value) if outside else value or b""
+            fixed += struct.pack("<I", start + len(texts) + (outside << 31))
+        else:
+            fixed += struct.pack({"bool": "<B", "i32": "<i", "i64": "<q"}[kind], value or 0)
+    return struct.pack("<HHQ", version, 0, seq) + nulls.to_bytes((len(fields) + 7) // 8, "little") + fixed + texts
+
 def main(folder):
     os.makedirs(folder, exist_ok=True)
     big = bytes(i * 7 & 255 for i in range(4096))
@@ -70,7 +84,9 @@ def main(folder):
                group([record(5, 1, 15, 2**63 + 5, 1, long_key, big)])]
     long_value = bytes(i * 11 & 255 for i in range(20000))
     long_pages = page(1, 9, VALUE, next_free=2, body=long_value[:16352]) + page(2, 9, VALUE, body=long_value[16352:]) + page(3, 9, LEAF, [(b"long", (20000, 1, 2))])
-    files = {"pages-long": long_pages, "pages": head + leaf + inner + free, "log": log_header(5, 13) + b"".join(records),
+    some = row(3, 0x0102030405060708, [("i64", -2), ("text", b"title"), ("bool", 1), ("text", None), ("i32", -5), ("text", b""), ("text", 20000),
+        ("i64", None), ("bool", 0), ("text", "grün".encode()), ("i32", None)])
+    files = {"row": some, "pages-long": long_pages, "pages": head + leaf + inner + free, "log": log_header(5, 13) + b"".join(records),
              "log-many": log_header(5, 13) + group([transaction(5, 1, 13, 77, [(0, 1, b"k", b"v"), (3, 2, b"gone", b""), (999, 1, long_key, big)]), record(5, 0, 14, 0, 1, b"z", b"")]),
              "journal": journal(12, [head, leaf, free]),
              # 2,045 entries are the first count whose list needs a second header page.
