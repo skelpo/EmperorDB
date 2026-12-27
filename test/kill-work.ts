@@ -1,0 +1,84 @@
+"use native"
+// What a child of kill.ts does. Change number n follows from the seed and n alone,
+// so the state after any number of changes can be worked out without a record of them.
+import { alloc, free, type i32, type i64, u32, type u64, u8 } from "@perryts/native"
+import { copyCellOut } from "../src/access.ts"
+import { treeProblem } from "../src/check.ts"
+import { Engine, NOT_FOUND, OK } from "../src/engine.ts"
+import { commit, del, put } from "../src/store.ts"
+import { find } from "../src/tree.ts"
+
+declare function write(fd: i32, b: Uint8Array, n: i64): i64
+
+const KEYS = 500
+
+function mix(seed: u32, n: u32): u32 {
+  let x = (Math.imul(n, 0x9e3779b1) ^ seed) >>> 0
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0
+  return (x ^ (x >>> 16)) >>> 0
+}
+function keyOf(i: u32, k: Uint8Array): u32 {
+  const n: u32 = 8 + i % 40
+  k.fill(5, 0, n)
+  k[n - 2] = i >>> 8
+  k[n - 1] = i & 255
+  return n
+}
+function valueOf(r: u32, n: u32, v: Uint8Array): u32 {
+  const size: u32 = (r >>> 12) % 400
+  for (let i: u32 = 0; i < size; i++) v[i] = (n + i) & 255
+  return size
+}
+
+/** 0 if the database has exactly the state after its last change, else the number of what is wrong. */
+export function verify(e: Engine, seed: u32): i32 {
+  const last = alloc(u32, KEYS), k = alloc(u8, 64), v = alloc(u8, 400), row = alloc(u8, 1024)
+  const seq: u32 = Number(e.seq)
+  let rows: u32 = 0
+  for (let n: u32 = 1; n <= seq; n++) {
+    const r = mix(seed, n), i: u32 = r % KEYS
+    const remove = (r >>> 28) < 6 && last[i] !== 0
+    if (remove) rows--
+    else if (last[i] === 0) rows++
+    last[i] = remove ? 0 : n
+  }
+  let wrong: i32 = treeProblem(e) !== 0 ? 1 : e.rows !== BigInt(rows) ? 2 : 0
+  for (let i: u32 = 0; i < KEYS && wrong === 0; i++) {
+    const kn = keyOf(i, k), at = find(e, k, kn)
+    if ((at !== 0) !== (last[i] !== 0)) wrong = 3
+    if (at === 0 || wrong !== 0) continue
+    copyCellOut(e, at, row)
+    const vn = valueOf(mix(seed, last[i]), last[i], v)
+    if ((row[2] | (row[3] << 8)) !== vn) wrong = 4
+    for (let j: u32 = 0; j < vn; j++) if (row[4 + kn + j] !== v[j]) wrong = 5
+  }
+  free(last)
+  free(k)
+  free(v)
+  free(row)
+  return wrong
+}
+
+/** Tells the parent one number: 8 bytes, the lowest first. */
+export function tell(b: Uint8Array, x: u64): boolean {
+  for (let i: u32 = 0; i < 8; i++) b[i] = Number((x >> BigInt(i * 8)) & 255n)
+  return write(1, b, 8n) === 8n
+}
+
+/** Makes changes until it is killed, and tells each confirmed sequence number. Returns only after an error. */
+export function writeForever(e: Engine, seed: u32): i32 {
+  const k = alloc(u8, 64), v = alloc(u8, 400), b = alloc(u8, 8)
+  while (true) {
+    const n: u32 = Number(e.seq) + 1, r = mix(seed, n), kn = keyOf(r % KEYS, k)
+    let status: i32 = NOT_FOUND
+    if ((r >>> 28) < 6) status = del(e, k, kn, BigInt(n))
+    if (status === NOT_FOUND) status = put(e, k, kn, v, valueOf(r, n, v), BigInt(n))
+    if (status !== OK) return status
+    if ((mix(seed, n + 0x40000000) & 7) === 0) {
+      status = commit(e)
+      if (status !== OK) return status
+      if (!tell(b, e.durable)) return -1
+    }
+  }
+}

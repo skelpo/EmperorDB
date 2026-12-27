@@ -30,31 +30,43 @@ function keyOf(k: number): number { // 20 to 40 bytes, equal at the start
 }
 function valueOf(c: Change): void { for (let i = 0; i < c.size; i++) value[i] = (c.value + i) & 255 }
 
+const MOST_KEYS = 900
+/** Whether key `a` comes before key `b`, byte by byte, the shorter one first. */
+function before(a: number, b: number): boolean {
+  const n = keyOf(a), x = key.slice(0, n), m = keyOf(b)
+  for (let i = 0; i < n && i < m; i++) if (x[i] !== key[i]) return x[i] < key[i]
+  return n < m
+}
+const order: number[] = Array.from({ length: MOST_KEYS }, (_, i) => i).sort((a, b) => a === b ? 0 : before(a, b) ? -1 : 1)
+
 let crashes = 0, inRecovery = 0, failures = 0, checkpoints = 0, lostTail = 0, kept = 0, outgrown = 0
 function compare(e: Engine, history: Change[], seq: number): void {
-  const model = new Map<string, Change>()
+  const last: number[] = new Array(MOST_KEYS).fill(-1) // for each key the change it has its value from
+  let rows = 0
   for (let i = 0; i < seq; i++) {
-    const c = history[i], n = keyOf(c.key), k = String.fromCharCode(...key.subarray(0, n))
-    if (c.put) model.set(k, c)
-    else model.delete(k)
+    const c = history[i]
+    rows += (c.put ? 1 : 0) - (last[c.key] >= 0 ? 1 : 0)
+    last[c.key] = c.put ? i : -1
   }
   const problem = treeProblem(e)
   if (problem !== 0) fail("tree problem " + problem)
-  if (Number(rowCount(e)) !== model.size) fail(`${rowCount(e)} rows, not ${model.size}, at sequence ${seq}`)
+  if (Number(rowCount(e)) !== rows) fail(`${rowCount(e)} rows, not ${rows}, at sequence ${seq}`)
   const cursor = newCursor()
   seek(e, cursor, key, 0)
-  for (const k of [...model.keys()].sort()) {
+  for (let o = 0; o < MOST_KEYS; o++) {
+    const k = order[o]
+    if (last[k] < 0) continue
     const at = next(e, cursor)
     if (at === 0) fail("a row is missing at sequence " + seq)
     copyCellOut(e, at, row)
-    const n = row[0] | (row[1] << 8), m = row[2] | (row[3] << 8), c = model.get(k)!
-    if (n !== k.length || String.fromCharCode(...row.subarray(4, 4 + n)) !== k) fail("another key at sequence " + seq)
-    valueOf(c)
+    const n = row[0] | (row[1] << 8), m = row[2] | (row[3] << 8), c = history[last[k]]
+    if (n !== keyOf(k)) fail("a key of another size at sequence " + seq)
+    for (let i = 0; i < n; i++) if (row[4 + i] !== key[i]) fail("another key at sequence " + seq)
     if (m !== c.size) fail("a value of another size at sequence " + seq)
-    for (let i = 0; i < m; i++) if (row[4 + n + i] !== value[i]) fail("another value at sequence " + seq)
+    for (let i = 0; i < m; i++) if (row[4 + n + i] !== ((c.value + i) & 255)) fail("another value at sequence " + seq)
   }
   const extra = next(e, cursor)
-  if (extra !== 0 || cursorStatus(cursor) !== OK) fail(`after the last row there is ${extra}, status ${cursorStatus(cursor)}, engine ${storeStatus(e)}, rows ${model.size}, history ${history.length}, pages ${pageCount(e)}`)
+  if (extra !== 0 || cursorStatus(cursor) !== OK) fail(`after the last row there is ${extra}, status ${cursorStatus(cursor)}`)
   freeCursor(cursor)
 }
 
