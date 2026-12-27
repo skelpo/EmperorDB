@@ -1,0 +1,36 @@
+#!/bin/bash
+# all.sh [long]: all tests as compiled programs, side by side: formats, tree, transactions, damage and crashes on the
+# simulated disk, both engines on real files, and real kills. `long` adds 10,000 kills and over 10,000 simulated crashes.
+# PERRY is the compiler, DATA an empty folder for database files (a folder in memory is fine: a kill shows the same there).
+set -u
+cd "$(dirname "$0")/.."; E=$PWD; mkdir -p out; bad=0
+: "${PERRY:?}" "${DATA:?}"
+compile() { ( cd "$1" && "$PERRY" compile "$2" -o "$E/out/$3" > "$E/out/$3.log" 2>&1 || { echo "NOT COMPILED $3"; grep -iE "error|-->" -A5 "$E/out/$3.log" | head -20; } ) }
+part() { local n=$1 t=$SECONDS; shift; "$@" > "$E/out/$n.out" 2>&1; local c=$?; echo "== $n: exit $c, $((SECONDS - t)) s"; tail -8 "$E/out/$n.out"; return $c; }
+rust() ( cd rust && cargo build --release 2>&1 | grep -E "^(error|warning)" -A6 | head -40 )
+rust_tests() ( cd rust && cargo test --release 2>&1 | grep -E "^test |error|panicked" )
+sim() ( cd out/sim && "../$1" "${@:2}" )
+all() { local p; for p in "$@"; do wait "$p" || bad=1; done; }
+P="formats tree store damage crash transactions kill-child kill-slow"
+for p in $P; do rm -f "out/$p"; done # an old program must not pass for a new one
+test/sim.sh out/sim; test/slow.sh out/slow; t=$SECONDS
+rust & compile . test/formats.ts formats & compile . test/tree.ts tree & compile . bench/store.ts store & wait
+compile out/sim test/damage.ts damage & compile out/sim test/transactions.ts transactions & compile out/sim test/crash.ts crash & wait
+compile . test/kill-child.ts kill-child & compile out/slow test/kill-child.ts kill-slow & rust_tests > out/rust.out & wait
+cat out/rust.out; grep -q "ok$" out/rust.out && ! grep -qE "FAILED|error" out/rust.out || bad=1
+echo "== compiled in $((SECONDS - t)) s"
+a=()
+part formats out/formats & a+=($!); part damage sim damage & a+=($!); part transactions sim transactions & a+=($!)
+part tree1 out/tree 1 8 6000 & a+=($!); part tree2 out/tree 9 8 6000 & a+=($!)
+part crash1 sim crash 1 40 & a+=($!); part crash2 sim crash 41 40 & a+=($!)
+part twins test/twins.sh "$E/out/store" "$E/rust/target/release/store_tool" "$DATA/twins" & a+=($!)
+all "${a[@]}"; a=()
+n=200; [ "${1:-}" = long ] && n=5000
+part kill node test/kill.ts out/kill-child "$DATA/kill" $n $((n > 200 ? 4 : 2)) & a+=($!)
+part kill-slow node test/kill.ts out/kill-slow "$DATA/slow" $n $((n > 200 ? 4 : 2)) & a+=($!)
+if [ "${1:-}" = long ]; then
+  part crash3 sim crash 1000 420 & a+=($!); part crash4 sim crash 2000 420 & a+=($!)
+fi
+all "${a[@]}"
+[ $bad = 0 ] && echo "ALL PASSED" || echo "SOMETHING FAILED"
+exit $bad
