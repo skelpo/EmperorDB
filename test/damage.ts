@@ -125,7 +125,7 @@ const LOG = 2
   check(reopened(400) === OK, "and again with 400")
 }
 { // no page of an operation leaves memory before its end
-  closeStore(start(4000, 100))
+  closeStore(start(12000, 1000))
   const e = openStore(folder, 40)
   check(storeStatus(e) === OK && pageCount(e) > 45, "more pages than frames")
   beginOperation(e)

@@ -7,7 +7,10 @@ import { join, resolve } from "node:path"
 type Plant = [test: string, file: string, from: string, to: string]
 const plants: Plant[] = JSON.parse(readFileSync("test/plants.json", "utf8"))
 const root = mkdtempSync(join(tmpdir(), "plant-"))
-const wanted = plants.filter(p => !process.argv[2] || p[0] === process.argv[2])
+const chosen = plants.filter(p => !process.argv[2] || p[0] === process.argv[2])
+// Without a mistake each test must pass, or its failures say nothing.
+const clean: Plant[] = [...new Set(chosen.map(p => p[0]))].map(test => [test, "src/page.ts", "const VERSION = 1", "const VERSION = 1 "])
+const wanted = [...clean, ...chosen]
 let missed = 0, next = 0
 
 function run(i: number): Promise<void> {
@@ -29,7 +32,9 @@ function run(i: number): Promise<void> {
     child.on("close", code => {
       // An exception or a run without end is noticed too; a mistake that does not even parse proves nothing.
       const caught = code !== 0 && !/SyntaxError|ReferenceError|ERR_MODULE/.test(out)
-      if (!caught) { missed++; console.log(`MISSED (exit ${code}) ${file}: ${from}  ->  ${to}\n${out.slice(0, 400)}`) }
+      if (i < clean.length) {
+        if (code !== 0) { missed++; console.log(`${test} FAILS WITHOUT A MISTAKE\n${out.slice(0, 400)}`) }
+      } else if (!caught) { missed++; console.log(`MISSED (exit ${code}) ${file}: ${from}  ->  ${to}\n${out.slice(0, 400)}`) }
       done()
     })
   })
@@ -37,5 +42,5 @@ function run(i: number): Promise<void> {
 async function worker(): Promise<void> { while (next < wanted.length) await run(next++) }
 await Promise.all(Array.from({ length: Math.min(4, availableParallelism()) }, worker))
 rmSync(root, { recursive: true })
-console.log(`plants: ${wanted.length} mistakes, ${missed} not caught`)
+console.log(`plants: ${chosen.length} mistakes, ${missed} not caught`)
 process.exit(missed > 0 ? 1 : 0)

@@ -1,5 +1,5 @@
 //! The work of the benchmarks and of the comparison of files, as src/work.ts.
-use crate::{bytes::*, cursor::*, engine::*, page::*, pool::*, tree::*};
+use crate::{bytes::*, cursor::*, engine::*, page::*, pool::*, store::*, tree::*};
 
 pub unsafe fn row_key(i: u64, k: *mut u8) {
     let mut h = (i ^ (i >> 31)).wrapping_mul(0x9e3779b97f4a7c15);
@@ -70,6 +70,55 @@ pub unsafe fn mixed_work(e: &mut Engine, steps: u32, seed: u32) -> i32 {
     free_array(k, 1024);
     free_array(v, 4096);
     OK
+}
+/// The same on files: a commit after 1 to 32 changes.
+pub unsafe fn mixed_store(e: &mut Engine, steps: u32, seed: u32) -> i32 {
+    let (k, v) = (array::<u8>(1024), array::<u8>(4096));
+    let mut x = seed as u64;
+    for i in 0..steps {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let r = (x >> 33) as u32;
+        let kn = if r & 15 == 0 { 700 + (r >> 4) % 325 } else { 2 + (r >> 4) % 60 };
+        fill(k, 5, 0, kn);
+        w16(k, kn - 2, (r >> 12) % 3000);
+        let vn = if r & 0xf0000 == 0 { 3000 + (r >> 20) % 1097 } else { (r >> 20) % 300 };
+        let grow = if (i / 2000) & 1 == 0 { 12 } else { 5 };
+        if (r >> 8) & 15 < grow {
+            fill(v, i as u8, 0, vn);
+            let status = put(e, k, kn, v, vn, i as u64);
+            if status != OK { return status }
+        } else {
+            let status = del(e, k, kn, i as u64);
+            if status != OK && status != NOT_FOUND { return status }
+        }
+        if r >> 26 == 0 || i & 31 == 31 {
+            let status = commit(e);
+            if status != OK { return status }
+        }
+    }
+    free_array(k, 1024);
+    free_array(v, 4096);
+    OK
+}
+/// Puts the rows `first` to `first + n`, with a commit after `group` of them.
+pub unsafe fn write_rows(e: &mut Engine, first: u32, n: u32, group: u32) -> i32 {
+    let (k, v) = (array::<u8>(16), array::<u8>(100));
+    fill(v, 7, 0, 100);
+    let mut left = group;
+    for i in first..first + n {
+        row_key(i as u64, k);
+        let status = put(e, k, 16, v, 100, i as u64);
+        if status != OK { return status }
+        left -= 1;
+        if left == 0 {
+            let status = commit(e);
+            if status != OK { return status }
+            left = group;
+        }
+    }
+    free_array(k, 16);
+    free_array(v, 100);
+    commit(e)
 }
 /// One number for all bytes of all pages.
 pub unsafe fn digest(e: &mut Engine) -> u32 {

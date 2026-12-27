@@ -6,6 +6,7 @@ import { Cursor, next, seek } from "./cursor.ts"
 import { Engine, NOT_FOUND, OK } from "./engine.ts"
 import { PAGE } from "./page.ts"
 import { beginOperation, fix } from "./pool.ts"
+import { commit, del, put } from "./store.ts"
 import { find, insert, remove } from "./tree.ts"
 
 const FACTOR = 6364136223846793005n
@@ -85,6 +86,56 @@ export function mixedWork(e: Engine, steps: u32, seed: u32): i32 {
   free(k)
   free(v)
   return OK
+}
+
+/** The same on files: a commit after 1 to 32 changes. */
+export function mixedStore(e: Engine, steps: u32, seed: u32): i32 {
+  const k = alloc(u8, 1024), v = alloc(u8, 4096)
+  let x: u64 = BigInt(seed)
+  for (let i: u32 = 0; i < steps; i++) {
+    x = BigInt.asUintN(64, x * FACTOR + STEP)
+    const r: u32 = Number(x >> 33n)
+    const kn: u32 = (r & 15) === 0 ? 700 + (r >>> 4) % 325 : 2 + (r >>> 4) % 60
+    k.fill(5, 0, kn)
+    w16(k, kn - 2, (r >>> 12) % 3000)
+    const vn: u32 = (r & 0xf0000) === 0 ? 3000 + (r >>> 20) % 1097 : (r >>> 20) % 300
+    const grow: u32 = (((i / 2000) >>> 0) & 1) === 0 ? 12 : 5
+    if (((r >>> 8) & 15) < grow) {
+      v.fill(i & 255, 0, vn)
+      const status = put(e, k, kn, v, vn, BigInt(i))
+      if (status !== OK) return status
+    } else {
+      const status = del(e, k, kn, BigInt(i))
+      if (status !== OK && status !== NOT_FOUND) return status
+    }
+    if (r >>> 26 === 0 || (i & 31) === 31) {
+      const status = commit(e)
+      if (status !== OK) return status
+    }
+  }
+  free(k)
+  free(v)
+  return OK
+}
+
+/** Puts the rows `first` to `first + n`, with a commit after `group` of them. */
+export function writeRows(e: Engine, first: u32, n: u32, group: u32): i32 {
+  const k = alloc(u8, 16), v = alloc(u8, 100)
+  v.fill(7)
+  let left = group
+  for (let i: u32 = first; i < first + n; i++) {
+    rowKey(BigInt(i), k)
+    const status = put(e, k, 16, v, 100, BigInt(i))
+    if (status !== OK) return status
+    if (--left === 0) {
+      const status = commit(e)
+      if (status !== OK) return status
+      left = group
+    }
+  }
+  free(k)
+  free(v)
+  return commit(e)
 }
 
 /** One number for all bytes of all pages. */

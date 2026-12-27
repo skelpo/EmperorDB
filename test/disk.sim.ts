@@ -186,7 +186,7 @@ function called(): u32 {
 function fileOf(path: Uint8Array): u32 {
   // The last letter of pages, journal, log-0 and log-1. A path may be longer than its name.
   let n: u32 = 0
-  while (path[n] !== 0) n++
+  while (n < path.length && path[n] !== 0) n++
   const last = path[n - 1]
   return last === 115 ? 0 : last === 108 ? 1 : last === 48 ? 2 : 3
 }
