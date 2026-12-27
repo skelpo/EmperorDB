@@ -1,0 +1,21 @@
+# EmperorDB
+
+A small storage engine in native TypeScript, compiled by [Perry](https://github.com/PerryTS/perry). Early work: the file format can still change.
+
+- One table, bytes to bytes: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Keys up to 1024 bytes, values up to 4096.
+- A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
+- One thread, one process. macOS only for now.
+
+`FORMATS.md` describes the files. `rust/` has the same engine in Rust. It is there to compare speed and files, not to be used.
+
+## Tests
+
+    (cd vendor/perry-native && npm install && npm run build)
+    npm install
+    node test/formats.ts                                             # file formats against files made by test/golden.py
+    node test/tree.ts                                                # random changes against a model
+    test/sim.sh out/sim && (cd out/sim && node test/crash.ts)        # power failures on a simulated disk
+    test/sim.sh out/sim && (cd out/sim && node test/damage.ts)       # damaged files
+    node test/plant.ts                                               # plants mistakes; the tests must catch each
+
+These run in Node. `mini.sh` compiles them with Perry on another Mac, compares the files of both engines, and kills a writing process again and again (`test/kill.ts`).
