@@ -2,7 +2,7 @@
 
 A small storage engine in native TypeScript, compiled by [Perry](https://github.com/PerryTS/perry). Early work: the file format can still change.
 
-- One table, bytes to bytes: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Up to 1,000 trees in one database, each with its own keys: a table is one, an index is another, and one transaction can change several. `begin` and `end` make several changes one: after a crash all of them are there or none. `undo` takes them back. Keys up to 1024 bytes, values up to 4096.
+- Bytes to bytes, in order of the keys: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Up to 1,000 trees in one database, each with its own keys: a table is one, an index is another, and one transaction can change several. `begin` and `end` make several changes one: after a crash all of them are there or none. `undo` takes them back. Keys up to 1024 bytes, values up to 4096.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
 - One thread, one process. macOS only for now.
 
