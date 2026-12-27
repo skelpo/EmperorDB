@@ -1,0 +1,148 @@
+// Fixed cases on the simulated disk: damage is reported, never passed over, and `create` destroys nothing.
+import { BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, IO_ERROR, NOT_FOUND, OK, TOO_SMALL } from "../src/engine.ts"
+import { checkpoint, closeStore, commit, create, del, openStore, put } from "../src/store.ts"
+import { find } from "../src/tree.ts"
+import { beginOperation, fix } from "../src/pool.ts"
+import { durableSeq, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
+import { simByte, simCalls, simCrash, simDamage, simPlan, simReset, simSize } from "../src/disk.ts"
+
+let checks = 0, failed = 0
+function check(ok: boolean, what: string): void {
+  checks++
+  if (!ok) { failed++; console.log("FAILED " + what) }
+}
+const folder = new Uint8Array([100]), value = new Uint8Array(4096), PAGES = 0, JOURNAL = 1, BLOCK = 4096, PAGE = 16384
+const keyOf = (i: number): Uint8Array => new Uint8Array([107, i >> 8, i & 255])
+function start(rows: number, perGroup: number, frames = 100, logSize = 256 * BLOCK): Engine {
+  simReset(7)
+  check(create(folder, logSize) === OK, "create")
+  const e = openStore(folder, frames)
+  check(storeStatus(e) === OK, "open")
+  for (let i = 0; i < rows; i++) {
+    check(put(e, keyOf(i), 3, value, 50, BigInt(i)) === OK, "put")
+    if ((i + 1) % perGroup === 0) check(commit(e) === OK, "commit")
+  }
+  return e
+}
+function reopened(frames = 100): number {
+  const e = openStore(folder, frames), s = storeStatus(e)
+  closeStore(e)
+  return s
+}
+// The generation of the first open is 2, so its records are in log-0, file 2.
+const LOG = 2
+
+{ // arguments
+  const e = start(3, 1)
+  check(put(e, keyOf(1), 0, value, 1, 0n) === BAD_ARGUMENT, "an empty key")
+  check(put(e, new Uint8Array(1025), 1025, value, 1, 0n) === BAD_ARGUMENT, "a key of 1025 bytes")
+  check(put(e, keyOf(1), 3, new Uint8Array(4097), 4097, 0n) === BAD_ARGUMENT, "a value of 4097 bytes")
+  check(put(e, new Uint8Array(1024), 1024, value, 4096, 0n) === OK, "the largest row")
+  check(del(e, keyOf(9), 3, 0n) === NOT_FOUND && Number(lastSeq(e)) === 4, "a delete of nothing is no change")
+  check(find(e, keyOf(2), 3) !== 0 && find(e, keyOf(3), 3) === 0, "find")
+  check(create(folder, 256 * BLOCK) === EXISTS, "create where a database is")
+  check(create(folder, BLOCK) === BAD_ARGUMENT, "a log of one block")
+  check(closeStore(e) === OK, "close")
+  const again = openStore(folder, 100)
+  check(Number(rowCount(again)) === 4 && Number(lastSeq(again)) === 4, "close commits")
+  closeStore(again)
+}
+{ // a confirmed record in the middle of the log is damaged: a later group proves it
+  closeStore(start(6, 1))
+  simDamage(LOG, 3 * BLOCK + 70, 1)
+  check(reopened() === DAMAGED, "a damaged record before others")
+  simDamage(LOG, 3 * BLOCK + 70, 1)
+  check(reopened() === OK, "the same without the damage")
+}
+{ // the last record cannot be told from one that was never whole
+  closeStore(start(6, 1))
+  simDamage(LOG, 6 * BLOCK + 70, 1)
+  const e = openStore(folder, 100)
+  check(storeStatus(e) === OK && Number(lastSeq(e)) === 5, "a damaged last record ends the log")
+  closeStore(e)
+}
+{ // records that a crash left after the end do not come back
+  const e = start(6, 1)
+  closeStore(e)
+  simDamage(LOG, 5 * BLOCK + 70, 1) // number 5 is gone, 6 is whole, but must not be proof: take its flag
+  check(reopened() === DAMAGED, "number 6 proves that 5 was safe")
+}
+{ // damaged pages
+  const e = start(400, 50)
+  check(checkpoint(e) === OK, "checkpoint")
+  closeStore(e)
+  check(simSize(JOURNAL) > PAGE, "there is a journal")
+  simDamage(PAGES, 40, 1)
+  check(reopened() === OK, "the journal repairs the meta page")
+  simDamage(PAGES, 40, 1)
+  check(create(folder, 256 * BLOCK) === EXISTS, "create where only the journal is whole")
+  simDamage(JOURNAL, 20, 1)
+  check(reopened() === DAMAGED, "a damaged meta page without a journal")
+  simDamage(PAGES, 40, 1)
+  check(reopened() === OK, "the same without the damage")
+}
+{ // each damage is noticed by the checksum itself, in bytes that nothing else looks at
+  const e = start(400, 50)
+  check(checkpoint(e) === OK, "checkpoint")
+  closeStore(e) // generation 3, in log-1
+  simDamage(3, 100, 1)
+  check(reopened() === DAMAGED, "a damaged header of the log")
+  simDamage(3, 100, 1)
+  simDamage(JOURNAL, 20, 1)
+  simDamage(PAGES, 56, 1)
+  check(reopened() === DAMAGED, "a damaged count of rows")
+  simDamage(PAGES, 56, 1)
+  simDamage(PAGES, 3 * PAGE - 20, 1)
+  const d = openStore(folder, 100)
+  let status = storeStatus(d)
+  for (let i = 0; i < 400 && status === OK; i++) {
+    find(d, keyOf(i), 3)
+    status = storeStatus(d)
+  }
+  check(status === DAMAGED, "a damaged value in a page")
+  closeStore(d)
+}
+{ // the log does not grow
+  const e = start(100, 1, 100, 8 * BLOCK)
+  closeStore(e)
+  check(simSize(2) === 8 * BLOCK && simSize(3) === 8 * BLOCK, "the logs keep their size")
+}
+{ // an engine that failed stays failed
+  const e = start(5, 5)
+  put(e, keyOf(9), 3, value, 9, 0n)
+  simPlan(0, 2) // the sync of the log
+  check(commit(e) === IO_ERROR, "a sync that fails")
+  check(commit(e) === IO_ERROR && put(e, keyOf(9), 3, value, 9, 0n) === IO_ERROR && del(e, keyOf(1), 3, 0n) === IO_ERROR && checkpoint(e) === IO_ERROR, "after it everything is refused")
+  check(Number(durableSeq(e)) === 5, "and nothing more is durable")
+  check(closeStore(e) === IO_ERROR, "close says it too")
+}
+{ // too little memory for the log's changes is an answer, not a crash
+  const e = start(0, 1, 400)
+  for (let i = 0; i < 1500; i++) put(e, keyOf(i), 3, value, 4000 - (i & 7), 0n), i % 20 === 0 && commit(e)
+  closeStore(e)
+  check(reopened(40) === TOO_SMALL, "opened with 40 frames")
+  check(reopened(39) === BAD_ARGUMENT, "39 frames are too few for any use")
+  check(reopened(400) === OK, "and again with 400")
+}
+{ // no page of an operation leaves memory before its end
+  closeStore(start(4000, 100))
+  const e = openStore(folder, 40)
+  check(storeStatus(e) === OK && pageCount(e) > 45, "more pages than frames")
+  beginOperation(e)
+  let all = true
+  for (let p = 1; p <= 40; p++) all = fix(e, p) !== 0 && all
+  check(all, "40 pages in 40 frames")
+  check(fix(e, 41) === 0 && storeStatus(e) === TOO_SMALL, "no room for number 41")
+  closeStore(e)
+}
+{ // the order of the calls: a commit is one write and one sync
+  const e = start(0, 1)
+  put(e, keyOf(1), 3, value, 9, 0n)
+  simPlan(0, 0)
+  commit(e)
+  check(simCalls() === 2, "a commit takes two calls, not " + simCalls())
+  check(simByte(LOG, BLOCK) === 1, "the record is in block 1")
+  simCrash()
+}
+console.log(`damage: ${checks} checks, ${failed} failed`)
+if (failed > 0) process.exit(1)

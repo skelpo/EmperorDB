@@ -48,7 +48,7 @@ unsafe fn take_frame(e: &mut Engine) -> u32 {
         *e.table.add(*e.owner.add(frame as usize) as usize) = 0;
         return frame;
     }
-    e.status = IO_ERROR;
+    e.status = TOO_SMALL;
     0
 }
 pub unsafe fn touch(e: &mut Engine, g: u32) {

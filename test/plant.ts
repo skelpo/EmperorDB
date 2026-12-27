@@ -16,11 +16,13 @@ function run(i: number): Promise<void> {
   cpSync("test", join(dir, "test"), { recursive: true })
   cpSync("package.json", join(dir, "package.json"))
   symlinkSync(resolve("node_modules"), join(dir, "node_modules"))
+  const onDisk = test === "crash" || test === "damage"
+  if (onDisk) cpSync("test/disk.sim.ts", join(dir, "src/disk.ts"))
   const text = readFileSync(file, "utf8")
   if (text.split(from).length !== 2) throw new Error(`${file} has not exactly one: ${from}`)
   writeFileSync(join(dir, file), text.replace(from, () => to))
   return new Promise(done => {
-    const child = spawn(process.execPath, [`test/${test}.ts`], { cwd: dir, timeout: 20_000 })
+    const child = spawn(process.execPath, [`test/${test}.ts`, ...(test === "crash" ? ["1", "60"] : [])], { cwd: dir, timeout: 20_000 })
     let out = ""
     child.stdout.on("data", d => out += d)
     child.stderr.on("data", d => out += d)

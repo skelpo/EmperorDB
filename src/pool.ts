@@ -4,7 +4,7 @@
 import { alloc, free, u32 } from "@perryts/native"
 import { r32, w32, w64 } from "./bytes.ts"
 import { loadPage } from "./file.ts"
-import { Engine, IO_ERROR, NO_PAGE, OK } from "./engine.ts"
+import { Engine, NO_PAGE, OK, TOO_SMALL } from "./engine.ts"
 import { FREE, initPage, PAGE } from "./page.ts"
 
 /** Starts an operation: the pages it uses from here on stay in memory until the next one starts. */
@@ -55,7 +55,7 @@ function takeFrame(e: Engine): u32 {
     e.table![e.owner![frame]] = 0
     return frame
   }
-  e.status = IO_ERROR
+  e.status = TOO_SMALL
   return 0
 }
 

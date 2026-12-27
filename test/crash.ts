@@ -1,0 +1,141 @@
+// crash.ts [first seed] [seeds]: random changes on the simulated disk, which loses its power or fails
+// at a random call, also in the middle of a recovery. After each, the database must have a state that it
+// went through, not older than the last one that was confirmed. Then it goes on from there.
+import { type Engine, NOT_FOUND, OK } from "../src/engine.ts"
+import { closeStore, commit, create, del, openStore, put } from "../src/store.ts"
+import { cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
+import { treeProblem } from "../src/check.ts"
+import { checkpointCount, copyCellOut, durableSeq, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
+import { simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
+
+const first = Number(process.argv[2] ?? 1), seeds = Number(process.argv[3] ?? 60)
+const CRASHES = 12
+let rng = 0
+function random(n: number): number {
+  rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5
+  return (rng >>> 0) % n
+}
+const folder = new Uint8Array([100])
+const key = new Uint8Array(1024), value = new Uint8Array(4096), row = new Uint8Array(8192)
+type Change = { key: number; size: number; value: number; put: boolean }
+let place = ""
+function fail(what: string): never {
+  console.log(`FAILED ${place}: ${what}`)
+  process.exit(1)
+}
+function keyOf(k: number): number { // 20 to 40 bytes, equal at the start
+  const n = 20 + (k % 21)
+  for (let i = 0; i < n; i++) key[i] = i < 16 ? 3 : (k >>> ((i & 1) * 8)) & 255
+  return n
+}
+function valueOf(c: Change): void { for (let i = 0; i < c.size; i++) value[i] = (c.value + i) & 255 }
+
+let crashes = 0, inRecovery = 0, failures = 0, checkpoints = 0, lostTail = 0, kept = 0, outgrown = 0
+function compare(e: Engine, history: Change[], seq: number): void {
+  const model = new Map<string, Change>()
+  for (let i = 0; i < seq; i++) {
+    const c = history[i], n = keyOf(c.key), k = String.fromCharCode(...key.subarray(0, n))
+    if (c.put) model.set(k, c)
+    else model.delete(k)
+  }
+  const problem = treeProblem(e)
+  if (problem !== 0) fail("tree problem " + problem)
+  if (Number(rowCount(e)) !== model.size) fail(`${rowCount(e)} rows, not ${model.size}, at sequence ${seq}`)
+  const cursor = newCursor()
+  seek(e, cursor, key, 0)
+  for (const k of [...model.keys()].sort()) {
+    const at = next(e, cursor)
+    if (at === 0) fail("a row is missing at sequence " + seq)
+    copyCellOut(e, at, row)
+    const n = row[0] | (row[1] << 8), m = row[2] | (row[3] << 8), c = model.get(k)!
+    if (n !== k.length || String.fromCharCode(...row.subarray(4, 4 + n)) !== k) fail("another key at sequence " + seq)
+    valueOf(c)
+    if (m !== c.size) fail("a value of another size at sequence " + seq)
+    for (let i = 0; i < m; i++) if (row[4 + n + i] !== value[i]) fail("another value at sequence " + seq)
+  }
+  const extra = next(e, cursor)
+  if (extra !== 0 || cursorStatus(cursor) !== OK) fail(`after the last row there is ${extra}, status ${cursorStatus(cursor)}, engine ${storeStatus(e)}, rows ${model.size}, history ${history.length}, pages ${pageCount(e)}`)
+  freeCursor(cursor)
+}
+
+for (let seed = first; seed < first + seeds; seed++) {
+  rng = Math.imul(seed, 0x9e3779b1) | 1
+  place = "seed " + seed
+  simReset(seed)
+  // Three sizes: all in memory, more than the memory, and many changed pages in one checkpoint.
+  const kind = seed % 3, frames = kind === 0 ? 40 + random(60) : kind === 1 ? 40 + random(8) : 200 + random(100)
+  const logSize = 4096 * (2 + random(kind === 2 ? 600 : 40)), keys = kind === 0 ? 20 + random(400) : 500 + random(400), group = 1 + random(20)
+  const large = kind === 0 ? 6 : 2
+  // Making the database can be cut off too; then it is made again.
+  if (random(3) === 0) simPlan(1 + random(12), 0)
+  if (create(folder, logSize) !== OK) {
+    simCrash()
+    if (storeStatusAfter() !== OK && create(folder, logSize) !== OK) fail("create after a crash")
+  } else simPlan(0, 0)
+
+  let history: Change[] = [], confirmed = 0
+  let e = openStore(folder, frames)
+  if (storeStatus(e) !== OK) fail("first open gives " + storeStatus(e))
+  for (let crash = 0; crash < CRASHES; crash++) {
+    place = `seed ${seed} crash ${crash}`
+    const broken = random(5) === 0, when = 1 + random(random(2) === 0 ? 12 : kind === 0 ? 90 : 300)
+    simPlan(broken ? 0 : when, broken ? when : 0)
+    let status = OK
+    while (status === OK) {
+      const c: Change = { key: random(keys), size: random(large) === 0 ? random(4097) : random(200), value: random(256), put: random(10) < 6 }
+      const n = keyOf(c.key)
+      history.push(c)
+      if (c.put) {
+        valueOf(c)
+        status = put(e, key, n, value, c.size, 5n)
+      } else status = del(e, key, n, 5n)
+      if (status === NOT_FOUND) { history.pop(); status = OK; continue }
+      if (status !== OK) break
+      if (Number(lastSeq(e)) !== history.length) fail("the sequence number is not the number of changes")
+      if (random(group) === 0) status = commit(e)
+      if (status === OK) confirmed = Number(durableSeq(e))
+      if (status === OK && random(40) === 0) { // what it holds in memory, before any crash
+        const at = Number(lastSeq(e))
+        if (random(4) === 0) compare(e, history, at)
+      }
+    }
+    if (commit(e) === OK) fail("a commit after an error says OK")
+    confirmed = Number(durableSeq(e)) // what it says now must hold too
+    if (pageCount(e) > frames) outgrown++
+    checkpoints += checkpointCount(e)
+    closeStore(e)
+    // Power off now, whatever was the reason; perhaps again while it recovers.
+    crashes++
+    if (broken) failures++
+    simCrash()
+    for (let again = 0; ; again++) {
+      const cut = again < 3 && random(3) === 0
+      simPlan(cut ? 1 + random(10) : 0, 0)
+      e = openStore(folder, frames)
+      if (storeStatus(e) === OK) break
+      if (!cut) fail("open gives " + storeStatus(e))
+      inRecovery++
+      closeStore(e)
+      simCrash()
+    }
+    simPlan(0, 0)
+    const seq = Number(lastSeq(e))
+    if (seq < confirmed) fail(`confirmed up to ${confirmed}, but only ${seq} is there`)
+    if (seq > history.length) fail(`${seq} changes are there, but only ${history.length} were made`)
+    if (seq === history.length) kept++
+    else lostTail++
+    compare(e, history, seq)
+    history = history.slice(0, seq)
+    confirmed = seq
+  }
+  if (closeStore(e) !== OK) fail("the last close")
+}
+function storeStatusAfter(): number {
+  const e = openStore(folder, 64), s = storeStatus(e)
+  closeStore(e)
+  return s
+}
+console.log(`crash: ${seeds} seeds, ${crashes} crashes (${failures} after a failed call, ${inRecovery} more in recovery), ` +
+  `${checkpoints} checkpoints, ${kept} times all changes were there and ${lostTail} times some unconfirmed were gone, ${outgrown} times the memory was too small for all pages`)
+// A test that never reaches the hard cases proves nothing.
+if (seeds >= 40 && (inRecovery < 20 || checkpoints < seeds || lostTail < 20 || kept < 20 || outgrown < 20)) fail("the hard cases are missing")

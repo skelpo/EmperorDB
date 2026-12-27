@@ -1,6 +1,7 @@
 "use native"
 // The state of one open database. All of it belongs to one thread.
 import { alloc, free, u32, type i32, type u64, u8 } from "@perryts/native"
+import { journalHeaderSize } from "./journal.ts"
 import { PAGE } from "./page.ts"
 
 export const OK = 0
@@ -9,6 +10,12 @@ export const BAD_ARGUMENT = 2
 export const IO_ERROR = 3
 export const DAMAGED = 4
 export const CHANGED = 5 // a cursor whose tree was changed after its start
+export const TOO_SMALL = 6 // the memory cannot hold all changed pages
+export const EXISTS = 7
+
+// Half of the frames may have changed pages, and one operation needs up to 20 more.
+export const LEAST_FRAMES = 40
+export const GROUP = 1 << 20 // most bytes of a group; also the buffer that pages are gathered in
 
 export const MAX_DEPTH = 16
 export const NO_PAGE = 0 // page 0 is the meta page, so no list or tree refers to it
@@ -45,6 +52,18 @@ export class Engine {
   seq: u64 = 0n // of the last change
   status: i32 = OK // anything else: every call is refused until the next open
   pagesFile: i32 = -1
+  journalFile: i32 = -1
+  logFile0: i32 = -1
+  logFile1: i32 = -1
+  group: Uint8Array | null = null // records since the last commit
+  groupEnd: u32 = 0
+  list: Uint8Array | null = null // the header of the journal
+  generation: u64 = 0n
+  seed: u32 = 0 // of the generation's checksums
+  logEnd: u32 = 0 // where the next group goes
+  logSize: u32 = 0
+  durable: u64 = 0n // no change up to this one can be lost
+  checkpoints: u32 = 0
 }
 
 /** An empty engine without files. `frames` bounds its memory. */
@@ -63,6 +82,8 @@ export function newEngine(frames: u32): Engine {
   e.upper = alloc(u8, 1024)
   e.lower = alloc(u8, 1024)
   e.child = alloc(u8, 4)
+  e.group = alloc(u8, GROUP)
+  e.list = alloc(u8, journalHeaderSize(frames + 1))
   return e
 }
 
@@ -78,5 +99,7 @@ export function freeEngine(e: Engine): void {
   if (e.upper !== null) free(e.upper)
   if (e.lower !== null) free(e.lower)
   if (e.child !== null) free(e.child)
+  if (e.group !== null) free(e.group)
+  if (e.list !== null) free(e.list)
   free(e)
 }

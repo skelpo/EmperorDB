@@ -1,5 +1,5 @@
 //! The state of one open database, as src/engine.ts. Plain memory, no checks.
-use crate::page::PAGE;
+use crate::{journal::journal_header_size, page::PAGE};
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 
 pub const OK: i32 = 0;
@@ -8,6 +8,10 @@ pub const BAD_ARGUMENT: i32 = 2;
 pub const IO_ERROR: i32 = 3;
 pub const DAMAGED: i32 = 4;
 pub const CHANGED: i32 = 5;
+pub const TOO_SMALL: i32 = 6;
+pub const EXISTS: i32 = 7;
+pub const LEAST_FRAMES: u32 = 40;
+pub const GROUP: u32 = 1 << 20;
 pub const MAX_DEPTH: u32 = 16;
 pub const NO_PAGE: u32 = 0;
 
@@ -44,6 +48,18 @@ pub struct Engine {
     pub seq: u64,
     pub status: i32,
     pub pages_file: i32,
+    pub journal_file: i32,
+    pub log_file_0: i32,
+    pub log_file_1: i32,
+    pub group: *mut u8,
+    pub group_end: u32,
+    pub list: *mut u8,
+    pub generation: u64,
+    pub seed: u32,
+    pub log_end: u32,
+    pub log_size: u32,
+    pub durable: u64,
+    pub checkpoints: u32,
 }
 
 pub unsafe fn new_engine(frames: u32) -> Box<Engine> {
@@ -52,7 +68,8 @@ pub unsafe fn new_engine(frames: u32) -> Box<Engine> {
         dirty: array(frames + 1), frames: frames + 1, taken: 1, hand: 1, dirty_count: 0, operation: 1, capacity: 64,
         root: 0, height: 0, pages: 1, free_page: NO_PAGE, rows: 0, changes: 0,
         path: array(MAX_DEPTH), slot: array(MAX_DEPTH), upper: array(1024), lower: array(1024), child: array(4),
-        seq: 0, status: OK, pages_file: -1,
+        seq: 0, status: OK, pages_file: -1, journal_file: -1, log_file_0: -1, log_file_1: -1, group: array(GROUP), group_end: 0,
+        list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, checkpoints: 0,
     })
 }
 impl Drop for Engine {
@@ -69,6 +86,8 @@ impl Drop for Engine {
             free_array(self.upper, 1024);
             free_array(self.lower, 1024);
             free_array(self.child, 4);
+            free_array(self.group, GROUP);
+            free_array(self.list, journal_header_size(self.frames));
         }
     }
 }
