@@ -21,7 +21,7 @@ Page `n` starts at byte `n * 16384`.
 
 A cell is key length (2), value length (2), key, value. Cells grow down from the end of the page. In an inner page a value is the number of the child (4), and the first key is empty.
 
-Page 0 is the meta page. From byte 32: `ENGPAGES`, checkpoint sequence (8), log generation (8), row count (8), root (4), page count (4), first free page (4).
+Page 0 is the meta page. From byte 32: `ENGPAGES`, checkpoint sequence (8), log generation (8), page count (4), first free page (4). From byte 64 the 1,000 trees, 16 bytes each: root (4), height (4), row count (8). A tree without rows has no page, and zeros here.
 
 ## `log-0`, `log-1`
 Generation `g` is in `log-(g % 2)`. Block 0: crc of bytes 4 to 4,095 (4), version 1 (4), `ENGLOG\0\0`, generation (8), first sequence number (8), zeros.
@@ -42,7 +42,7 @@ A record:
 | 40-47 | reserved, 0 |
 | 48- | payload: the changes of the transaction, one after the other |
 
-A change: table 0 (4), operation 1 put or 2 delete (1), 0 (1), key length (2), value length (4), key, value. A transaction has one record and one sequence number, so its checksum decides over all of its changes.
+A change: tree (4), less than 1,000, operation 1 put or 2 delete (1), 0 (1), key length (2), value length (4), key, value. A transaction has one record and one sequence number, so its checksum decides over all of its changes.
 
 Records of a group follow each other without gaps. A group starts at a block and is padded with zeros to the end of its last block.
 

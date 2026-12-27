@@ -11,7 +11,9 @@ const chosen = plants.filter(p => !process.argv[2] || p[0] === process.argv[2])
 // Without a mistake each test must pass, or its failures say nothing.
 const clean: Plant[] = [...new Set(chosen.map(p => p[0]))].map(test => [test, "src/page.ts", "const VERSION = 1", "const VERSION = 1 "])
 const wanted = [...clean, ...chosen]
-let missed = 0, next = 0
+let missed = 0, next = 0, endless = 0
+const limit = new Map<string, number>() // ten times what a test needs without a mistake
+const ARGS: Record<string, string[]> = { crash: ["1", "24"], tree: ["1", "12", "3000"] }
 
 function run(i: number): Promise<void> {
   const [test, file, from, to] = wanted[i], dir = join(root, String(i))
@@ -26,23 +28,27 @@ function run(i: number): Promise<void> {
   writeFileSync(join(dir, file), text.replace(from, () => to))
   const began = Date.now()
   return new Promise(done => {
-    const child = spawn(process.execPath, [`test/${test}.ts`, ...(test === "crash" ? ["1", "24"] : [])], { cwd: dir, timeout: 40_000 })
+    const child = spawn(process.execPath, [`test/${test}.ts`, ...(ARGS[test] ?? [])], { cwd: dir, timeout: limit.get(test) ?? 120_000 })
     let out = ""
     child.stdout.on("data", d => out += d)
     child.stderr.on("data", d => out += d)
-    child.on("close", code => {
+    child.on("close", (code, signal) => {
       // An exception or a run without end is noticed too; a mistake that does not even parse proves nothing.
       const caught = code !== 0 && !/SyntaxError|ReferenceError|ERR_MODULE/.test(out)
       if (i < clean.length) {
+        limit.set(test, Math.max(10_000, 10 * (Date.now() - began)))
         console.log(`${test} without a mistake: ${Date.now() - began} ms`)
         if (code !== 0) { missed++; console.log(`${test} FAILS WITHOUT A MISTAKE\n${out.slice(0, 400)}`) }
-      } else if (!caught) { missed++; console.log(`MISSED (exit ${code}) ${file}: ${from}  ->  ${to}\n${out.slice(0, 400)}`) }
+      } else if (signal !== null) { endless++; console.log(`WITHOUT END ${file}: ${from}  ->  ${to}`) }
+      else if (!caught) { missed++; console.log(`MISSED (exit ${code}) ${file}: ${from}  ->  ${to}\n${out.slice(0, 400)}`) }
       done()
     })
   })
 }
+await Promise.all(clean.map(() => run(next++)))
+if (missed > 0) process.exit(1)
 async function worker(): Promise<void> { while (next < wanted.length) await run(next++) }
 await Promise.all(Array.from({ length: Math.min(4, availableParallelism()) }, worker))
 rmSync(root, { recursive: true })
-console.log(`plants: ${chosen.length} mistakes, ${missed} not caught`)
+console.log(`plants: ${chosen.length} mistakes, ${missed} not caught, ${endless} ran without end`)
 process.exit(missed > 0 ? 1 : 0)

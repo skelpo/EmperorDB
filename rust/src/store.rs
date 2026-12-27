@@ -50,10 +50,7 @@ pub unsafe fn create(folder: &str, log_size: u32) -> i32 {
     }
     let (journal, pages) = (open_file(folder, JOURNAL, true), open_file(folder, PAGES, true));
     let mut ok = journal >= 0 && pages >= 0 && disk_sync(journal) && sync_folder(folder);
-    init_page(b, 0, 1, LEAF);
-    seal_page(b, 0);
-    ok = ok && disk_write(pages, b, 0, PAGE, P) && disk_sync(pages);
-    write_meta(b, 0, 0, 1, 0, 1, 2, NO_PAGE);
+    write_meta(b, 0, 0, 1, 1, NO_PAGE);
     seal_page(b, 0);
     ok = ok && disk_write(pages, b, 0, PAGE, 0) && disk_sync(pages);
     if journal >= 0 { disk_close(journal) }
@@ -95,9 +92,9 @@ unsafe fn prepare(e: &mut Engine, size: u32) -> i32 {
     OK
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn record(e: &mut Engine, op: u8, time: u64, k: *const u8, kn: u32, v: *const u8, vn: u32) {
+unsafe fn record(e: &mut Engine, t: u32, op: u8, time: u64, k: *const u8, kn: u32, v: *const u8, vn: u32) {
     let flags = if e.group_end == 0 { FIRST_OF_GROUP } else { 0 };
-    e.group_end = write_record(e.group, e.group_end, e.seed, flags, e.seq, time, op, k, kn, v, vn);
+    e.group_end = write_record(e.group, e.group_end, e.seed, flags, e.seq, time, t, op, k, kn, v, vn);
 }
 pub unsafe fn begin(e: &mut Engine, time: u64) -> i32 {
     if e.status != OK { return e.status }
@@ -112,7 +109,7 @@ pub unsafe fn begin(e: &mut Engine, time: u64) -> i32 {
     e.undo_end = 0;
     OK
 }
-unsafe fn change_inside(e: &mut Engine, op: u8, k: *const u8, kn: u32, v: *const u8, vn: u32) -> i32 {
+unsafe fn change_inside(e: &mut Engine, t: u32, op: u8, k: *const u8, kn: u32, v: *const u8, vn: u32) -> i32 {
     if e.status != OK { return e.status }
     if e.refused != OK { return e.refused }
     let (from, first) = (e.change_end, e.group_end + RECORD_HEADER);
@@ -121,13 +118,13 @@ unsafe fn change_inside(e: &mut Engine, op: u8, k: *const u8, kn: u32, v: *const
         return TOO_LARGE;
     }
     if from == first { e.seq += 1 }
-    let status = if op == PUT { insert(e, k, kn, v, vn) } else { remove(e, k, kn) };
+    let status = if op == PUT { insert(e, t, k, kn, v, vn) } else { remove(e, t, k, kn) };
     if status == NOT_FOUND {
         if from == first { e.seq -= 1 }
         return NOT_FOUND;
     }
     if status != OK { return fail(e, status) }
-    e.change_end = add_change(e.group, from, op, k, kn, v, vn);
+    e.change_end = add_change(e.group, from, t, op, k, kn, v, vn);
     OK
 }
 pub unsafe fn end(e: &mut Engine) -> i32 {
@@ -158,30 +155,30 @@ fn bad_change(e: &mut Engine) -> i32 {
     if e.inside && e.refused == OK { e.refused = BAD_ARGUMENT }
     BAD_ARGUMENT
 }
-pub unsafe fn put(e: &mut Engine, k: *const u8, kn: u32, v: *const u8, vn: u32, time: u64) -> i32 {
-    if kn == 0 || kn > MAX_KEY || vn > MAX_VALUE { return bad_change(e) }
-    if e.inside { return change_inside(e, PUT, k, kn, v, vn) }
+pub unsafe fn put(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8, vn: u32, time: u64) -> i32 {
+    if t >= TREES || kn == 0 || kn > MAX_KEY || vn > MAX_VALUE { return bad_change(e) }
+    if e.inside { return change_inside(e, t, PUT, k, kn, v, vn) }
     let mut status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn + vn);
     if status != OK { return status }
     e.seq += 1;
-    status = insert(e, k, kn, v, vn);
+    status = insert(e, t, k, kn, v, vn);
     if status != OK { return fail(e, status) }
-    record(e, PUT, time, k, kn, v, vn);
+    record(e, t, PUT, time, k, kn, v, vn);
     OK
 }
-pub unsafe fn del(e: &mut Engine, k: *const u8, kn: u32, time: u64) -> i32 {
-    if kn == 0 || kn > MAX_KEY { return bad_change(e) }
-    if e.inside { return change_inside(e, DELETE, k, kn, k, 0) }
+pub unsafe fn del(e: &mut Engine, t: u32, k: *const u8, kn: u32, time: u64) -> i32 {
+    if t >= TREES || kn == 0 || kn > MAX_KEY { return bad_change(e) }
+    if e.inside { return change_inside(e, t, DELETE, k, kn, k, 0) }
     let mut status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn);
     if status != OK { return status }
     e.seq += 1;
-    status = remove(e, k, kn);
+    status = remove(e, t, k, kn);
     if status == NOT_FOUND {
         e.seq -= 1;
         return NOT_FOUND;
     }
     if status != OK { return fail(e, status) }
-    record(e, DELETE, time, k, kn, k, 0);
+    record(e, t, DELETE, time, k, kn, k, 0);
     OK
 }
 pub unsafe fn commit(e: &mut Engine) -> i32 {
@@ -206,7 +203,8 @@ pub unsafe fn checkpoint(e: &mut Engine) -> i32 {
     write_log_header(b, generation, e.seq + 1);
     if !disk_write(log, b, 0, BLOCK, 0) || !disk_sync(log) { return fail(e, IO_ERROR) }
 
-    write_meta(tmp, 0, e.seq, generation, e.rows, e.root, e.pages, e.free_page);
+    write_meta(tmp, 0, e.seq, generation, e.pages, e.free_page);
+    for t in 0..TREES { set_tree(tmp, 0, t, *e.root(t), *e.height(t), *e.row_count(t)) }
     seal_page(tmp, 0);
     init_journal(list, count, e.seq);
     set_entry(list, 0, 0, r32(tmp, 0));
@@ -288,22 +286,19 @@ unsafe fn read_meta(e: &mut Engine) -> i32 {
     if got < 0 { return IO_ERROR }
     if got < PAGE as i32 || !meta_is_whole(b, 0) { return DAMAGED }
     e.seq = r64(b, 40);
-    e.rows = r64(b, 56);
-    e.root = r32(b, 64);
-    e.pages = r32(b, 68);
-    e.free_page = r32(b, 72);
+    e.pages = r32(b, 56);
+    e.free_page = r32(b, 60);
+    for t in 0..TREES {
+        let i = TREE_LIST + 16 * t;
+        *e.root(t) = r32(b, i);
+        *e.height(t) = r32(b, i + 4);
+        *e.row_count(t) = r64(b, i + 8);
+    }
     start_log(e, r64(b, 48));
     let mut capacity = e.capacity;
     while capacity <= e.pages { capacity *= 2 }
     if capacity != e.capacity { grow_table(e, capacity) }
-    e.height = 1;
-    begin_operation(e);
-    let mut g = fix(e, e.root);
-    while g != 0 && at(e.mem, g + 16) == INNER {
-        e.height += 1;
-        g = fix(e, child_page(e.mem, g, 0));
-    }
-    if g == 0 { e.status } else { OK }
+    OK
 }
 unsafe fn replay(e: &mut Engine) -> i32 {
     let (log, b) = (log_of(e, e.generation), e.group);
@@ -331,8 +326,8 @@ unsafe fn replay(e: &mut Engine) -> i32 {
         e.seq += 1;
         let mut c = i + RECORD_HEADER;
         while c < end {
-            let (kn, vn, k) = (r16(b, c + 6), r32(b, c + 8), b.add((c + CHANGE_HEADER) as usize));
-            let status = if at(b, c + 4) == PUT { insert(e, k, kn, k.add(kn as usize), vn) } else { remove(e, k, kn) };
+            let (t, kn, vn, k) = (r32(b, c), r16(b, c + 6), r32(b, c + 8), b.add((c + CHANGE_HEADER) as usize));
+            let status = if at(b, c + 4) == PUT { insert(e, t, k, kn, k.add(kn as usize), vn) } else { remove(e, t, k, kn) };
             if status != OK { return if status == NOT_FOUND { DAMAGED } else { status } }
             c = change_end(b, c, end);
         }

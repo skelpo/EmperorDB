@@ -1,7 +1,7 @@
 // tree.ts [first seed] [seeds] [steps]: random changes against a sorted list of keys.
 
 import { type Engine, freeEngine, newEngine, NOT_FOUND, OK, CHANGED } from "../src/engine.ts"
-import { find, insert, newTree, remove } from "../src/tree.ts"
+import { find, insert, remove } from "../src/tree.ts"
 import { cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
 import { copyCellOut, pageCount, rowCount, setSeq, treeHeight } from "../src/access.ts"
@@ -43,7 +43,8 @@ let highest = 0, most = 0
 for (let seed = first; seed < first + seeds; seed++) {
   rng = Math.imul(seed, 0x9e3779b1) | 1
   const e: Engine = newEngine(6000), c = newCursor(), kind = seed % 4
-  if (newTree(e) !== OK) fail(seed, 0, "newTree")
+  const T = seed % 3 === 0 ? 0 : 999, other = 1, beside = new Uint8Array([1, 2]) // the tree tested, and one whose pages lie between its own
+  let besideRows = 0
   const model = new Map<string, string>()
   let seq = 0n, peak = 0
   for (let step = 0; step < steps; step++) {
@@ -51,14 +52,20 @@ for (let seed = first; seed < first + seeds; seed++) {
     const phase = Math.floor(step / (steps / 4)) % 2
     const kn = makeKey(kind), k = text(key, kn), grow = phase === 0 ? 75 : 15
     setSeq(e, ++seq)
+    if (random(4) === 0) {
+      beside[0] = random(256); beside[1] = random(64)
+      const there = find(e, other, beside, 2) !== 0
+      if (random(100) < grow) { if (insert(e, other, beside, 2, value, random(900)) !== OK) fail(seed, step, "insert beside"); if (!there) besideRows++ }
+      else { if (remove(e, other, beside, 2) !== (there ? OK : NOT_FOUND)) fail(seed, step, "remove beside"); if (there) besideRows-- }
+    }
     if (random(100) < grow) {
       const vn = makeValue(kind)
-      if (insert(e, key, kn, value, vn) !== OK) fail(seed, step, "insert")
+      if (insert(e, T, key, kn, value, vn) !== OK) fail(seed, step, "insert")
       model.set(k, text(value, vn))
     } else {
       let gone = k
       if (model.size > 0 && random(4) > 0) { // a key that is there
-        seek(e, c, key, kn)
+        seek(e, c, T, key, kn)
         const at = next(e, c)
         if (at !== 0) {
           copyCellOut(e, at, row)
@@ -66,16 +73,16 @@ for (let seed = first; seed < first + seeds; seed++) {
           for (let i = 0; i < n; i++) key[i] = row[4 + i]
           gone = text(key, n)
           if (!model.has(gone)) fail(seed, step, "a cursor gave a key that is not there")
-          if (remove(e, key, n) !== OK) fail(seed, step, "remove")
+          if (remove(e, T, key, n) !== OK) fail(seed, step, "remove")
           if (next(e, c) !== 0 || cursorStatus(c) !== CHANGED) fail(seed, step, "a cursor goes on after a change")
           model.delete(gone)
           continue
         }
       }
-      if (remove(e, key, kn) !== (model.has(k) ? OK : NOT_FOUND)) fail(seed, step, "remove of any key")
+      if (remove(e, T, key, kn) !== (model.has(k) ? OK : NOT_FOUND)) fail(seed, step, "remove of any key")
       model.delete(k)
     }
-    const probe = makeKey(kind), p = text(key, probe), at = find(e, key, probe), want = model.get(p)
+    const probe = makeKey(kind), p = text(key, probe), at = find(e, T, key, probe), want = model.get(p)
     if ((at !== 0) !== (want !== undefined)) fail(seed, step, "find says " + (at !== 0))
     if (at !== 0) {
       copyCellOut(e, at, row)
@@ -86,11 +93,12 @@ for (let seed = first; seed < first + seeds; seed++) {
     if (step % (kind === 0 ? 97 : 499) === 0 || step === steps - 1) {
       const problem = treeProblem(e)
       if (problem !== 0) fail(seed, step, "tree problem " + problem)
-      if (Number(rowCount(e)) !== model.size) fail(seed, step, `rows ${rowCount(e)}, not ${model.size}`)
+      if (Number(rowCount(e, T)) !== model.size) fail(seed, step, `rows ${rowCount(e, T)}, not ${model.size}`)
+      if (Number(rowCount(e, other)) !== besideRows) fail(seed, step, `rows beside ${rowCount(e, other)}, not ${besideRows}`)
       // A full scan and one from somewhere.
       const keys = [...model.keys()].sort()
       const from = random(2) === 0 ? 0 : makeKey(kind), start = from === 0 ? "" : text(key, from)
-      seek(e, c, key, from)
+      seek(e, c, T, key, from)
       for (const k of keys) {
         if (k < start) continue
         const at = next(e, c)
@@ -101,13 +109,13 @@ for (let seed = first; seed < first + seeds; seed++) {
       }
       if (next(e, c) !== 0 || cursorStatus(c) !== OK) fail(seed, step, "the scan goes on after the end")
     }
-    if (treeHeight(e) > highest) highest = treeHeight(e)
+    if (treeHeight(e, T) > highest) highest = treeHeight(e, T)
   }
-  for (const k of [...model.keys()]) { // empty it: one leaf is left, all other pages are free
+  for (const k of [...model.keys()]) { // empty it: all its pages are free
     for (let i = 0; i < k.length; i++) key[i] = k.charCodeAt(i)
-    if (remove(e, key, k.length) !== OK) fail(seed, steps, "the last removes")
+    if (remove(e, T, key, k.length) !== OK) fail(seed, steps, "the last removes")
   }
-  if (treeProblem(e) !== 0 || Number(rowCount(e)) !== 0 || treeHeight(e) !== 1) fail(seed, steps, `an empty tree of height ${treeHeight(e)}, problem ${treeProblem(e)}`)
+  if (treeProblem(e) !== 0 || Number(rowCount(e, T)) !== 0 || treeHeight(e, T) !== 0) fail(seed, steps, `an empty tree of height ${treeHeight(e, T)}, problem ${treeProblem(e)}`)
   if (peak > most) most = peak
   freeCursor(c)
   freeEngine(e)

@@ -1,8 +1,8 @@
 "use native"
 // The state of one open database. All of it belongs to one thread.
-import { alloc, free, u32, type i32, type u64, u8 } from "@perryts/native"
+import { alloc, free, u32, type i32, u64, u8 } from "@perryts/native"
 import { journalHeaderSize } from "./journal.ts"
-import { PAGE } from "./page.ts"
+import { PAGE, TREES } from "./page.ts"
 
 export const OK = 0
 export const NOT_FOUND = 1
@@ -37,13 +37,13 @@ export class Engine {
   operation: u32 = 1
   capacity: u32 = 0 // page numbers that `table` has room for
 
-  // Tree
-  root: u32 = 0
-  height: u32 = 0
+  // Trees: a table or an index is one, and its number is the index in these four
+  roots: Uint32Array | null = null // NO_PAGE when it has no rows
+  heights: Uint32Array | null = null
+  rows: BigUint64Array | null = null
+  changes: BigUint64Array | null = null // cursors compare it
   pages: u32 = 1
   freePage: u32 = NO_PAGE
-  rows: u64 = 0n
-  changes: u64 = 0n // cursors compare it
   path: Uint32Array | null = null // page numbers from the root, of the last descent
   slot: Uint32Array | null = null // which child was taken in each
   upper: Uint8Array | null = null // key that a split sends to the parent
@@ -86,6 +86,10 @@ export function newEngine(frames: u32): Engine {
   e.frames = frames + 1
   e.capacity = 64
   e.table = alloc(u32, 64)
+  e.roots = alloc(u32, TREES)
+  e.heights = alloc(u32, TREES)
+  e.rows = alloc(u64, TREES)
+  e.changes = alloc(u64, TREES)
   e.path = alloc(u32, MAX_DEPTH)
   e.slot = alloc(u32, MAX_DEPTH)
   e.upper = alloc(u8, 1024)
@@ -104,6 +108,10 @@ export function freeEngine(e: Engine): void {
   if (e.stamp !== null) free(e.stamp)
   if (e.dirty !== null) free(e.dirty)
   if (e.table !== null) free(e.table)
+  if (e.roots !== null) free(e.roots)
+  if (e.heights !== null) free(e.heights)
+  if (e.rows !== null) free(e.rows)
+  if (e.changes !== null) free(e.changes)
   if (e.path !== null) free(e.path)
   if (e.slot !== null) free(e.slot)
   if (e.upper !== null) free(e.upper)

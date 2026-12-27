@@ -14,7 +14,7 @@ pub unsafe fn fill_rows(e: &mut Engine, n: u32) -> i32 {
     for i in 0..n {
         row_key(i as u64, k);
         e.seq += 1;
-        let status = insert(e, k, 16, v, 100);
+        let status = insert(e, 0, k, 16, v, 100);
         if status != OK { return status }
     }
     free_array(k, 16);
@@ -28,7 +28,7 @@ pub unsafe fn read_rows(e: &mut Engine, n: u32, count: u32, seed: u32) -> u32 {
     for _ in 0..count {
         x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         row_key((x >> 20) % n as u64, k);
-        let c = find(e, k, 16);
+        let c = find(e, 0, k, 16);
         if c == 0 { return 0 }
         sum = sum.wrapping_add(at(e.mem, c + 20) as u32);
     }
@@ -37,7 +37,7 @@ pub unsafe fn read_rows(e: &mut Engine, n: u32, count: u32, seed: u32) -> u32 {
 }
 pub unsafe fn scan_rows(e: &mut Engine, c: &mut Cursor) -> u32 {
     let m = e.mem;
-    seek(e, c, std::ptr::null(), 0);
+    seek(e, c, 0, std::ptr::null(), 0);
     let mut sum = 0u32;
     loop {
         let r = next(e, c);
@@ -60,10 +60,10 @@ pub unsafe fn mixed_work(e: &mut Engine, steps: u32, seed: u32) -> i32 {
         e.seq += 1;
         if (r >> 8) & 15 < grow {
             fill(v, i as u8, 0, vn);
-            let status = insert(e, k, kn, v, vn);
+            let status = insert(e, 0, k, kn, v, vn);
             if status != OK { return status }
         } else {
-            let status = remove(e, k, kn);
+            let status = remove(e, 0, k, kn);
             if status != OK && status != NOT_FOUND { return status }
         }
     }
@@ -71,13 +71,14 @@ pub unsafe fn mixed_work(e: &mut Engine, steps: u32, seed: u32) -> i32 {
     free_array(v, 4096);
     OK
 }
-/// The same on files: with commits and with transactions, some of them taken back.
+/// The same on files: in three trees, with commits and with transactions, some of them taken back.
 pub unsafe fn mixed_store(e: &mut Engine, steps: u32, seed: u32) -> i32 {
     let (k, v) = (array::<u8>(1024), array::<u8>(4096));
     let mut x = seed as u64;
     for i in 0..steps {
         x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let r = (x >> 33) as u32;
+        let t = (r >> 4) % 3;
         let kn = if r & 15 == 0 { 700 + (r >> 4) % 325 } else { 2 + (r >> 4) % 60 };
         fill(k, 5, 0, kn);
         w16(k, kn - 2, (r >> 12) % 3000);
@@ -85,10 +86,10 @@ pub unsafe fn mixed_store(e: &mut Engine, steps: u32, seed: u32) -> i32 {
         let grow = if (i / 2000) & 1 == 0 { 12 } else { 5 };
         if (r >> 8) & 15 < grow {
             fill(v, i as u8, 0, vn);
-            let status = put(e, k, kn, v, vn, i as u64);
+            let status = put(e, t, k, kn, v, vn, i as u64);
             if status != OK && status != TOO_LARGE { return status }
         } else {
-            let status = del(e, k, kn, i as u64);
+            let status = del(e, t, k, kn, i as u64);
             if status != OK && status != NOT_FOUND && status != TOO_LARGE { return status }
         }
         let turn = (r >> 15) & 15;
@@ -113,7 +114,7 @@ pub unsafe fn write_rows(e: &mut Engine, first: u32, n: u32, group: u32) -> i32 
     let mut left = group;
     for i in first..first + n {
         row_key(i as u64, k);
-        let status = put(e, k, 16, v, 100, i as u64);
+        let status = put(e, 0, k, 16, v, 100, i as u64);
         if status != OK { return status }
         left -= 1;
         if left == 0 {

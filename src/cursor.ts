@@ -2,13 +2,14 @@
 // Reading rows in the order of their keys. A change of the tree ends a cursor.
 import { alloc, free, type i32, u32, type u64 } from "@perryts/native"
 import { r16 } from "./bytes.ts"
-import { CHANGED, Engine, MAX_DEPTH, OK } from "./engine.ts"
+import { CHANGED, Engine, MAX_DEPTH, NO_PAGE, OK } from "./engine.ts"
 import { beginOperation, fix } from "./pool.ts"
 import { cellAt, childPage, childSlot, FOUND, search } from "./tree.ts"
 
 export class Cursor {
   path: Uint32Array | null = null // page numbers from the root, the leaf last
   slot: Uint32Array | null = null // the child taken in each, and the next row of the leaf
+  tree: u32 = 0
   leaf: u32 = 0 // index of the leaf in both
   changes: u64 = 0n
   status: i32 = OK // why `next` gave 0; OK at the end of the rows
@@ -26,14 +27,21 @@ export function freeCursor(c: Cursor): void {
   free(c)
 }
 
-/** Goes to the first row whose key is not below `k`; `kn` 0 is the first row of all. */
-export function seek(e: Engine, c: Cursor, k: Uint8Array, kn: u32): void {
+const EMPTY = -1 // the status of a cursor on a tree without rows
+
+/** Goes to the first row of tree `t` whose key is not below `k`; `kn` 0 is the first row of all. */
+export function seek(e: Engine, c: Cursor, t: u32, k: Uint8Array, kn: u32): void {
   beginOperation(e)
-  const m = e.mem!, path = c.path!, slot = c.slot!, leaf: u32 = e.height - 1
+  const m = e.mem!, path = c.path!, slot = c.slot!, leaf: u32 = e.heights![t] - 1
+  c.tree = t
   c.leaf = leaf
-  c.changes = e.changes
+  c.changes = e.changes![t]
   c.status = OK
-  let number = e.root
+  let number = e.roots![t]
+  if (number === NO_PAGE) {
+    c.status = EMPTY
+    return
+  }
   for (let depth: u32 = 0; depth <= leaf; depth++) {
     const g = fix(e, number)
     if (g === 0) {
@@ -54,11 +62,12 @@ export function seek(e: Engine, c: Cursor, k: Uint8Array, kn: u32): void {
 
 /** Where the cell of the next row starts in `mem`, until the next call of the engine. 0 at the end; see `status`. */
 export function next(e: Engine, c: Cursor): u32 {
-  if (c.status !== OK) return 0
-  if (c.changes !== e.changes) {
+  if (c.status !== OK && c.status !== EMPTY) return 0
+  if (c.changes !== e.changes![c.tree]) {
     c.status = CHANGED
     return 0
   }
+  if (c.status === EMPTY) return 0
   const m = e.mem!, leaf = c.leaf
   while (true) {
     const g = fix(e, c.path![leaf])
@@ -97,4 +106,4 @@ function nextLeaf(e: Engine, c: Cursor): boolean {
   return false
 }
 
-export function cursorStatus(c: Cursor): i32 { return c.status }
+export function cursorStatus(c: Cursor): i32 { return c.status === EMPTY ? OK : c.status }

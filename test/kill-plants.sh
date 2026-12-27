@@ -31,7 +31,7 @@ plant nojournal src/store.ts "  if (e.status === OK) e.status = applyJournal(e)
 wait
 plant apart src/store.ts "  if (from === first) e.seq++
 " "  if (from === first) e.seq++
-  if (from > first + 200) { finishRecord(e.group!, e.groupEnd, from, e.seed, e.groupEnd === 0 ? FIRST_OF_GROUP : 0, e.seq, e.time); const s = e.groupEnd; e.groupEnd = from; e.inside = false; commit(e); e.inside = true; e.seq++; e.changeEnd = e.groupEnd + RECORD_HEADER; return changeInside(e, op, k, kn, v, vn) }
+  if (from > first + 200) { finishRecord(e.group!, e.groupEnd, from, e.seed, e.groupEnd === 0 ? FIRST_OF_GROUP : 0, e.seq, e.time); const s = e.groupEnd; e.groupEnd = from; e.inside = false; commit(e); e.inside = true; e.seq++; e.changeEnd = e.groupEnd + RECORD_HEADER; return changeInside(e, t, op, k, kn, v, vn) }
 " &
 plant nochecksum src/record.ts "r32(b, at + 12) !== recordCrc(b, at, end, seed)" "false" &
 plant nothing src/record.ts "r32(b, at + 12) !== recordCrc(b, at, end, seed)" "r32(b, at + 12) !== recordCrc(b, at, end, seed) " & # must be MISSED

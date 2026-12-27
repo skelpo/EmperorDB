@@ -1,5 +1,5 @@
 //! The log's file header and records, as src/record.ts.
-use crate::bytes::*;
+use crate::{bytes::*, page::TREES};
 
 pub const BLOCK: u32 = 4096;
 pub const RECORD_HEADER: u32 = 48;
@@ -29,8 +29,9 @@ pub unsafe fn generation_seed(generation: u64) -> u32 { crc32c(0, generation.to_
 unsafe fn record_crc(b: *const u8, from: u32, end: u32, seed: u32) -> u32 {
     crc32c(crc32c(seed, b, from, from + 12), b, from + 16, end)
 }
-pub unsafe fn add_change(b: *mut u8, from: u32, op: u8, k: *const u8, kn: u32, v: *const u8, vn: u32) -> u32 {
-    w32(b, from, 0);
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn add_change(b: *mut u8, from: u32, t: u32, op: u8, k: *const u8, kn: u32, v: *const u8, vn: u32) -> u32 {
+    w32(b, from, t);
     set(b, from + 4, op);
     set(b, from + 5, 0);
     w16(b, from + 6, kn);
@@ -52,9 +53,9 @@ pub unsafe fn finish_record(b: *mut u8, from: u32, end: u32, seed: u32, flags: u
     w32(b, from + 12, record_crc(b, from, end, seed));
 }
 #[allow(clippy::too_many_arguments)]
-pub unsafe fn write_record(b: *mut u8, from: u32, seed: u32, flags: u32, seq: u64, time: u64, op: u8,
+pub unsafe fn write_record(b: *mut u8, from: u32, seed: u32, flags: u32, seq: u64, time: u64, t: u32, op: u8,
     k: *const u8, kn: u32, v: *const u8, vn: u32) -> u32 {
-    let end = add_change(b, from + RECORD_HEADER, op, k, kn, v, vn);
+    let end = add_change(b, from + RECORD_HEADER, t, op, k, kn, v, vn);
     finish_record(b, from, end, seed, flags, seq, time);
     end
 }
@@ -62,7 +63,7 @@ pub unsafe fn claimed_length(b: *const u8, from: u32) -> u32 { RECORD_HEADER + r
 pub unsafe fn change_end(b: *const u8, from: u32, limit: u32) -> u32 {
     if from + CHANGE_HEADER > limit { return 0 }
     let (op, kn, vn) = (at(b, from + 4), r16(b, from + 6), r32(b, from + 8));
-    if kn == 0 || kn > MAX_KEY || vn > MAX_VALUE || (op != PUT && (op != DELETE || vn != 0)) { return 0 }
+    if r32(b, from) >= TREES || kn == 0 || kn > MAX_KEY || vn > MAX_VALUE || (op != PUT && (op != DELETE || vn != 0)) { return 0 }
     let end = from + CHANGE_HEADER + kn + vn;
     if end <= limit { end } else { 0 }
 }

@@ -1,17 +1,23 @@
 //! Reading rows in the order of their keys, as src/cursor.ts.
 use crate::{bytes::*, engine::*, pool::*, tree::*};
 
-pub struct Cursor { path: [u32; MAX_DEPTH as usize], slot: [u32; MAX_DEPTH as usize], leaf: u32, changes: u64, pub status: i32 }
+pub struct Cursor { path: [u32; MAX_DEPTH as usize], slot: [u32; MAX_DEPTH as usize], tree: u32, leaf: u32, changes: u64, pub status: i32 }
 
-pub fn new_cursor() -> Box<Cursor> { Box::new(Cursor { path: [0; 16], slot: [0; 16], leaf: 0, changes: 0, status: OK }) }
+pub fn new_cursor() -> Box<Cursor> { Box::new(Cursor { path: [0; 16], slot: [0; 16], tree: 0, leaf: 0, changes: 0, status: OK }) }
 
-pub unsafe fn seek(e: &mut Engine, c: &mut Cursor, k: *const u8, kn: u32) {
+const EMPTY: i32 = -1;
+pub unsafe fn seek(e: &mut Engine, c: &mut Cursor, t: u32, k: *const u8, kn: u32) {
     begin_operation(e);
-    let (m, path, slot, leaf) = (e.mem, c.path.as_mut_ptr(), c.slot.as_mut_ptr(), e.height - 1);
+    let (m, path, slot, leaf) = (e.mem, c.path.as_mut_ptr(), c.slot.as_mut_ptr(), (*e.height(t)).wrapping_sub(1));
+    c.tree = t;
     c.leaf = leaf;
-    c.changes = e.changes;
+    c.changes = *e.change_count(t);
     c.status = OK;
-    let mut number = e.root;
+    let mut number = *e.root(t);
+    if number == NO_PAGE {
+        c.status = EMPTY;
+        return;
+    }
     for depth in 0..=leaf {
         let g = fix(e, number);
         if g == 0 {
@@ -30,11 +36,12 @@ pub unsafe fn seek(e: &mut Engine, c: &mut Cursor, k: *const u8, kn: u32) {
     }
 }
 pub unsafe fn next(e: &mut Engine, c: &mut Cursor) -> u32 {
-    if c.status != OK { return 0 }
-    if c.changes != e.changes {
+    if c.status != OK && c.status != EMPTY { return 0 }
+    if c.changes != *e.change_count(c.tree) {
         c.status = CHANGED;
         return 0;
     }
+    if c.status == EMPTY { return 0 }
     let (m, leaf) = (e.mem, c.leaf);
     loop {
         let g = fix(e, *c.path.as_ptr().add(leaf as usize));

@@ -10,9 +10,9 @@ export function copyCellOut(e: Engine, at: u32, out: Uint8Array): u32 {
   out.set(m.subarray(at, at + size))
   return size
 }
-export function rowCount(e: Engine): u64 { return e.rows }
+export function rowCount(e: Engine, t: u32): u64 { return e.rows![t] }
 export function pageCount(e: Engine): u32 { return e.pages }
-export function treeHeight(e: Engine): u32 { return e.height }
+export function treeHeight(e: Engine, t: u32): u32 { return e.heights![t] }
 export function setSeq(e: Engine, seq: u64): void { e.seq = seq }
 export function lastSeq(e: Engine): u64 { return e.seq }
 export function durableSeq(e: Engine): u64 { return e.durable }

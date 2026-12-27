@@ -31,7 +31,7 @@ if (what === "mixed") {
   if (made !== 7) must(made, "create")
   const e = opened(n[2])
   must(mixedStore(e, n[0], n[1]), "mixed")
-  console.log(`seq ${lastSeq(e)} rows ${rowCount(e)} pages ${pageCount(e)} checkpoints ${checkpointCount(e)} digest ${digest(e)}`)
+  console.log(`seq ${lastSeq(e)} rows ${rowCount(e, 0)} ${rowCount(e, 1)} ${rowCount(e, 2)} pages ${pageCount(e)} checkpoints ${checkpointCount(e)} digest ${digest(e)}`)
   must(closeStore(e), "close")
 } else if (what === "fill") {
   must(create(folder, 64 << 20), "create")

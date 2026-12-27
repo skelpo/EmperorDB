@@ -7,6 +7,8 @@ pub const META: u8 = 1;
 pub const LEAF: u8 = 2;
 pub const INNER: u8 = 3;
 pub const FREE: u8 = 4;
+pub const TREES: u32 = 1000;
+pub const TREE_LIST: u32 = 64;
 const VERSION: u8 = 1;
 const MAGIC: u64 = 0x5345474150474e45; // ENGPAGES
 
@@ -36,17 +38,20 @@ pub unsafe fn add_cell(b: *mut u8, g: u32, slot_at: u32, k: *const u8, ki: u32, 
     w16(b, g + 18, n + 1);
     w16(b, g + 20, cell);
 }
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn write_meta(b: *mut u8, g: u32, checkpoint: u64, generation: u64, rows: u64, root: u32, pages: u32, free: u32) {
+pub unsafe fn write_meta(b: *mut u8, g: u32, checkpoint: u64, generation: u64, pages: u32, free: u32) {
     init_page(b, g, 0, META);
     w64(b, g + 8, checkpoint);
     w64(b, g + 32, MAGIC);
     w64(b, g + 40, checkpoint);
     w64(b, g + 48, generation);
-    w64(b, g + 56, rows);
-    w32(b, g + 64, root);
-    w32(b, g + 68, pages);
-    w32(b, g + 72, free);
+    w32(b, g + 56, pages);
+    w32(b, g + 60, free);
+}
+pub unsafe fn set_tree(b: *mut u8, g: u32, t: u32, root: u32, height: u32, rows: u64) {
+    let i = g + TREE_LIST + 16 * t;
+    w32(b, i, root);
+    w32(b, i + 4, height);
+    w64(b, i + 8, rows);
 }
 pub unsafe fn meta_is_whole(b: *const u8, g: u32) -> bool {
     page_is_whole(b, g, 0) && at(b, g + 16) == META && r64(b, g + 32) == MAGIC

@@ -2,6 +2,7 @@
 // The log's file header and records; FORMATS.md has the layout.
 import { alloc, crc32c, u8, type u32, type u64 } from "@perryts/native"
 import { r16, r32, r64, w16, w32, w64 } from "./bytes.ts"
+import { TREES } from "./page.ts"
 
 export const BLOCK = 4096
 export const RECORD_HEADER = 48
@@ -41,8 +42,8 @@ function recordCrc(b: Uint8Array, at: u32, end: u32, seed: u32): u32 {
 }
 
 /** Writes one change of a transaction at `at` and returns where it ends. */
-export function addChange(b: Uint8Array, at: u32, op: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): u32 {
-  w32(b, at, 0)
+export function addChange(b: Uint8Array, at: u32, t: u32, op: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): u32 {
+  w32(b, at, t)
   b[at + 4] = op
   b[at + 5] = 0
   w16(b, at + 6, kn)
@@ -67,9 +68,9 @@ export function finishRecord(b: Uint8Array, at: u32, end: u32, seed: u32, flags:
 }
 
 /** Writes a transaction of one change at `at` and returns where it ends. */
-export function writeRecord(b: Uint8Array, at: u32, seed: u32, flags: u32, seq: u64, time: u64, op: u32,
+export function writeRecord(b: Uint8Array, at: u32, seed: u32, flags: u32, seq: u64, time: u64, t: u32, op: u32,
   k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): u32 {
-  const end = addChange(b, at + RECORD_HEADER, op, k, kn, v, vn)
+  const end = addChange(b, at + RECORD_HEADER, t, op, k, kn, v, vn)
   finishRecord(b, at, end, seed, flags, seq, time)
   return end
 }
@@ -84,7 +85,7 @@ export function claimedLength(b: Uint8Array, at: u32): u32 {
 export function changeEnd(b: Uint8Array, at: u32, limit: u32): u32 {
   if (at + CHANGE_HEADER > limit) return 0
   const op = b[at + 4], kn = r16(b, at + 6), vn = r32(b, at + 8)
-  if (kn === 0 || kn > MAX_KEY || vn > MAX_VALUE || (op !== PUT && (op !== DELETE || vn !== 0))) return 0
+  if (r32(b, at) >= TREES || kn === 0 || kn > MAX_KEY || vn > MAX_VALUE || (op !== PUT && (op !== DELETE || vn !== 0))) return 0
   const end: u32 = at + CHANGE_HEADER + kn + vn
   return end <= limit ? end : 0
 }

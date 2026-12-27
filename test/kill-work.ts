@@ -2,7 +2,7 @@
 // What a child of kill.ts does. Transaction n has 1 to 4 changes, which follow from the seed and n
 // alone, so the state after any number of them can be worked out without a record of them.
 import { alloc, free, type i32, type i64, u32, type u64, u8 } from "@perryts/native"
-import { copyCellOut } from "../src/access.ts"
+import { copyCellOut, rowCount } from "../src/access.ts"
 import { treeProblem } from "../src/check.ts"
 import { Engine, NOT_FOUND, OK } from "../src/engine.ts"
 import { begin, commit, del, end, put, undo } from "../src/store.ts"
@@ -10,7 +10,7 @@ import { find } from "../src/tree.ts"
 
 declare function write(fd: i32, b: Uint8Array, n: i64): i64
 
-const KEYS = 500
+const KEYS = 500 // number i is in tree i % 3
 
 function mix(seed: u32, n: u32): u32 {
   let x = (Math.imul(n, 0x9e3779b1) ^ seed) >>> 0
@@ -38,17 +38,18 @@ function changesOf(seed: u32, n: u32): u32 { return 1 + (mix(seed, n + 0x8000000
 export function verify(e: Engine, seed: u32): i32 {
   const last = alloc(u32, KEYS), k = alloc(u8, 64), v = alloc(u8, 400), row = alloc(u8, 1024)
   const seq: u32 = Number(e.seq)
-  let rows: u32 = 0
+  using rows = alloc(u32, 3)
   for (let t: u32 = 1; t <= seq; t++) for (let j: u32 = 0; j < changesOf(seed, t); j++) {
     const n: u32 = 4 * t + j, r = mix(seed, n), i: u32 = r % KEYS
     const remove = (r >>> 28) < 6 && last[i] !== 0
-    if (remove) rows--
-    else if (last[i] === 0) rows++
+    if (remove) rows[i % 3] = rows[i % 3] - 1
+    else if (last[i] === 0) rows[i % 3] = rows[i % 3] + 1
     last[i] = remove ? 0 : n
   }
-  let wrong: i32 = treeProblem(e) !== 0 ? 1 : e.rows !== BigInt(rows) ? 2 : 0
+  let wrong: i32 = treeProblem(e) !== 0 ? 1 : 0
+  for (let t: u32 = 0; t < 3; t++) if (rowCount(e, t) !== BigInt(rows[t])) wrong = 2
   for (let i: u32 = 0; i < KEYS && wrong === 0; i++) {
-    const kn = keyOf(i, k), at = find(e, k, kn)
+    const kn = keyOf(i, k), at = find(e, i % 3, k, kn)
     if ((at !== 0) !== (last[i] !== 0)) wrong = 3
     if (at === 0 || wrong !== 0) continue
     copyCellOut(e, at, row)
@@ -79,10 +80,10 @@ export function writeForever(e: Engine, seed: u32): i32 {
       let status = begin(e, BigInt(n))
       if (status !== OK) return status
       for (let j: u32 = 0; j < changesOf(seed, n); j++) {
-        const c: u32 = 4 * n + j + (round === 0 ? 1000 : 0), r = mix(seed, c), kn = keyOf(r % KEYS, k)
+        const c: u32 = 4 * n + j + (round === 0 ? 1000 : 0), r = mix(seed, c), i: u32 = r % KEYS, kn = keyOf(i, k)
         status = NOT_FOUND
-        if ((r >>> 28) < 6) status = del(e, k, kn, 0n)
-        if (status === NOT_FOUND) status = put(e, k, kn, v, valueOf(r, c, v), 0n)
+        if ((r >>> 28) < 6) status = del(e, i % 3, k, kn, 0n)
+        if (status === NOT_FOUND) status = put(e, i % 3, k, kn, v, valueOf(r, c, v), 0n)
         if (status !== OK) return status
       }
       status = round === 0 ? undo(e) : end(e)

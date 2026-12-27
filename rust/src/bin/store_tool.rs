@@ -22,7 +22,7 @@ fn main() {
                 assert_eq!(e.status, OK, "open");
                 assert_eq!(mixed_store(&mut e, n(2), n(3)), OK);
                 let d = digest(&mut e);
-                println!("seq {} rows {} pages {} checkpoints {} digest {d}", e.seq, e.rows, e.pages, e.checkpoints);
+                println!("seq {} rows {} {} {} pages {} checkpoints {} digest {d}", e.seq, e.row_count(0), e.row_count(1), e.row_count(2), e.pages, e.checkpoints);
                 assert_eq!(close_store(e), OK);
             }
             // fill <folder> <rows> <per group> <frames>

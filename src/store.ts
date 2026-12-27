@@ -7,10 +7,10 @@ import { r16, r32, r64 } from "./bytes.ts"
 import { diskClose, diskCreate, diskOpen, diskRead, diskSize, diskSync, diskSyncFolder, diskWrite } from "./disk.ts"
 import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "./engine.ts"
 import { claimedCount, entryCrc, entryPage, initJournal, journalHeaderIsWhole, journalHeaderSize, sealJournal, setEntry } from "./journal.ts"
-import { initPage, INNER, LEAF, metaIsWhole, PAGE, pageIsWhole, sealPage, writeMeta } from "./page.ts"
-import { beginOperation, fix, growTable } from "./pool.ts"
+import { metaIsWhole, PAGE, pageIsWhole, sealPage, setTree, TREE_LIST, TREES, writeMeta } from "./page.ts"
+import { growTable } from "./pool.ts"
 import { addChange, BLOCK, CHANGE_HEADER, changeEnd, claimedLength, DELETE, finishRecord, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, MAX_KEY, MAX_TRANSACTION, MAX_VALUE, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "./record.ts"
-import { childPage, insert, remove } from "./tree.ts"
+import { insert, remove } from "./tree.ts"
 import { takeBack, undoHasRoom } from "./undo.ts"
 
 const PAGES = 0
@@ -75,11 +75,8 @@ export function create(folder: Uint8Array, logSize: u32): i32 {
   }
   const journal = openFile(folder, JOURNAL, true), pages = openFile(folder, PAGES, true)
   let ok = journal >= 0 && pages >= 0 && diskSync(journal) && syncFolder(folder)
-  // The meta page comes last: with it the database is there.
-  initPage(b, 0, 1, LEAF)
-  sealPage(b, 0)
-  ok = ok && diskWrite(pages, b, 0, PAGE, 16384n) && diskSync(pages)
-  writeMeta(b, 0, 0n, 1n, 0n, 1, 2, NO_PAGE)
+  // The meta page comes last: with it the database is there. No tree has a page yet.
+  writeMeta(b, 0, 0n, 1n, 1, NO_PAGE)
   sealPage(b, 0)
   ok = ok && diskWrite(pages, b, 0, PAGE, 0n) && diskSync(pages)
   if (journal >= 0) diskClose(journal)
@@ -138,8 +135,8 @@ function prepare(e: Engine, size: u32): i32 {
   return OK
 }
 
-function record(e: Engine, op: u32, time: u64, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): void {
-  e.groupEnd = writeRecord(e.group!, e.groupEnd, e.seed, e.groupEnd === 0 ? FIRST_OF_GROUP : 0, e.seq, time, op, k, kn, v, vn)
+function record(e: Engine, t: u32, op: u32, time: u64, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): void {
+  e.groupEnd = writeRecord(e.group!, e.groupEnd, e.seed, e.groupEnd === 0 ? FIRST_OF_GROUP : 0, e.seq, time, t, op, k, kn, v, vn)
 }
 
 /**
@@ -160,7 +157,7 @@ export function begin(e: Engine, time: u64): i32 {
   return OK
 }
 
-function changeInside(e: Engine, op: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
+function changeInside(e: Engine, t: u32, op: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
   if (e.status !== OK) return e.status
   if (e.refused !== OK) return e.refused
   const from = e.changeEnd, first: u32 = e.groupEnd + RECORD_HEADER
@@ -169,13 +166,13 @@ function changeInside(e: Engine, op: u32, k: Uint8Array, kn: u32, v: Uint8Array,
     return TOO_LARGE
   }
   if (from === first) e.seq++
-  const status = op === PUT ? insert(e, k, kn, v, vn) : remove(e, k, kn)
+  const status = op === PUT ? insert(e, t, k, kn, v, vn) : remove(e, t, k, kn)
   if (status === NOT_FOUND) {
     if (from === first) e.seq--
     return NOT_FOUND
   }
   if (status !== OK) return fail(e, status)
-  e.changeEnd = addChange(e.group!, from, op, k, kn, v, vn)
+  e.changeEnd = addChange(e.group!, from, t, op, k, kn, v, vn)
   return OK
 }
 
@@ -210,33 +207,33 @@ export function undo(e: Engine): i32 {
   return status === OK ? OK : fail(e, status === NOT_FOUND ? DAMAGED : status)
 }
 
-/** Puts a key or replaces its value. It lasts once `commit` has returned OK. `time` goes into the log, but not inside a transaction. */
-export function put(e: Engine, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32, time: u64): i32 {
-  if (kn === 0 || kn > MAX_KEY || vn > MAX_VALUE) return badChange(e)
-  if (e.inside) return changeInside(e, PUT, k, kn, v, vn)
+/** Puts a key into tree `t` or replaces its value. It lasts once `commit` has returned OK. `time` goes into the log, but not inside a transaction. */
+export function put(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32, time: u64): i32 {
+  if (t >= TREES || kn === 0 || kn > MAX_KEY || vn > MAX_VALUE) return badChange(e)
+  if (e.inside) return changeInside(e, t, PUT, k, kn, v, vn)
   let status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn + vn)
   if (status !== OK) return status
   e.seq++
-  status = insert(e, k, kn, v, vn)
+  status = insert(e, t, k, kn, v, vn)
   if (status !== OK) return fail(e, status)
-  record(e, PUT, time, k, kn, v, vn)
+  record(e, t, PUT, time, k, kn, v, vn)
   return OK
 }
 
 /** Takes a key out; NOT_FOUND if there is none, and then nothing changes. */
-export function del(e: Engine, k: Uint8Array, kn: u32, time: u64): i32 {
-  if (kn === 0 || kn > MAX_KEY) return badChange(e)
-  if (e.inside) return changeInside(e, DELETE, k, kn, k, 0)
+export function del(e: Engine, t: u32, k: Uint8Array, kn: u32, time: u64): i32 {
+  if (t >= TREES || kn === 0 || kn > MAX_KEY) return badChange(e)
+  if (e.inside) return changeInside(e, t, DELETE, k, kn, k, 0)
   let status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn)
   if (status !== OK) return status
   e.seq++
-  status = remove(e, k, kn)
+  status = remove(e, t, k, kn)
   if (status === NOT_FOUND) {
     e.seq--
     return NOT_FOUND
   }
   if (status !== OK) return fail(e, status)
-  record(e, DELETE, time, k, kn, k, 0)
+  record(e, t, DELETE, time, k, kn, k, 0)
   return OK
 }
 
@@ -268,7 +265,8 @@ export function checkpoint(e: Engine): i32 {
   if (!diskWrite(log, b, 0, BLOCK, 0n) || !diskSync(log)) return fail(e, IO_ERROR)
 
   // All changed pages to the journal, the meta page as the first.
-  writeMeta(tmp, 0, e.seq, generation, e.rows, e.root, e.pages, e.freePage)
+  writeMeta(tmp, 0, e.seq, generation, e.pages, e.freePage)
+  for (let t: u32 = 0; t < TREES; t++) setTree(tmp, 0, t, e.roots![t], e.heights![t], e.rows![t])
   sealPage(tmp, 0)
   initJournal(list, count, e.seq)
   setEntry(list, 0, 0, r32(tmp, 0))
@@ -353,22 +351,19 @@ function readMeta(e: Engine): i32 {
   if (got < 0) return IO_ERROR
   if (got < PAGE || !metaIsWhole(b, 0)) return DAMAGED
   e.seq = r64(b, 40)
-  e.rows = r64(b, 56)
-  e.root = r32(b, 64)
-  e.pages = r32(b, 68)
-  e.freePage = r32(b, 72)
+  e.pages = r32(b, 56)
+  e.freePage = r32(b, 60)
+  for (let t: u32 = 0; t < TREES; t++) {
+    const at: u32 = TREE_LIST + 16 * t
+    e.roots![t] = r32(b, at)
+    e.heights![t] = r32(b, at + 4)
+    e.rows![t] = r64(b, at + 8)
+  }
   startLog(e, r64(b, 48))
   let capacity = e.capacity
   while (capacity <= e.pages) capacity *= 2
   if (capacity !== e.capacity) growTable(e, capacity)
-  e.height = 1
-  beginOperation(e)
-  let g = fix(e, e.root)
-  while (g !== 0 && e.mem![g + 16] === INNER) {
-    e.height++
-    g = fix(e, childPage(e.mem!, g, 0))
-  }
-  return g === 0 ? e.status : OK
+  return OK
 }
 
 /** Does the changes of the log again, up to the last whole record. */
@@ -398,10 +393,10 @@ function replay(e: Engine): i32 {
     first = false
     e.seq++
     for (let c: u32 = at + RECORD_HEADER; c < end; c = changeEnd(b, c, end)) {
-      const kn = r16(b, c + 6), vn = r32(b, c + 8), k: u32 = c + CHANGE_HEADER
+      const t = r32(b, c), kn = r16(b, c + 6), vn = r32(b, c + 8), k: u32 = c + CHANGE_HEADER
       const status = b[c + 4] === PUT
-        ? insert(e, b.subarray(k, k + kn), kn, b.subarray(k + kn, k + kn + vn), vn)
-        : remove(e, b.subarray(k, k + kn), kn)
+        ? insert(e, t, b.subarray(k, k + kn), kn, b.subarray(k + kn, k + kn + vn), vn)
+        : remove(e, t, b.subarray(k, k + kn), kn)
       if (status !== OK) return status === NOT_FOUND ? DAMAGED : status
     }
     at = end

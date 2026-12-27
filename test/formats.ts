@@ -1,6 +1,6 @@
 // The formats against the files of golden.py, and every damaged byte noticed.
 import { readFileSync } from "node:fs"
-import { addCell, FREE, initPage, INNER, LEAF, metaIsWhole, PAGE, PAGE_HEADER, pageCrc, pageIsWhole, sealPage, writeMeta } from "../src/page.ts"
+import { addCell, FREE, initPage, INNER, LEAF, metaIsWhole, PAGE, PAGE_HEADER, pageCrc, pageIsWhole, sealPage, setTree, TREES, writeMeta } from "../src/page.ts"
 import { addChange, BLOCK, DELETE, finishRecord, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "../src/record.ts"
 import { claimedCount, entryCrc, entryPage, initJournal, journalHeaderIsWhole, journalHeaderSize, sealJournal, setEntry } from "../src/journal.ts"
 import { r16, r32, w32, w64 } from "../src/bytes.ts"
@@ -28,7 +28,10 @@ function child(n: number): Uint8Array { const b = new Uint8Array(4); w32(b, 0, n
 
 // pages
 const pages = new Uint8Array(4 * PAGE)
-writeMeta(pages, 0, 12n, 5n, 4n, 2, 4, 3)
+writeMeta(pages, 0, 12n, 5n, 4, 3)
+setTree(pages, 0, 0, 2, 2, 4n)
+setTree(pages, 0, 7, 1, 1, 2n ** 40n + 1n)
+setTree(pages, 0, 999, 0xfffffffe, 3, 5n)
 initPage(pages, PAGE, 1, LEAF)
 w64(pages, PAGE + 8, 9n)
 const rows: [Uint8Array, Uint8Array][] = [[bytes("a"), none], [bytes("ab"), bytes("value")], [bytes("b\0c"), big], [long, bytes("x")]]
@@ -64,11 +67,11 @@ check(order === "abcde", "slots stay in the order of the keys, not " + order)
 // log
 const log = new Uint8Array(4 * BLOCK), seed = generationSeed(5n)
 writeLogHeader(log, 5n, 13n)
-let at = writeRecord(log, BLOCK, seed, FIRST_OF_GROUP, 13n, 1700000000000001n, PUT, bytes("k"), 1, bytes("v"), 1)
+let at = writeRecord(log, BLOCK, seed, FIRST_OF_GROUP, 13n, 1700000000000001n, 0, PUT, bytes("k"), 1, bytes("v"), 1)
 const second = at
-at = padGroup(log, writeRecord(log, at, seed, 0, 14n, 0n, DELETE, bytes("gone"), 4, none, 0))
+at = padGroup(log, writeRecord(log, at, seed, 0, 14n, 0n, 0, DELETE, bytes("gone"), 4, none, 0))
 check(at === 2 * BLOCK, "a group ends with its block")
-const end = writeRecord(log, at, seed, FIRST_OF_GROUP, 15n, 2n ** 63n + 5n, PUT, long, 1024, big, 4096)
+const end = writeRecord(log, at, seed, FIRST_OF_GROUP, 15n, 2n ** 63n + 5n, 0, PUT, long, 1024, big, 4096)
 check(padGroup(log, end) === 4 * BLOCK, "the second group takes two blocks")
 check(padGroup(log, 4 * BLOCK) === 4 * BLOCK, "a full block needs no padding")
 same(log, golden("log"), "log")
@@ -92,12 +95,12 @@ for (let i = 0; i < BLOCK; i += i < 40 ? 1 : 31) {
 // a record of several changes
 const many = new Uint8Array(3 * BLOCK)
 writeLogHeader(many, 5n, 13n)
-let c = addChange(many, BLOCK + RECORD_HEADER, PUT, bytes("k"), 1, bytes("v"), 1)
+let c = addChange(many, BLOCK + RECORD_HEADER, 0, PUT, bytes("k"), 1, bytes("v"), 1)
 const secondChange = c
-c = addChange(many, c, DELETE, bytes("gone"), 4, none, 0)
-c = addChange(many, c, PUT, long, 1024, big, 4096)
+c = addChange(many, c, 3, DELETE, bytes("gone"), 4, none, 0)
+c = addChange(many, c, 999, PUT, long, 1024, big, 4096)
 finishRecord(many, BLOCK, c, seed, FIRST_OF_GROUP, 13n, 77n)
-const manyEnd = writeRecord(many, c, seed, 0, 14n, 0n, PUT, bytes("z"), 1, none, 0)
+const manyEnd = writeRecord(many, c, seed, 0, 14n, 0n, 0, PUT, bytes("z"), 1, none, 0)
 padGroup(many, manyEnd)
 same(many, golden("log-many"), "log-many")
 check(recordEnd(many, BLOCK, many.length, seed) === c && recordEnd(many, c, many.length, seed) === manyEnd, "a record of three changes and one after it")
@@ -109,10 +112,10 @@ for (const [at, x, what] of [[4, 3, "an unknown operation"], [6, 0, "an empty ke
   check(recordEnd(many, BLOCK, many.length, seed) === 0, what)
   many[secondChange + at] = old
 }
-for (const [kn, vn, op, good] of [[1, 0, PUT, true], [0, 5, PUT, false], [1024, 4096, PUT, true], [1025, 0, PUT, false], [3, 4097, PUT, false], [3, 0, DELETE, true], [3, 1, DELETE, false]] as [number, number, number, boolean][]) {
-  const one = new Uint8Array(3 * BLOCK), e = addChange(one, RECORD_HEADER, op, new Uint8Array(1025), kn, new Uint8Array(4097), vn)
+for (const [tree, kn, vn, op, good] of [[0, 1, 0, PUT, true], [0, 0, 5, PUT, false], [0, 1024, 4096, PUT, true], [0, 1025, 0, PUT, false], [0, 3, 4097, PUT, false], [0, 3, 0, DELETE, true], [0, 3, 1, DELETE, false], [TREES - 1, 3, 1, PUT, true], [TREES, 3, 1, PUT, false]] as [number, number, number, number, boolean][]) {
+  const one = new Uint8Array(3 * BLOCK), e = addChange(one, RECORD_HEADER, tree, op, new Uint8Array(1025), kn, new Uint8Array(4097), vn)
   finishRecord(one, 0, e, seed, FIRST_OF_GROUP, 1n, 0n)
-  check(recordEnd(one, 0, one.length, seed) === (good ? e : 0), `a change with a key of ${kn}, a value of ${vn} and operation ${op}`)
+  check(recordEnd(one, 0, one.length, seed) === (good ? e : 0), `a change of tree ${tree} with a key of ${kn}, a value of ${vn} and operation ${op}`)
 }
 finishRecord(many, BLOCK, c - 1, seed, FIRST_OF_GROUP, 13n, 77n)
 check(recordEnd(many, BLOCK, many.length, seed) === 0, "the last change goes past the record")

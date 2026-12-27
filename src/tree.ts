@@ -1,9 +1,9 @@
 "use native"
-// The B+ tree. A key is in a leaf; an inner page has the smallest key below
+// The B+ trees. `t` is the number of one, below TREES. A key is in a leaf; an inner page has the smallest key below
 // each child, with an empty key for the first. `g` is where a page is in `mem`.
 import { type i32, type u32 } from "@perryts/native"
 import { be64, r16, r32, w16, w32 } from "./bytes.ts"
-import { Engine, NOT_FOUND, OK } from "./engine.ts"
+import { Engine, NO_PAGE, NOT_FOUND, OK } from "./engine.ts"
 import { addCell, INNER, LEAF, PAGE, PAGE_HEADER } from "./page.ts"
 import { beginOperation, dropPage, fix, newPage, touch } from "./pool.ts"
 
@@ -54,10 +54,10 @@ export function childPage(m: Uint8Array, g: u32, i: u32): u32 {
 }
 
 /** The leaf for `k`, or 0 after an error. */
-function leafFor(e: Engine, k: Uint8Array, kn: u32): u32 {
+function leafFor(e: Engine, t: u32, k: Uint8Array, kn: u32): u32 {
   const m = e.mem!
-  let g = fix(e, e.root)
-  for (let depth = e.height; depth > 1; depth--) {
+  let g = fix(e, e.roots![t])
+  for (let depth = e.heights![t]; depth > 1; depth--) {
     if (g === 0) return 0
     g = fix(e, childPage(m, g, childSlot(m, g, k, kn)))
   }
@@ -65,9 +65,9 @@ function leafFor(e: Engine, k: Uint8Array, kn: u32): u32 {
 }
 
 /** The same, and `path` and `slot` say how it was reached. */
-function descend(e: Engine, k: Uint8Array, kn: u32): u32 {
-  const m = e.mem!, path = e.path!, slot = e.slot!, last: u32 = e.height - 1
-  let number = e.root, g = fix(e, number)
+function descend(e: Engine, t: u32, k: Uint8Array, kn: u32): u32 {
+  const m = e.mem!, path = e.path!, slot = e.slot!, last: u32 = e.heights![t] - 1
+  let number = e.roots![t], g = fix(e, number)
   for (let depth: u32 = 0; depth < last; depth++) {
     if (g === 0) return 0
     const i = childSlot(m, g, k, kn)
@@ -80,10 +80,11 @@ function descend(e: Engine, k: Uint8Array, kn: u32): u32 {
   return g
 }
 
-/** Where the cell of `k` starts in `mem`, until the next call; 0 when there is none or after an error. */
-export function find(e: Engine, k: Uint8Array, kn: u32): u32 {
+/** Where the cell of `k` in tree `t` starts in `mem`, until the next call; 0 when there is none or after an error. */
+export function find(e: Engine, t: u32, k: Uint8Array, kn: u32): u32 {
+  if (e.roots![t] === NO_PAGE) return 0
   beginOperation(e)
-  const g = leafFor(e, k, kn)
+  const g = leafFor(e, t, k, kn)
   if (g === 0) return 0
   const at = search(e.mem!, g, k, kn)
   return at >= FOUND ? cellAt(e.mem!, g, at - FOUND) : 0
@@ -172,35 +173,36 @@ function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array
 }
 
 /** Keeps for undo.ts what a key had: the cell at `c`, or nothing when that is 0. */
-function saveOld(e: Engine, k: Uint8Array, kn: u32, c: u32): void {
+function saveOld(e: Engine, t: u32, k: Uint8Array, kn: u32, c: u32): void {
   const m = e.mem!, b = e.undo!, from = e.undoEnd, vn: u32 = c === 0 ? 0 : r16(m, c + 2), at: u32 = from + kn + vn
   b.set(k.subarray(0, kn), from)
   if (vn > 0) b.set(m.subarray(c + 4 + kn, c + 4 + kn + vn), from + kn)
   w16(b, at, kn)
   w16(b, at + 2, vn)
-  w32(b, at + 4, c === 0 ? 0 : 1)
+  w32(b, at + 4, 2 * t + (c === 0 ? 0 : 1))
   e.undoEnd = at + 8
 }
 
-/** Makes an empty tree. */
-export function newTree(e: Engine): i32 {
+/** Gives a tree without rows its first page. */
+function plant(e: Engine, t: u32): boolean {
   const g = newPage(e, LEAF)
-  if (g === 0) return e.status
-  e.root = r32(e.mem!, g + 4)
-  e.height = 1
-  return OK
+  if (g === 0) return false
+  e.roots![t] = r32(e.mem!, g + 4)
+  e.heights![t] = 1
+  return true
 }
 
 /** Puts a key, or replaces its value. The arguments are valid and `seq` is the number of this change. */
-export function insert(e: Engine, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
+export function insert(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
   beginOperation(e)
+  if (e.roots![t] === NO_PAGE && !plant(e, t)) return e.status
   const m = e.mem!, path = e.path!, slot = e.slot!
-  let g = descend(e, k, kn)
+  let g = descend(e, t, k, kn)
   if (g === 0) return e.status
   touch(e, g)
-  e.changes++
+  e.changes![t] = e.changes![t] + 1n
   let at = search(m, g, k, kn)
-  if (e.saving) saveOld(e, k, kn, at >= FOUND ? cellAt(m, g, at - FOUND) : 0)
+  if (e.saving) saveOld(e, t, k, kn, at >= FOUND ? cellAt(m, g, at - FOUND) : 0)
   if (at >= FOUND) {
     at -= FOUND
     const c = cellAt(m, g, at)
@@ -209,13 +211,13 @@ export function insert(e: Engine, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32
       return OK
     }
     removeCell(m, g, at)
-  } else e.rows++
+  } else e.rows![t] = e.rows![t] + 1n
   if (insertCell(e, g, at, k, kn, v, vn)) return OK
 
   let sep = e.upper!, before = e.lower!
   let sn = split(e, g, at, k, kn, v, vn, sep)
   if (sn === 0) return e.status
-  for (let depth: u32 = e.height - 1; depth > 0; ) {
+  for (let depth: u32 = e.heights![t] - 1; depth > 0; ) {
     depth--
     g = fix(e, path[depth])
     if (g === 0) return e.status
@@ -227,14 +229,14 @@ export function insert(e: Engine, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32
     sn = split(e, g, slot[depth] + 1, before, sn, e.child!, 4, sep)
     if (sn === 0) return e.status
   }
-  const old = e.root, right = r32(e.child!, 0), r = newPage(e, INNER)
+  const old = e.roots![t], right = r32(e.child!, 0), r = newPage(e, INNER)
   if (r === 0) return e.status
   w32(e.child!, 0, old)
   addCell(m, r, 0, sep, 0, 0, e.child!, 0, 4)
   w32(e.child!, 0, right)
   addCell(m, r, 1, sep, 0, sn, e.child!, 0, 4)
-  e.root = r32(m, r + 4)
-  e.height++
+  e.roots![t] = r32(m, r + 4)
+  e.heights![t] = e.heights![t] + 1
   return OK
 }
 
@@ -255,21 +257,22 @@ function merge(e: Engine, g: u32, h: u32, parent: u32, right: u32): boolean {
   return true
 }
 
-/** Takes a key out of the tree. */
-export function remove(e: Engine, k: Uint8Array, kn: u32): i32 {
+/** Takes a key out of a tree. */
+export function remove(e: Engine, t: u32, k: Uint8Array, kn: u32): i32 {
+  if (e.roots![t] === NO_PAGE) return NOT_FOUND
   beginOperation(e)
   const m = e.mem!, path = e.path!, slot = e.slot!
-  let g = descend(e, k, kn)
+  let g = descend(e, t, k, kn)
   if (g === 0) return e.status
   let at = search(m, g, k, kn)
   if (at < FOUND) return NOT_FOUND
-  if (e.saving) saveOld(e, k, kn, cellAt(m, g, at - FOUND))
+  if (e.saving) saveOld(e, t, k, kn, cellAt(m, g, at - FOUND))
   touch(e, g)
-  e.changes++
-  e.rows--
+  e.changes![t] = e.changes![t] + 1n
+  e.rows![t] = e.rows![t] - 1n
   removeCell(m, g, at - FOUND)
 
-  for (let depth: u32 = e.height - 1; depth > 0; ) {
+  for (let depth: u32 = e.heights![t] - 1; depth > 0; ) {
     if (PAGE - PAGE_HEADER - freeBytes(m, g) >= SPARSE) return OK
     depth--
     const parent = fix(e, path[depth])
@@ -288,12 +291,19 @@ export function remove(e: Engine, k: Uint8Array, kn: u32): i32 {
     g = parent
   }
   // An inner root with one child is not needed.
-  while (e.height > 1) {
-    g = fix(e, e.root)
+  while (e.heights![t] > 1) {
+    g = fix(e, e.roots![t])
     if (g === 0) return e.status
     if (r16(m, g + 18) > 1) return OK
-    e.root = childPage(m, g, 0)
-    e.height--
+    e.roots![t] = childPage(m, g, 0)
+    e.heights![t] = e.heights![t] - 1
+    dropPage(e, g)
+  }
+  if (e.rows![t] === 0n) { // nor a leaf without rows
+    g = fix(e, e.roots![t])
+    if (g === 0) return e.status
+    e.roots![t] = NO_PAGE
+    e.heights![t] = 0
     dropPage(e, g)
   }
   return OK

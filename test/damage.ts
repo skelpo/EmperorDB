@@ -19,7 +19,7 @@ function start(rows: number, perGroup: number, frames = 100, logSize = 256 * BLO
   const e = openStore(folder, frames)
   check(storeStatus(e) === OK, "open")
   for (let i = 0; i < rows; i++) {
-    check(put(e, keyOf(i), 3, value, 50, BigInt(i)) === OK, "put")
+    check(put(e, 0, keyOf(i), 3, value, 50, BigInt(i)) === OK, "put")
     if ((i + 1) % perGroup === 0) check(commit(e) === OK, "commit")
   }
   return e
@@ -34,17 +34,17 @@ const LOG = 2
 
 { // arguments
   const e = start(3, 1)
-  check(put(e, keyOf(1), 0, value, 1, 0n) === BAD_ARGUMENT, "an empty key")
-  check(put(e, new Uint8Array(1025), 1025, value, 1, 0n) === BAD_ARGUMENT, "a key of 1025 bytes")
-  check(put(e, keyOf(1), 3, new Uint8Array(4097), 4097, 0n) === BAD_ARGUMENT, "a value of 4097 bytes")
-  check(put(e, new Uint8Array(1024), 1024, value, 4096, 0n) === OK, "the largest row")
-  check(del(e, keyOf(9), 3, 0n) === NOT_FOUND && Number(lastSeq(e)) === 4, "a delete of nothing is no change")
-  check(find(e, keyOf(2), 3) !== 0 && find(e, keyOf(3), 3) === 0, "find")
+  check(put(e, 0, keyOf(1), 0, value, 1, 0n) === BAD_ARGUMENT, "an empty key")
+  check(put(e, 0, new Uint8Array(1025), 1025, value, 1, 0n) === BAD_ARGUMENT, "a key of 1025 bytes")
+  check(put(e, 0, keyOf(1), 3, new Uint8Array(4097), 4097, 0n) === BAD_ARGUMENT, "a value of 4097 bytes")
+  check(put(e, 0, new Uint8Array(1024), 1024, value, 4096, 0n) === OK, "the largest row")
+  check(del(e, 0, keyOf(9), 3, 0n) === NOT_FOUND && Number(lastSeq(e)) === 4, "a delete of nothing is no change")
+  check(find(e, 0, keyOf(2), 3) !== 0 && find(e, 0, keyOf(3), 3) === 0, "find")
   check(create(folder, 256 * BLOCK) === EXISTS, "create where a database is")
   check(create(folder, BLOCK) === BAD_ARGUMENT, "a log of one block")
   check(closeStore(e) === OK, "close")
   const again = openStore(folder, 100)
-  check(Number(rowCount(again)) === 4 && Number(lastSeq(again)) === 4, "close commits")
+  check(Number(rowCount(again, 0)) === 4 && Number(lastSeq(again)) === 4, "close commits")
   closeStore(again)
 }
 { // a confirmed record in the middle of the log is damaged: a later group proves it
@@ -90,13 +90,13 @@ const LOG = 2
   simDamage(3, 100, 1)
   simDamage(JOURNAL, 20, 1)
   simDamage(PAGES, 56, 1)
-  check(reopened() === DAMAGED, "a damaged count of rows")
+  check(reopened() === DAMAGED, "a damaged count of pages")
   simDamage(PAGES, 56, 1)
   simDamage(PAGES, 3 * PAGE - 20, 1)
   const d = openStore(folder, 100)
   let status = storeStatus(d)
   for (let i = 0; i < 400 && status === OK; i++) {
-    find(d, keyOf(i), 3)
+    find(d, 0, keyOf(i), 3)
     status = storeStatus(d)
   }
   check(status === DAMAGED, "a damaged value in a page")
@@ -109,16 +109,16 @@ const LOG = 2
 }
 { // an engine that failed stays failed
   const e = start(5, 5)
-  put(e, keyOf(9), 3, value, 9, 0n)
+  put(e, 0, keyOf(9), 3, value, 9, 0n)
   simPlan(0, 2) // the sync of the log
   check(commit(e) === IO_ERROR, "a sync that fails")
-  check(commit(e) === IO_ERROR && put(e, keyOf(9), 3, value, 9, 0n) === IO_ERROR && del(e, keyOf(1), 3, 0n) === IO_ERROR && checkpoint(e) === IO_ERROR, "after it everything is refused")
+  check(commit(e) === IO_ERROR && put(e, 0, keyOf(9), 3, value, 9, 0n) === IO_ERROR && del(e, 0, keyOf(1), 3, 0n) === IO_ERROR && checkpoint(e) === IO_ERROR, "after it everything is refused")
   check(Number(durableSeq(e)) === 5, "and nothing more is durable")
   check(closeStore(e) === IO_ERROR, "close says it too")
 }
 { // too little memory for the log's changes is an answer, not a crash
   const e = start(0, 1, 400)
-  for (let i = 0; i < 1500; i++) put(e, keyOf(i), 3, value, 4000 - (i & 7), 0n), i % 20 === 0 && commit(e)
+  for (let i = 0; i < 1500; i++) put(e, 0, keyOf(i), 3, value, 4000 - (i & 7), 0n), i % 20 === 0 && commit(e)
   closeStore(e)
   check(reopened(40) === TOO_SMALL, "opened with 40 frames")
   check(reopened(39) === BAD_ARGUMENT, "39 frames are too few for any use")
@@ -137,7 +137,7 @@ const LOG = 2
 }
 { // the order of the calls: a commit is one write and one sync
   const e = start(0, 1)
-  put(e, keyOf(1), 3, value, 9, 0n)
+  put(e, 0, keyOf(1), 3, value, 9, 0n)
   simPlan(0, 0)
   commit(e)
   check(simCalls() === 2, "a commit takes two calls, not " + simCalls())

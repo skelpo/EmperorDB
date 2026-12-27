@@ -1,9 +1,9 @@
 "use native"
-// For tests: whether all pages in use make a correct tree.
+// For tests: whether all pages in use make correct trees.
 import { alloc, free, type u32, u8 } from "@perryts/native"
 import { r16, r32 } from "./bytes.ts"
 import { Engine, NO_PAGE } from "./engine.ts"
-import { FREE, INNER, LEAF, PAGE, PAGE_HEADER } from "./page.ts"
+import { FREE, INNER, LEAF, PAGE, PAGE_HEADER, TREES } from "./page.ts"
 import { beginOperation, fix } from "./pool.ts"
 import { cellAt, childPage, compare } from "./tree.ts"
 
@@ -18,8 +18,12 @@ export function treeProblem(e: Engine): u32 {
   using seen = alloc(u8, e.pages)
   using none = alloc(u8, 1)
   const f = new Found()
-  visit(e, e.root, 1, none, 0, none, 0, seen, f)
-  if (f.problem === 0 && BigInt(f.rows) !== e.rows) f.problem = 7
+  for (let t: u32 = 0; t < TREES && f.problem === 0; t++) {
+    f.rows = 0
+    if (e.roots![t] !== NO_PAGE) visit(e, e.roots![t], 1, e.heights![t], none, 0, none, 0, seen, f)
+    else if (e.heights![t] !== 0) f.problem = 2
+    if (f.problem === 0 && BigInt(f.rows) !== e.rows![t]) f.problem = 7
+  }
   for (let p = e.freePage; p !== NO_PAGE && f.problem === 0; ) {
     beginOperation(e)
     const g = fix(e, p)
@@ -38,7 +42,7 @@ export function treeProblem(e: Engine): u32 {
   return problem
 }
 
-function visit(e: Engine, number: u32, level: u32, low: Uint8Array, ln: u32, high: Uint8Array, hn: u32, seen: Uint8Array, f: Found): void {
+function visit(e: Engine, number: u32, level: u32, height: u32, low: Uint8Array, ln: u32, high: Uint8Array, hn: u32, seen: Uint8Array, f: Found): void {
   if (f.problem !== 0) return
   if (number === NO_PAGE || number >= e.pages || seen[number] !== 0) { f.problem = 3; return }
   seen[number] = 1
@@ -49,7 +53,7 @@ function visit(e: Engine, number: u32, level: u32, low: Uint8Array, ln: u32, hig
   // A copy, because the pages below may take the frame.
   using page = alloc(u8, PAGE)
   page.set(e.mem!.subarray(g, g + PAGE))
-  const leaf = level === e.height, n = r16(page, 18), start = r16(page, 20)
+  const leaf = level === height, n = r16(page, 18), start = r16(page, 20)
   if (page[16] !== (leaf ? LEAF : INNER)) { f.problem = 2; return }
   if (r32(page, 12) === 0 && r32(page, 8) > Number(e.seq & 0xffffffffn)) { f.problem = 10; return }
   if (PAGE_HEADER + 2 * n > start || start > PAGE) { f.problem = 5; return }
@@ -80,6 +84,6 @@ function visit(e: Engine, number: u32, level: u32, low: Uint8Array, ln: u32, hig
     const c = cellAt(page, 0, i), d = i + 1 < n ? cellAt(page, 0, i + 1) : 0
     const from = i === 0 ? low : page.subarray(c + 4, c + 4 + r16(page, c)), fn: u32 = i === 0 ? ln : r16(page, c)
     const to = d === 0 ? high : page.subarray(d + 4, d + 4 + r16(page, d)), tn: u32 = d === 0 ? hn : r16(page, d)
-    visit(e, childPage(page, 0, i), level + 1, from, fn, to, tn, seen, f)
+    visit(e, childPage(page, 0, i), level + 1, height, from, fn, to, tn, seen, f)
   }
 }

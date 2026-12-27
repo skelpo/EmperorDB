@@ -9,6 +9,8 @@ export const META = 1
 export const LEAF = 2
 export const INNER = 3
 export const FREE = 4
+export const TREES = 1000 // as many as the meta page has room for
+export const TREE_LIST = 64 // where they start in it: root (4), height (4), rows (8) each
 const VERSION = 1
 const MAGIC = 0x5345474150474e45n // ENGPAGES
 
@@ -44,16 +46,21 @@ export function addCell(b: Uint8Array, g: u32, at: u32, k: Uint8Array, ki: u32, 
   w16(b, g + 20, cell)
 }
 
-export function writeMeta(b: Uint8Array, g: u32, checkpoint: u64, generation: u64, rows: u64, root: u32, pages: u32, free: u32): void {
+/** Makes the meta page, with no rows in any tree. */
+export function writeMeta(b: Uint8Array, g: u32, checkpoint: u64, generation: u64, pages: u32, free: u32): void {
   initPage(b, g, 0, META)
   w64(b, g + 8, checkpoint)
   w64(b, g + 32, MAGIC)
   w64(b, g + 40, checkpoint)
   w64(b, g + 48, generation)
-  w64(b, g + 56, rows)
-  w32(b, g + 64, root)
-  w32(b, g + 68, pages)
-  w32(b, g + 72, free)
+  w32(b, g + 56, pages)
+  w32(b, g + 60, free)
+}
+export function setTree(b: Uint8Array, g: u32, t: u32, root: u32, height: u32, rows: u64): void {
+  const at: u32 = g + TREE_LIST + 16 * t
+  w32(b, at, root)
+  w32(b, at + 4, height)
+  w64(b, at + 8, rows)
 }
 
 export function metaIsWhole(b: Uint8Array, g: u32): boolean {

@@ -17,7 +17,7 @@ function random(n: number): number {
 }
 const folder = new Uint8Array([100])
 const key = new Uint8Array(1024), value = new Uint8Array(4096), row = new Uint8Array(8192)
-type Change = { key: number; size: number; value: number; put: boolean }
+type Change = { tree: number; key: number; size: number; value: number; put: boolean }
 let place = ""
 function fail(what: string): never {
   console.log(`FAILED ${place}: ${what}`)
@@ -31,6 +31,7 @@ function keyOf(k: number): number { // 20 to 40 bytes, equal at the start
 function valueOf(c: Change): void { for (let i = 0; i < c.size; i++) value[i] = (c.value + i) & 255 }
 
 const MOST_KEYS = 900
+const USED = [0, 5, 999] // the trees that get rows
 /** Whether key `a` comes before key `b`, byte by byte, the shorter one first. */
 function before(a: number, b: number): boolean {
   const n = keyOf(a), x = key.slice(0, n), m = keyOf(b)
@@ -42,33 +43,36 @@ const order: number[] = Array.from({ length: MOST_KEYS }, (_, i) => i).sort((a, 
 let crashes = 0, inRecovery = 0, failures = 0, checkpoints = 0, lostTail = 0, kept = 0, outgrown = 0, together = 0, undone = 0, refused = 0
 /** `history[i]` are the changes of number i + 1. */
 function compare(e: Engine, history: Change[][], seq: number): void {
-  const last: (Change | null)[] = new Array(MOST_KEYS).fill(null) // for each key the change it has its value from
-  let rows = 0
+  const last: (Change | null)[] = new Array(3 * MOST_KEYS).fill(null) // for each tree and key the change it has its value from
+  const rows = [0, 0, 0]
   for (let i = 0; i < seq; i++) for (const c of history[i]) {
-    rows += (c.put ? 1 : 0) - (last[c.key] !== null ? 1 : 0)
-    last[c.key] = c.put ? c : null
+    const at = c.tree * MOST_KEYS + c.key
+    rows[c.tree] += (c.put ? 1 : 0) - (last[at] !== null ? 1 : 0)
+    last[at] = c.put ? c : null
   }
   const problem = treeProblem(e)
   if (problem !== 0) fail("tree problem " + problem)
-  if (Number(rowCount(e)) !== rows) fail(`${rowCount(e)} rows, not ${rows}, at sequence ${seq}`)
-  const cursor = newCursor()
-  seek(e, cursor, key, 0)
-  for (let o = 0; o < MOST_KEYS; o++) {
-    const k = order[o]
-    const c = last[k]
-    if (c === null) continue
-    const at = next(e, cursor)
-    if (at === 0) fail("a row is missing at sequence " + seq)
-    copyCellOut(e, at, row)
-    const n = row[0] | (row[1] << 8), m = row[2] | (row[3] << 8)
-    if (n !== keyOf(k)) fail("a key of another size at sequence " + seq)
-    for (let i = 0; i < n; i++) if (row[4 + i] !== key[i]) fail("another key at sequence " + seq)
-    if (m !== c.size) fail("a value of another size at sequence " + seq)
-    for (let i = 0; i < m; i++) if (row[4 + n + i] !== ((c.value + i) & 255)) fail("another value at sequence " + seq)
+  for (let t = 0; t < 3; t++) {
+    if (Number(rowCount(e, USED[t])) !== rows[t]) fail(`${rowCount(e, USED[t])} rows, not ${rows[t]}, at sequence ${seq}`)
+    const cursor = newCursor()
+    seek(e, cursor, USED[t], key, 0)
+    for (let o = 0; o < MOST_KEYS; o++) {
+      const k = order[o]
+      const c = last[t * MOST_KEYS + k]
+      if (c === null) continue
+      const at = next(e, cursor)
+      if (at === 0) fail("a row is missing at sequence " + seq)
+      copyCellOut(e, at, row)
+      const n = row[0] | (row[1] << 8), m = row[2] | (row[3] << 8)
+      if (n !== keyOf(k)) fail("a key of another size at sequence " + seq)
+      for (let i = 0; i < n; i++) if (row[4 + i] !== key[i]) fail("another key at sequence " + seq)
+      if (m !== c.size) fail("a value of another size at sequence " + seq)
+      for (let i = 0; i < m; i++) if (row[4 + n + i] !== ((c.value + i) & 255)) fail("another value at sequence " + seq)
+    }
+    const extra = next(e, cursor)
+    if (extra !== 0 || cursorStatus(cursor) !== OK) fail(`after the last row there is ${extra}, status ${cursorStatus(cursor)}`)
+    freeCursor(cursor)
   }
-  const extra = next(e, cursor)
-  if (extra !== 0 || cursorStatus(cursor) !== OK) fail(`after the last row there is ${extra}, status ${cursorStatus(cursor)}`)
-  freeCursor(cursor)
 }
 
 for (let seed = first; seed < first + seeds; seed++) {
@@ -101,16 +105,16 @@ for (let seed = first; seed < first + seeds; seed++) {
       if (status !== OK) break
       history.push(made) // from here on it may be there after a crash
       for (let j = 0; j < Math.max(many, 1) && status === OK; j++) {
-        const c: Change = { key: random(keys), size: random(large) === 0 ? random(4097) : random(200), value: random(256), put: random(10) < 6 }
+        const c: Change = { tree: random(3), key: random(keys), size: random(large) === 0 ? random(4097) : random(200), value: random(256), put: random(10) < 6 }
         const n = keyOf(c.key)
         if (c.put) {
           valueOf(c)
           made.push(c) // a change on its own can reach the disk before `put` returns an error
-          status = put(e, key, n, value, c.size, 5n)
+          status = put(e, USED[c.tree], key, n, value, c.size, 5n)
           if (status !== OK && many > 0) made.pop()
         } else {
           made.push(c)
-          status = del(e, key, n, 5n)
+          status = del(e, USED[c.tree], key, n, 5n)
           if (status !== OK) made.pop()
           if (status === NOT_FOUND) status = OK
         }

@@ -1,5 +1,5 @@
 //! The state of one open database, as src/engine.ts. Plain memory, no checks.
-use crate::{journal::journal_header_size, page::PAGE};
+use crate::{journal::journal_header_size, page::{PAGE, TREES}};
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 
 pub const OK: i32 = 0;
@@ -35,12 +35,12 @@ pub struct Engine {
     pub operation: u32,
     pub capacity: u32,
 
-    pub root: u32,
-    pub height: u32,
+    pub roots: *mut u32,
+    pub heights: *mut u32,
+    pub rows: *mut u64,
+    pub changes: *mut u64,
     pub pages: u32,
     pub free_page: u32,
-    pub rows: u64,
-    pub changes: u64,
     pub path: *mut u32,
     pub slot: *mut u32,
     pub upper: *mut u8,
@@ -75,12 +75,22 @@ pub unsafe fn new_engine(frames: u32) -> Box<Engine> {
     Box::new(Engine {
         mem: array((frames + 1) * PAGE), tmp: array(PAGE), table: array(64), owner: array(frames + 1), stamp: array(frames + 1),
         dirty: array(frames + 1), frames: frames + 1, taken: 1, hand: 1, dirty_count: 0, operation: 1, capacity: 64,
-        root: 0, height: 0, pages: 1, free_page: NO_PAGE, rows: 0, changes: 0,
+        roots: array(TREES), heights: array(TREES), rows: array(TREES), changes: array(TREES), pages: 1, free_page: NO_PAGE,
         path: array(MAX_DEPTH), slot: array(MAX_DEPTH), upper: array(1024), lower: array(1024), child: array(4),
         seq: 0, status: OK, pages_file: -1, journal_file: -1, log_file_0: -1, log_file_1: -1, group: array(GROUP), group_end: 0,
         inside: false, refused: OK, time: 0, change_end: 0, saving: false, undo: array(GROUP), undo_end: 0,
         list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, checkpoints: 0,
     })
+}
+impl Engine {
+    #[inline(always)]
+    pub unsafe fn root(&self, t: u32) -> &mut u32 { &mut *self.roots.add(t as usize) }
+    #[inline(always)]
+    pub unsafe fn height(&self, t: u32) -> &mut u32 { &mut *self.heights.add(t as usize) }
+    #[inline(always)]
+    pub unsafe fn row_count(&self, t: u32) -> &mut u64 { &mut *self.rows.add(t as usize) }
+    #[inline(always)]
+    pub unsafe fn change_count(&self, t: u32) -> &mut u64 { &mut *self.changes.add(t as usize) }
 }
 impl Drop for Engine {
     fn drop(&mut self) {
@@ -91,6 +101,10 @@ impl Drop for Engine {
             free_array(self.owner, self.frames);
             free_array(self.stamp, self.frames);
             free_array(self.dirty, self.frames);
+            free_array(self.roots, TREES);
+            free_array(self.heights, TREES);
+            free_array(self.rows, TREES);
+            free_array(self.changes, TREES);
             free_array(self.path, MAX_DEPTH);
             free_array(self.slot, MAX_DEPTH);
             free_array(self.upper, 1024);

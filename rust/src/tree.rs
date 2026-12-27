@@ -40,10 +40,10 @@ pub unsafe fn child_page(m: *const u8, g: u32, i: u32) -> u32 {
     let c = cell_at(m, g, i);
     r32(m, c + 4 + r16(m, c))
 }
-unsafe fn leaf_for(e: &mut Engine, k: *const u8, kn: u32) -> u32 {
+unsafe fn leaf_for(e: &mut Engine, t: u32, k: *const u8, kn: u32) -> u32 {
     let m = e.mem;
-    let mut g = fix(e, e.root);
-    let mut depth = e.height;
+    let mut g = fix(e, *e.root(t));
+    let mut depth = *e.height(t);
     while depth > 1 {
         if g == 0 { return 0 }
         g = fix(e, child_page(m, g, child_slot(m, g, k, kn)));
@@ -51,9 +51,9 @@ unsafe fn leaf_for(e: &mut Engine, k: *const u8, kn: u32) -> u32 {
     }
     g
 }
-unsafe fn descend(e: &mut Engine, k: *const u8, kn: u32) -> u32 {
-    let (m, path, slot, last) = (e.mem, e.path, e.slot, e.height - 1);
-    let mut number = e.root;
+unsafe fn descend(e: &mut Engine, t: u32, k: *const u8, kn: u32) -> u32 {
+    let (m, path, slot, last) = (e.mem, e.path, e.slot, *e.height(t) - 1);
+    let mut number = *e.root(t);
     let mut g = fix(e, number);
     for depth in 0..last {
         if g == 0 { return 0 }
@@ -66,9 +66,10 @@ unsafe fn descend(e: &mut Engine, k: *const u8, kn: u32) -> u32 {
     *path.add(last as usize) = number;
     g
 }
-pub unsafe fn find(e: &mut Engine, k: *const u8, kn: u32) -> u32 {
+pub unsafe fn find(e: &mut Engine, t: u32, k: *const u8, kn: u32) -> u32 {
+    if *e.root(t) == NO_PAGE { return 0 }
     begin_operation(e);
-    let g = leaf_for(e, k, kn);
+    let g = leaf_for(e, t, k, kn);
     if g == 0 { return 0 }
     let i = search(e.mem, g, k, kn);
     if i >= FOUND { cell_at(e.mem, g, i - FOUND) } else { 0 }
@@ -135,7 +136,7 @@ unsafe fn split(e: &mut Engine, g: u32, new: u32, k: *const u8, kn: u32, v: *con
     w32(e.child, 0, r32(m, h + 4));
     sn
 }
-unsafe fn save_old(e: &mut Engine, k: *const u8, kn: u32, c: u32) {
+unsafe fn save_old(e: &mut Engine, t: u32, k: *const u8, kn: u32, c: u32) {
     let (m, b, from) = (e.mem, e.undo, e.undo_end);
     let vn = if c == 0 { 0 } else { r16(m, c + 2) };
     let i = from + kn + vn;
@@ -143,25 +144,26 @@ unsafe fn save_old(e: &mut Engine, k: *const u8, kn: u32, c: u32) {
     if vn > 0 { copy(b, from + kn, m, c + 4 + kn, vn) }
     w16(b, i, kn);
     w16(b, i + 2, vn);
-    w32(b, i + 4, if c == 0 { 0 } else { 1 });
+    w32(b, i + 4, 2 * t + if c == 0 { 0 } else { 1 });
     e.undo_end = i + 8;
 }
-pub unsafe fn new_tree(e: &mut Engine) -> i32 {
+unsafe fn plant(e: &mut Engine, t: u32) -> bool {
     let g = new_page(e, LEAF);
-    if g == 0 { return e.status }
-    e.root = r32(e.mem, g + 4);
-    e.height = 1;
-    OK
+    if g == 0 { return false }
+    *e.root(t) = r32(e.mem, g + 4);
+    *e.height(t) = 1;
+    true
 }
-pub unsafe fn insert(e: &mut Engine, k: *const u8, kn: u32, v: *const u8, vn: u32) -> i32 {
+pub unsafe fn insert(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8, vn: u32) -> i32 {
     begin_operation(e);
+    if *e.root(t) == NO_PAGE && !plant(e, t) { return e.status }
     let (m, path, slot, child) = (e.mem, e.path, e.slot, e.child);
-    let mut g = descend(e, k, kn);
+    let mut g = descend(e, t, k, kn);
     if g == 0 { return e.status }
     touch(e, g);
-    e.changes += 1;
+    *e.change_count(t) += 1;
     let mut i = search(m, g, k, kn);
-    if e.saving { save_old(e, k, kn, if i >= FOUND { cell_at(m, g, i - FOUND) } else { 0 }) }
+    if e.saving { save_old(e, t, k, kn, if i >= FOUND { cell_at(m, g, i - FOUND) } else { 0 }) }
     if i >= FOUND {
         i -= FOUND;
         let c = cell_at(m, g, i);
@@ -170,13 +172,13 @@ pub unsafe fn insert(e: &mut Engine, k: *const u8, kn: u32, v: *const u8, vn: u3
             return OK;
         }
         remove_cell(m, g, i);
-    } else { e.rows += 1 }
+    } else { *e.row_count(t) += 1 }
     if insert_cell(e, g, i, k, kn, v, vn) { return OK }
 
     let (mut sep, mut before) = (e.upper, e.lower);
     let mut sn = split(e, g, i, k, kn, v, vn, sep);
     if sn == 0 { return e.status }
-    let mut depth = e.height - 1;
+    let mut depth = *e.height(t) - 1;
     while depth > 0 {
         depth -= 1;
         g = fix(e, *path.add(depth as usize));
@@ -188,14 +190,14 @@ pub unsafe fn insert(e: &mut Engine, k: *const u8, kn: u32, v: *const u8, vn: u3
         sn = split(e, g, s, before, sn, child, 4, sep);
         if sn == 0 { return e.status }
     }
-    let (old, right, r) = (e.root, r32(child, 0), new_page(e, INNER));
+    let (old, right, r) = (*e.root(t), r32(child, 0), new_page(e, INNER));
     if r == 0 { return e.status }
     w32(child, 0, old);
     add_cell(m, r, 0, sep, 0, 0, child, 0, 4);
     w32(child, 0, right);
     add_cell(m, r, 1, sep, 0, sn, child, 0, 4);
-    e.root = r32(m, r + 4);
-    e.height += 1;
+    *e.root(t) = r32(m, r + 4);
+    *e.height(t) += 1;
     OK
 }
 unsafe fn merge(e: &mut Engine, g: u32, h: u32, parent: u32, right: u32) -> bool {
@@ -212,19 +214,20 @@ unsafe fn merge(e: &mut Engine, g: u32, h: u32, parent: u32, right: u32) -> bool
     }
     true
 }
-pub unsafe fn remove(e: &mut Engine, k: *const u8, kn: u32) -> i32 {
+pub unsafe fn remove(e: &mut Engine, t: u32, k: *const u8, kn: u32) -> i32 {
+    if *e.root(t) == NO_PAGE { return NOT_FOUND }
     begin_operation(e);
     let (m, path, slot) = (e.mem, e.path, e.slot);
-    let mut g = descend(e, k, kn);
+    let mut g = descend(e, t, k, kn);
     if g == 0 { return e.status }
     let i = search(m, g, k, kn);
     if i < FOUND { return NOT_FOUND }
-    if e.saving { save_old(e, k, kn, cell_at(m, g, i - FOUND)) }
+    if e.saving { save_old(e, t, k, kn, cell_at(m, g, i - FOUND)) }
     touch(e, g);
-    e.changes += 1;
-    e.rows -= 1;
+    *e.change_count(t) += 1;
+    *e.row_count(t) -= 1;
     remove_cell(m, g, i - FOUND);
-    let mut depth = e.height - 1;
+    let mut depth = *e.height(t) - 1;
     while depth > 0 {
         if PAGE - PAGE_HEADER - free_bytes(m, g) >= SPARSE { return OK }
         depth -= 1;
@@ -242,12 +245,19 @@ pub unsafe fn remove(e: &mut Engine, k: *const u8, kn: u32) -> i32 {
         remove_cell(m, parent, right);
         g = parent;
     }
-    while e.height > 1 {
-        g = fix(e, e.root);
+    while *e.height(t) > 1 {
+        g = fix(e, *e.root(t));
         if g == 0 { return e.status }
         if r16(m, g + 18) > 1 { return OK }
-        e.root = child_page(m, g, 0);
-        e.height -= 1;
+        *e.root(t) = child_page(m, g, 0);
+        *e.height(t) -= 1;
+        drop_page(e, g);
+    }
+    if *e.row_count(t) == 0 {
+        g = fix(e, *e.root(t));
+        if g == 0 { return e.status }
+        *e.root(t) = NO_PAGE;
+        *e.height(t) = 0;
         drop_page(e, g);
     }
     OK

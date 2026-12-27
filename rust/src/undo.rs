@@ -10,8 +10,10 @@ pub unsafe fn take_back(e: &mut Engine) -> i32 {
         let (kn, vn) = (r16(b, i), r16(b, i + 2));
         let (k, v) = (i - vn - kn, i - vn);
         e.undo_end = k;
+        let had = r32(b, i + 4);
+        let t = had >> 1;
         let (kp, vp) = (b.add(k as usize), b.add(v as usize));
-        let status = if r32(b, i + 4) == 1 { insert(e, kp, kn, vp, vn) } else { remove(e, kp, kn) };
+        let status = if had & 1 == 1 { insert(e, t, kp, kn, vp, vn) } else { remove(e, t, kp, kn) };
         if status != OK { return status }
     }
     for frame in 1..e.taken {
