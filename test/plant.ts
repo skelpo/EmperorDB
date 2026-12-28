@@ -13,7 +13,7 @@ const clean: Plant[] = [...new Set(chosen.map(p => p[0]))].map(test => [test, "s
 const wanted = [...clean, ...chosen]
 let missed = 0, next = 0, endless = 0
 const limit = new Map<string, number>() // ten times what a test needs without a mistake
-const ARGS: Record<string, string[]> = { crash: ["1", "24"], tree: ["1", "12", "3000"] }
+const ARGS: Record<string, string[]> = { crash: ["1", "24"], tree: ["1", "12", "3000"], tables: ["1", "4"] }
 
 function run(i: number): Promise<void> {
   const [test, file, from, to] = wanted[i], dir = join(root, String(i))
@@ -21,7 +21,7 @@ function run(i: number): Promise<void> {
   cpSync("test", join(dir, "test"), { recursive: true })
   cpSync("package.json", join(dir, "package.json"))
   symlinkSync(resolve("node_modules"), join(dir, "node_modules"))
-  const onDisk = test === "crash" || test === "damage" || test === "transactions"
+  const onDisk = test === "crash" || test === "damage" || test === "transactions" || test === "tables"
   if (onDisk) cpSync("test/disk.sim.ts", join(dir, "src/disk.ts"))
   const text = readFileSync(file, "utf8")
   if (text.split(from).length !== 2) throw new Error(`${file} has not exactly one: ${from}`)

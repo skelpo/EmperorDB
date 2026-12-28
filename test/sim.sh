@@ -6,4 +6,4 @@ cp -R src test package.json "$1/"
 cp test/disk.sim.ts "$1/src/disk.ts"
 ln -s "$PWD/node_modules" "$1/node_modules"
 # These are only right with the simulated disk, so their types are checked there.
-sed -e 's|"test/crash.ts", *||; s|"test/damage.ts", *||; s|"test/transactions.ts", *||' -e '/"test\/crash.ts",$/d; /"test\/damage.ts",$/d; /"test\/transactions.ts",$/d' tsconfig.json > "$1/tsconfig.json"
+sed -e 's|"test/crash.ts", *||; s|"test/damage.ts", *||; s|"test/transactions.ts", *||; s|"test/tables.ts", *||' -e '/"test\/crash.ts",$/d; /"test\/damage.ts",$/d; /"test\/transactions.ts",$/d; /"test\/tables.ts",$/d' tsconfig.json > "$1/tsconfig.json"

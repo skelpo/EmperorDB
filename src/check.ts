@@ -7,7 +7,11 @@ import { pagesOf } from "./long.ts"
 import { FREE, INNER, LEAF, LONG, LONG_CELL, PAGE, PAGE_HEADER, SIZE, TREES, VALUE } from "./page.ts"
 import { MAX_INLINE, MAX_VALUE } from "./record.ts"
 import { beginOperation, fix } from "./pool.ts"
-import { cellAt, childPage, compare } from "./tree.ts"
+import { cellAt, childPage, compare, find } from "./tree.ts"
+import { freeCursor, newCursor, next, seek } from "./cursor.ts"
+import { isNull, isOutside, textLength } from "./row.ts"
+import { entryId, indexKey, ROW_AT, rowId, Table, textKey } from "./table.ts"
+import { valueSize } from "./long.ts"
 
 class Found { rows: u32 = 0; pages: u32 = 0; problem: u32 = 0 }
 
@@ -111,4 +115,37 @@ function visit(e: Engine, number: u32, level: u32, height: u32, low: Uint8Array,
     const to = d === 0 ? high : page.subarray(d + 4, d + 4 + r16(page, d)), tn: u32 = d === 0 ? hn : r16(page, d)
     visit(e, childPage(page, 0, i), level + 1, height, from, fn, to, tn, seen, f)
   }
+}
+
+/** Whether a table, its indexes and its outside texts belong together; the number of the first problem, 0 for none:
+ * 1 something cannot be read, 2 a row of another version or whose first field is not its key, 3 a row without its entry in an
+ * index, 4 an outside text that is missing or has another length, 5 entries of an index without a row, 6 texts without a row. */
+export function tableProblem(e: Engine, t: Table): u32 {
+  using row = alloc(u8, MAX_INLINE)
+  using key = alloc(u8, t.key!.length)
+  const m = e.mem!, l = t.layout!, c = newCursor()
+  let problem: u32 = 0, texts: u32 = 0
+  seek(e, c, t.tree, key, 0)
+  for (let at = next(e, c); at !== 0 && problem === 0; at = next(e, c)) {
+    const vn = r16(m, at + 2)
+    if (r16(m, at) !== 8 || vn > MAX_INLINE) { problem = 2; break }
+    row.set(m.subarray(at + ROW_AT, at + ROW_AT + vn))
+    if (r16(row, 0) !== l.version || rowId(t, row) !== entryId(e, at)) { problem = 2; break }
+    for (let i: u32 = 0; i < t.indexCount && problem === 0; i++) {
+      const kn = indexKey(t, i, row, key)
+      if (kn === 0 || find(e, t.indexes![4 * i], key, kn) === 0) problem = 3
+    }
+    for (let f: u32 = 0; f < l.count && problem === 0; f++) {
+      if (l.texts![f] === 0 || isNull(row, 0, f) || !isOutside(l, row, 0, f)) continue
+      texts++
+      const cell = find(e, t.outside, key, textKey(key, rowId(t, row), f))
+      if (cell === 0 || valueSize(m, cell) !== textLength(l, row, 0, f)) problem = 4
+    }
+  }
+  freeCursor(c)
+  if (e.status !== 0) return 1
+  if (problem !== 0) return problem
+  // Every row has its entries and texts. If there are not more of them, there are no others.
+  for (let i: u32 = 0; i < t.indexCount; i++) if (e.rows![t.indexes![4 * i]] !== e.rows![t.tree]) return 5
+  return e.rows![t.outside] === BigInt(texts) ? 0 : 6
 }

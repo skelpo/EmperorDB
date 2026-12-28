@@ -21,6 +21,7 @@
     "test/crash.ts",
     "test/damage.ts",
     "test/transactions.ts",
+    "test/tables.ts",
     "out",
     "node_modules",
     "vendor",

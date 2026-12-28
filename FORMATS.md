@@ -67,6 +67,19 @@ The value of a row in the tree of a table. The fields have the order and the kin
 
 A text that is stored outside of the row has 0x80000000 added to its end, and in the row only its length (4).
 
+A row has at most 4,096 bytes, so that it is always in its cell. When it would have more, its longest texts are stored outside until it fits, but never one that is in an index.
+
+## Tables
+Field 0 of a row is its id, an i64. A table has one tree for its rows, one for its outside texts, and one for each index. One transaction changes all of them.
+
+| Tree | Key | Value |
+| --- | --- | --- |
+| rows | id | the row |
+| outside texts | id, then the number of the field (1) | the text |
+| an index | its fields, then id | nothing |
+
+In a unique index no two rows have the same fields, except when one of them is null.
+
 ## Keys
 The bytes of a key sort as its fields do, one after the other.
 
