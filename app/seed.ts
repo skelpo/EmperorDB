@@ -57,8 +57,8 @@ export async function seed(to: Loader, groups: number, revisions: number): Promi
   let revision = 0, relation = 0
   for (let g = 1; g <= groups; g++) {
     const t = typeOf(g), draft = isDraft(g), author = 1 + r.below(EDITORS - 2)
-    for (let l = 0; l < LOCALES.length; l++) {
-      const id = idOf(g, l), status: Status = draft ? "draft" : "published", at = timeOf(r.below(groups * 10))
+    for (let l = 0; l < LOCALES.length; l++) { // some are published at the same time
+      const id = idOf(g, l), status: Status = draft ? "draft" : "published", at = timeOf(10 * r.below(groups))
       const c: Content = { id, typeId: t + 1, typeSlug: TYPES[t], slug: slugOf(g), locale: LOCALES[l], translationGroupId: idOf(g, 0), status, title: prose(r, 20 + r.below(40)),
         fields: fieldsOf(r, 2000 + r.below(18_000)), seo: seoOf(r), ai: "{}", authorId: author, publishedAt: draft ? null : at, scheduledAt: null,
         revision: Math.max(revisions, 1), schemaRevision: 1, createdAt: START, updatedAt: at }

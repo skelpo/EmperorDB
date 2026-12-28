@@ -61,6 +61,7 @@ const PATCHES = [
 ]
 // Before any of them is published: a draft as everybody sees it.
 for (let user = 0; user <= EDITORS; user++) for (let g = 20; g <= Math.min(groups, 60); g += 20) await both("page", "GET", `/api/v1/content/by-slug/${TYPES[typeOf(g)]}/${slugOf(g)}`, user)
+for (const type of TYPES) for (const locale of LOCALES) { await walk(`type=${type}&locale=${locale}&status=draft&limit=1`, 1, Infinity); await walk(`type=${type}&locale=${locale}&limit=2`, 0, Infinity) }
 for (let i = 0; i < count; i++) {
   const g = 1 + r.below(groups + 1), l = r.below(3), type = TYPES[typeOf(g)], user = r.below(3) === 0 ? 0 : 1 + r.below(EDITORS), id = idOf(g, l)
   const page = `/api/v1/content/by-slug/${type}/${slugOf(g)}?locale=${LOCALES[l]}`, what = r.below(12)
@@ -75,6 +76,13 @@ for (let i = 0; i < count; i++) {
 let rows = 0
 for (const type of TYPES) for (const locale of LOCALES) for (const status of ["published", "draft"]) rows += await walk(`type=${type}&locale=${locale}&status=${status}&limit=100`, 1, Infinity)
 if (rows !== groups * 3) { wrong++; console.log(`${rows} rows in the lists instead of ${groups * 3}`) }
+// Saves of one page at the same time: which of them come through may differ, but each that does makes one revision.
+for (const port of ports) for (let i = 0; i < 10; i++) {
+  const page = `/api/v1/content/by-slug/${TYPES[typeOf(3)]}/${slugOf(3)}`, revision = async (): Promise<number> => (JSON.parse((await ask(port, "GET", page, 1, "")).body.toString()) as { data: { revision: number } }).data.revision
+  const before = await revision(), all = await Promise.all(Array.from({ length: 8 }, (_, k) => ask(port, "PATCH", `/api/v1/content/by-id/${idOf(3, 0)}`, 1, JSON.stringify({ title: `Together ${i} ${k}` }))))
+  const done = all.filter(a => a.status === 200).length, after = await revision()
+  if (done === 0 || after !== before + done || all.some(a => a.status !== 200 && a.status !== 409)) { wrong++; console.log(`port ${port}: saves at the same time gave ${all.map(a => a.status).join(" ")}, revision ${before} became ${after}`) }
+}
 await both("other", "GET", "/api/v1/nothing")
 await both("other", "GET", "/api/v1/content?type=none")
 await both("other", "GET", "/api/v1/content?type=page&cursor=broken")

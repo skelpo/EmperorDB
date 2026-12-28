@@ -9,7 +9,12 @@
     "check": "tsc --noEmit && test/sim.sh out/sim && tsc --noEmit -p out/sim"
   },
   "devDependencies": {
+    "@perryts/mysql": "^0.1.8",
+    "@perryts/postgres": "^0.2.2",
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
     "typescript": "^7.1.2"
   },
   "dependencies": {
