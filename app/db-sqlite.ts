@@ -27,7 +27,12 @@ async function openFile(path: string, megabytes: number): Promise<Database> {
   let db: Database
   if ("bun" in process.versions) {
     const name = "bun:sqlite" // Node.js must not look for it
-    db = new ((await import(name)) as { Database: new (path: string) => Database }).Database(path)
+    const { Database } = (await import(name)) as { Database: { new (path: string): Database; setCustomSQLite(path: string): void } }
+    if (process.platform === "darwin") { // Bun takes Apple's SQLite, whose commit does not wait for the disk even with fullfsync
+      if (!process.env.SQLITE) throw new Error("SQLITE: the path of an ordinary libsqlite3.dylib")
+      Database.setCustomSQLite(process.env.SQLITE)
+    }
+    db = new Database(path)
   } else db = new (await import("node:sqlite")).DatabaseSync(path) as unknown as Database
   // A confirmed change is on the disk: FULL syncs each commit, and on macOS fullfsync waits for the disk itself.
   db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = 1; PRAGMA checkpoint_fullfsync = 1; PRAGMA cache_size = -${megabytes * 1024}; PRAGMA mmap_size = 0;`)
