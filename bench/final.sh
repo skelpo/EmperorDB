@@ -1,10 +1,10 @@
 #!/bin/bash
 # final.sh [rounds]: on the mini, after ./mini.sh. The three engines take turns, on files with the same bytes.
 set -eu
-export PATH=~/.cargo/bin:/opt/homebrew/opt/llvm@23/bin:/opt/homebrew/bin:$PATH PERRY_RUNTIME_DIR=$HOME/m7-perry/bin-new-2 TMPDIR=$HOME/m7-perry/tmp RUSTFLAGS=-Ctarget-cpu=apple-m1 BLOOD=$HOME/m7-perry/blood/blood BLOOD_HOME_DIR=$HOME/m7-perry/blood-home
+export PATH=~/.cargo/bin:/opt/homebrew/opt/llvm@23/bin:/opt/homebrew/bin:$PATH PERRY_RUNTIME_DIR=$HOME/m7-perry/bin-new-3 TMPDIR=$HOME/m7-perry/tmp RUSTFLAGS=-Ctarget-cpu=apple-m1 BLOOD=$HOME/m7-perry/blood/blood BLOOD_HOME_DIR=$HOME/m7-perry/blood-home
 R=${1:-5}; D=~/m7-perry/data/bench; O=out/final; rm -rf "$D" "$O"; mkdir -p "$D" "$O"
 bench/nosync.sh out/nosync
-(cd out/nosync && ~/m7-perry/bin-new-2/perry compile bench/store.ts -o store > store.log 2>&1) & p=$!
+(cd out/nosync && ~/m7-perry/bin-new-3/perry compile bench/store.ts -o store > store.log 2>&1) & p=$!
 (cd out/nosync/rust && cargo build --release 2>&1 | grep -E "^error" -A6 || true) & q=$!
 blood/build.sh out/nosync/blood "$PWD/out/nosync/tool" > out/nosync/blood.log & b=$!
 wait $p; wait $q; wait $b
