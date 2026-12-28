@@ -1,0 +1,226 @@
+// The data layer for EmperorDB, in the process of the app. The indexes are those of the CMS.
+import { rowCount, storeStatus } from "../src/access.ts"
+import { cursorStatus, newCursor, next, seek } from "../src/cursor.ts"
+import { type Engine, EXISTS, OK } from "../src/engine.ts"
+import { keyI64, keyNull, keyText, keyThere, turnRound } from "../src/key.ts"
+import { BOOL, getBool, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newLayout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, startRow, TEXT, textLength, textStart, type Writer } from "../src/row.ts"
+import { Shared } from "../src/shared.ts"
+import { begin, checkpoint, create, end, openStore, undo } from "../src/store.ts"
+import { addIndex, copyRow, copyText, entryId, findEntry, insertRow, newTable, startsWith, type Table, updateRow } from "../src/table.ts"
+import type { Column, Content, ContentType, Data, ListQuery, Loader, Menu, MenuItem, Relation, Revision, Role, Saved, Session, User } from "./data.ts"
+
+const LOG = 64 << 20
+const encoder = new TextEncoder(), decoder = new TextDecoder()
+// One request at a time runs between two waits, so all share these.
+const row = new Uint8Array(1_100_000), got = new Uint8Array(4096), text = new Uint8Array(262_144), key = new Uint8Array(2048)
+
+type Field = [name: string, kind: number, optional?: boolean]
+
+/** A table whose rows are objects outside. Field 0 is the id. */
+class Rows<T> {
+  readonly t: Table
+  readonly layout: Layout
+  private readonly w: Writer
+  private readonly e: Engine
+  private readonly fields: Field[]
+  readonly tree: number
+
+  /** Its rows are in `tree`, long texts in the next one, and the indexes in those that follow. A field with `-` sorts down. */
+  constructor(e: Engine, tree: number, fields: Field[], indexes: [unique: boolean, ...fields: string[]][]) {
+    const kinds = new Uint8Array(fields.map(f => f[1]))
+    this.e = e
+    this.fields = fields
+    this.tree = tree
+    this.t = newTable(1, kinds, new Uint8Array(fields.map(f => f[2] ? 1 : 0)), tree, tree + 1)
+    this.layout = newLayout(1, kinds)
+    this.w = newWriter(this.layout, row)
+    indexes.forEach(([unique, ...names], i) => {
+      const bare = names.map(n => n.replace("-", ""))
+      addIndex(this.t, tree + 2 + i, unique, new Uint8Array(bare.map(n => this.field(n))), new Uint8Array(names.map(n => n.startsWith("-") ? 1 : 0)))
+    })
+  }
+  field(name: string): number { return this.fields.findIndex(f => f[0] === name) }
+
+  /** Writes `x` into `row`. Texts in `keep` stay where they are, outside, with these lengths. */
+  private write(x: T, keep: Map<number, number> | null): void {
+    const w = this.w, o = x as Record<string, unknown>, fields = this.fields
+    startRow(w, 0n)
+    for (let f = 0; f < fields.length; f++) {
+      const v = o[fields[f][0]], kind = fields[f][1]
+      if (v === null || v === undefined) putNull(w, f)
+      else if (kind === I64) putI64(w, f, BigInt(v as number))
+      else if (kind === I32) putI32(w, f, v as number)
+      else if (kind === BOOL) putBool(w, f, v as boolean)
+      else if (keep !== null && keep.has(f)) putOutside(w, f, keep.get(f)!)
+      else { const b = encoder.encode(v as string); putText(w, f, b, b.length) }
+    }
+  }
+  insert(x: T): number { this.write(x, null); return insertRow(this.e, this.t, row, 0n) }
+
+  /** Replaces a row. `changed` says which of its fields differ. */
+  update(x: T, changed: string[]): number {
+    const keep = new Map<number, number>(), l = this.layout
+    if (copyRow(this.e, this.t, BigInt((x as { id: number }).id), got) === 0) throw problem(this.e, "a row is missing")
+    this.fields.forEach(([name, kind], f) => { if (kind === TEXT && !isNull(got, 0, f) && isOutside(l, got, 0, f) && !changed.includes(name)) keep.set(f, textLength(l, got, 0, f)) })
+    this.write(x, keep)
+    return updateRow(this.e, this.t, row, 0n)
+  }
+
+  get(id: bigint): T | null {
+    const l = this.layout, fields = this.fields, out: Record<string, unknown> = {}
+    if (copyRow(this.e, this.t, id, got) === 0) { check(this.e); return null }
+    for (let f = 0; f < fields.length; f++) {
+      const [name, kind] = fields[f]
+      if (isNull(got, 0, f)) out[name] = null
+      else if (kind === I64) out[name] = Number(getI64(l, got, 0, f))
+      else if (kind === I32) out[name] = getI32(l, got, 0, f)
+      else if (kind === BOOL) out[name] = getBool(l, got, 0, f)
+      else {
+        const n = textLength(l, got, 0, f)
+        if (isOutside(l, got, 0, f)) {
+          if (!copyText(this.e, this.t, id, f, text)) throw problem(this.e, "a text is missing")
+          out[name] = decoder.decode(text.subarray(0, n))
+        } else { const from = textStart(l, got, 0, f); out[name] = decoder.decode(got.subarray(from, from + n)) }
+      }
+    }
+    return out as T
+  }
+  /** The row whose entry in index `i` starts with the first `n` bytes of `key`. */
+  byKey(i: number, n: number): T | null {
+    const at = findEntry(this.e, this.t, this.tree + 2 + i, key, n)
+    if (at === 0) { check(this.e); return null }
+    return this.get(entryId(this.e, at))
+  }
+  /** The ids of all entries of index `i` that start with the first `n` bytes of `key`, in their order. */
+  ids(i: number, n: number): bigint[] {
+    const out: bigint[] = []
+    seek(this.e, cursor, this.tree + 2 + i, key, n)
+    for (let at = next(this.e, cursor); at !== 0 && startsWith(this.e, at, key, n); at = next(this.e, cursor)) out.push(entryId(this.e, at))
+    if (cursorStatus(cursor) !== OK) throw problem(this.e, "a scan failed")
+    return out
+  }
+}
+const cursor = newCursor()
+
+const problem = (e: Engine, what: string): Error => new Error(`EmperorDB: ${what}, status ${storeStatus(e)}`)
+function check(e: Engine): void { if (storeStatus(e) !== OK) throw problem(e, "a call failed") }
+/** Adds a text to `key` and returns where the next field goes. */
+function addText(at: number, s: string): number { const b = encoder.encode(s); return keyText(key, at, b, b.length) }
+
+class Tables {
+  readonly types: Rows<ContentType>
+  readonly roles: Rows<Role>
+  readonly users: Rows<User>
+  readonly sessions: Rows<{ id: number; token: string; userId: number; expiresAt: string }>
+  readonly content: Rows<Content>
+  readonly relations: Rows<Relation>
+  readonly revisions: Rows<Revision>
+  readonly menus: Rows<Menu>
+  readonly items: Rows<MenuItem>
+  constructor(e: Engine) {
+    this.types = new Rows(e, 10, [["id", I64], ["slug", TEXT], ["isRoutable", BOOL], ["urlPattern", TEXT, true], ["fieldsSchema", TEXT], ["currentRevision", I32], ["sortOrder", I32]], [[true, "slug"], [false, "sortOrder"]])
+    this.roles = new Rows(e, 20, [["id", I64], ["slug", TEXT], ["capabilities", TEXT]], [[true, "slug"]])
+    this.users = new Rows(e, 30, [["id", I64], ["email", TEXT], ["displayName", TEXT], ["roleId", I64], ["status", TEXT]], [[true, "email"]])
+    this.sessions = new Rows(e, 40, [["id", I64], ["token", TEXT], ["userId", I64], ["expiresAt", TEXT]], [[true, "token"]])
+    this.content = new Rows(e, 50, [["id", I64], ["typeId", I32], ["typeSlug", TEXT], ["slug", TEXT], ["locale", TEXT], ["translationGroupId", I64], ["status", TEXT], ["title", TEXT], ["fields", TEXT], ["seo", TEXT], ["ai", TEXT],
+      ["authorId", I64, true], ["publishedAt", TEXT, true], ["scheduledAt", TEXT, true], ["revision", I32], ["schemaRevision", I32], ["createdAt", TEXT], ["updatedAt", TEXT]],
+      [[true, "typeSlug", "slug", "locale"], [false, "typeSlug", "status", "locale", "-publishedAt", "-id"], [false, "authorId"]])
+    this.relations = new Rows(e, 60, [["id", I64], ["fromId", I64], ["fromField", TEXT], ["toId", I64], ["sortOrder", I32]], [[false, "fromId", "fromField", "sortOrder"]])
+    this.revisions = new Rows(e, 70, [["id", I64], ["contentId", I64], ["revision", I32], ["snapshot", TEXT], ["authorId", I64, true], ["reason", TEXT, true], ["createdAt", TEXT]], [[true, "contentId", "revision"]])
+    this.menus = new Rows(e, 80, [["id", I64], ["slug", TEXT], ["label", TEXT]], [[true, "slug"]])
+    this.items = new Rows(e, 90, [["id", I64], ["menuId", I64], ["parentId", I64, true], ["label", TEXT], ["url", TEXT, true], ["contentId", I64, true], ["target", TEXT], ["sortOrder", I32]], [[false, "menuId", "parentId", "sortOrder"]])
+  }
+}
+const folderOf = (path: string): Uint8Array => encoder.encode(path)
+
+export async function openEmperor(path: string, megabytes: number): Promise<Data> {
+  const e = openStore(folderOf(path), megabytes * 64), t = new Tables(e), shared = new Shared(e), c = t.content, l = c.layout
+  check(e)
+  const PUBLISHED = c.field("publishedAt"), AUTHOR = c.field("authorId"), REVISION = c.field("revision")
+  let revisions = Number(rowCount(e, t.revisions.tree)) // none is ever deleted
+
+  /** Goes to where `after` is in the list, or to its start. */
+  function seekList(prefix: number, after: { publishedAt: string | null; id: number } | null): void {
+    let at = prefix
+    if (after !== null) {
+      at = after.publishedAt === null ? keyNull(key, at) : addText(keyThere(key, at), after.publishedAt)
+      turnRound(key, prefix, at)
+      const id = at
+      at = keyI64(key, at, BigInt(after.id))
+      turnRound(key, id, at)
+    }
+    seek(e, cursor, c.tree + 3, key, at)
+  }
+  return {
+    async types() { return t.types.ids(1, 0).map(id => t.types.get(id)!) },
+    async contentById(id) { return c.get(BigInt(id)) },
+    async contentBySlug(typeSlug, slug, locale) { return c.byKey(0, addText(addText(addText(0, typeSlug), slug), locale)) },
+    async related(fromId) {
+      const out = []
+      for (const id of t.relations.ids(0, keyI64(key, 0, BigInt(fromId)))) {
+        const r = t.relations.get(id)!, to = c.get(BigInt(r.toId))
+        if (to !== null) out.push({ field: r.fromField, content: to })
+      }
+      return out
+    },
+    async list(q: ListQuery) {
+      const n = addText(addText(addText(0, q.typeSlug), q.status), q.locale), ids: bigint[] = [], after = q.after
+      seekList(n, after !== null && after.publishedAt !== null ? after : null)
+      let jumped = false
+      for (let at = next(e, cursor); at !== 0 && startsWith(e, at, key, n) && ids.length < q.limit; at = next(e, cursor)) {
+        const id = entryId(e, at)
+        if (after !== null || q.authorId !== null) {
+          if (copyRow(e, c.t, id, got) === 0) throw problem(e, "an entry has no row")
+          if (after !== null && after.publishedAt !== null && id === BigInt(after.id) && !isNull(got, 0, PUBLISHED)) continue // the one it starts after
+          if (after !== null && after.publishedAt === null && id >= BigInt(after.id)) {
+            // Without a time the id decides. Rows without one come last and by their id, so there it can go to the place at once.
+            if (!jumped && isNull(got, 0, PUBLISHED)) { jumped = true; seekList(n, after) }
+            continue
+          }
+          if (q.authorId !== null && (isNull(got, 0, AUTHOR) || getI64(l, got, 0, AUTHOR) !== BigInt(q.authorId))) continue
+        }
+        ids.push(id)
+      }
+      if (cursorStatus(cursor) !== OK) throw problem(e, "a list failed")
+      return ids.map(id => c.get(id)!)
+    },
+    async menu(slug) { return t.menus.byKey(0, addText(0, slug)) },
+    async menuItems(menuId) { return t.items.ids(0, keyI64(key, 0, BigInt(menuId))).map(id => t.items.get(id)!) },
+    async session(id, now) {
+      const s = t.sessions.byKey(0, addText(0, id))
+      return s === null || s.expiresAt <= now ? null : { id: s.token, userId: s.userId, expiresAt: s.expiresAt }
+    },
+    async user(id) { return t.users.get(BigInt(id)) },
+    async role(id) { return t.roles.get(BigInt(id)) },
+    async save(x, was, changed: Column[], snapshot, authorId, reason): Promise<Saved> {
+      if (copyRow(e, c.t, BigInt(x.id), got) === 0 || getI32(l, got, 0, REVISION) !== was) { check(e); return "conflict" }
+      if (begin(e, 0n) !== OK) throw problem(e, "a transaction cannot start")
+      let status = c.update(x, changed)
+      if (status === EXISTS) { undo(e); return "slugTaken" }
+      if (status === OK) status = t.revisions.insert({ id: revisions + 1, contentId: x.id, revision: x.revision, snapshot, authorId, reason, createdAt: x.updatedAt })
+      if (status !== OK) { undo(e); throw problem(e, `a page was refused with ${status}`) }
+      status = end(e)
+      if (status !== OK) throw problem(e, `a transaction failed with ${status}`)
+      revisions++
+      return "ok"
+    },
+    async saved() { const status = await shared.saved(); if (status !== OK) throw problem(e, `a sync failed with ${status}`) },
+    async close() { shared.close() },
+  }
+}
+
+export async function loadEmperor(path: string): Promise<Loader> {
+  const made = create(folderOf(path), LOG)
+  if (made !== OK) throw new Error(`EmperorDB: no new database in ${path}, status ${made}`)
+  const e = openStore(folderOf(path), 256 * 64), t = new Tables(e)
+  check(e)
+  let sessions = 0
+  const add = <T>(to: Rows<T>, x: T): void => { const s = to.insert(x); if (s !== OK) throw problem(e, `a row was refused with ${s}`) }
+  return {
+    type: x => add(t.types, x), role: x => add(t.roles, x), user: x => add(t.users, x), content: x => add(t.content, x), relation: x => add(t.relations, x),
+    revision: x => add(t.revisions, x), menu: x => add(t.menus, x), menuItem: x => add(t.items, x),
+    session: x => add(t.sessions, { id: ++sessions, token: x.id, userId: x.userId, expiresAt: x.expiresAt }),
+    async pause() {},
+    async done() { if (checkpoint(e) !== OK || new Shared(e).close() !== OK) throw problem(e, "the last sync failed") },
+  }
+}

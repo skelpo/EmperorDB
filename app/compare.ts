@@ -1,0 +1,87 @@
+// compare.ts <groups> <requests> <port> <port>...: the same requests in the same order to several servers, whose answers must
+// have the same bytes. They run with the same data and a CLOCK. Every kind of answer has to occur.
+import { Agent, request } from "node:http"
+import { EDITORS, fieldsOf, idOf, LOCALES, Random, seoOf, slugOf, tokenOf, typeOf, TYPES } from "./seed.ts"
+
+const [groups, count, ...ports] = process.argv.slice(2).map(Number), agent = new Agent({ keepAlive: true }), r = new Random(99)
+interface Got { status: number; body: Buffer; etag: string }
+function ask(port: number, method: string, path: string, user: number, body: string): Promise<Got> {
+  return new Promise((done, fail) => {
+    const headers: Record<string, string | number> = user > 0 ? { Cookie: `a=b; skelpoSession=${tokenOf(user)}` } : {}
+    if (body !== "") headers["Content-Length"] = Buffer.byteLength(body)
+    const q = request({ port, host: "127.0.0.1", method, path, agent, headers }, res => {
+      const parts: Buffer[] = []
+      res.on("data", (b: Buffer) => parts.push(b))
+      res.on("end", () => done({ status: res.statusCode ?? 0, body: Buffer.concat(parts), etag: String(res.headers.etag) }))
+    })
+    q.on("error", fail)
+    q.end(body)
+  })
+}
+const kinds = new Map<string, number>()
+let wrong = 0
+async function both(kind: string, method: string, path: string, user = 0, body = ""): Promise<Got> {
+  const all = await Promise.all(ports.map(p => ask(p, method, path, user, body))), a = all[0]
+  const code = a.status < 300 ? "" : " " + (JSON.parse(a.body.toString()) as { error: { code: string } }).error.code, name = `${kind} ${a.status}${code}`
+  kinds.set(name, (kinds.get(name) ?? 0) + 1)
+  all.forEach((b, i) => {
+    if (b.status === a.status && b.etag === a.etag && b.body.equals(a.body)) return
+    if (++wrong > 5) return
+    let at = 0
+    while (at < a.body.length && a.body[at] === b.body[at]) at++
+    console.log(`DIFFERENT ${method} ${path} user ${user}: port ${ports[0]} ${a.status}, port ${ports[i]} ${b.status}, from byte ${at}\n  ${a.body.toString("utf8", Math.max(0, at - 60), at + 80)}\n  ${b.body.toString("utf8", Math.max(0, at - 60), at + 80)}`)
+  })
+  return a
+}
+interface Page { data: { id: number; publishedAt: string | null }[]; pagination: { nextCursor: string | null } }
+/** A list to its end, or for `most` pages: every row once, in order. */
+async function walk(query: string, user: number, most: number): Promise<number> {
+  const seen = new Set<number>()
+  let cursor = "", before = "9999", id = Infinity
+  for (let i = 0; i < most; i++) {
+    const got = await both("list", "GET", `/api/v1/content?${query}${cursor === "" ? "" : "&cursor=" + cursor}`, user)
+    if (got.status !== 200) break
+    const page = JSON.parse(got.body.toString()) as Page
+    for (const x of page.data) {
+      const at = x.publishedAt ?? ""
+      if (seen.has(x.id) || at > before || (at === before && x.id >= id)) { wrong++; console.log(`WRONG ORDER ${query}: id ${x.id}`) }
+      seen.add(x.id); before = at; id = x.id
+    }
+    if (page.pagination.nextCursor === null) break
+    cursor = page.pagination.nextCursor
+  }
+  return seen.size
+}
+
+const PATCHES = [
+  (): object => ({ title: "A new title " + r.below(1000), fields: JSON.parse(fieldsOf(r, 500 + r.below(20_000))) as unknown }),
+  (): object => ({ title: "Only the title, ü " + r.below(1000) }),
+  (): object => ({ seo: JSON.parse(seoOf(r)) as unknown }), (): object => ({ fields: { body: "", intro: "short" } }),
+  (): object => ({ slug: "renamed-" + r.below(5) }), (): object => ({ slug: "Not A Slug" }), (): object => ({ status: "published" }), (): object => ({ seo: {} }),
+]
+// Before any of them is published: a draft as everybody sees it.
+for (let user = 0; user <= EDITORS; user++) for (let g = 20; g <= Math.min(groups, 60); g += 20) await both("page", "GET", `/api/v1/content/by-slug/${TYPES[typeOf(g)]}/${slugOf(g)}`, user)
+for (let i = 0; i < count; i++) {
+  const g = 1 + r.below(groups + 1), l = r.below(3), type = TYPES[typeOf(g)], user = r.below(3) === 0 ? 0 : 1 + r.below(EDITORS), id = idOf(g, l)
+  const page = `/api/v1/content/by-slug/${type}/${slugOf(g)}?locale=${LOCALES[l]}`, what = r.below(12)
+  if (what < 4) await both("page", "GET", page + (what < 3 ? "&include=relations" : ""), user)
+  else if (what === 4) await both("menu", "GET", `/api/v1/menus/${r.below(8) === 0 ? "none" : "main"}?locale=${LOCALES[l]}`)
+  else if (what === 5) await walk(`type=${type}&sort=-publishedAt&locale=${LOCALES[l]}&limit=${1 + r.below(30)}`, user, 3)
+  else if (what === 6) await walk(`type=${type}&status=draft&locale=${LOCALES[l]}&limit=${1 + r.below(5)}${r.below(2) === 0 ? "&authorId=" + (1 + r.below(EDITORS)) : ""}`, user, 3)
+  else if (what < 10) { await both("save", "PATCH", `/api/v1/content/by-id/${id}`, user, JSON.stringify(PATCHES[r.below(PATCHES.length)]())); await both("page", "GET", page, 1) }
+  else { await both("publish", "POST", `/api/v1/content/by-id/${id}/publish`, user); await both("page", "GET", page, 1) }
+}
+// Every list to its end: the published and the draft rows of all types and languages are all rows.
+let rows = 0
+for (const type of TYPES) for (const locale of LOCALES) for (const status of ["published", "draft"]) rows += await walk(`type=${type}&locale=${locale}&status=${status}&limit=100`, 1, Infinity)
+if (rows !== groups * 3) { wrong++; console.log(`${rows} rows in the lists instead of ${groups * 3}`) }
+await both("other", "GET", "/api/v1/nothing")
+await both("other", "GET", "/api/v1/content?type=none")
+await both("other", "GET", "/api/v1/content?type=page&cursor=broken")
+const need = ["page 200", "page 404 notFound", "page 403 forbidden", "list 200", "list 401 unauthorized", "menu 200", "menu 404 notFound", "save 200", "save 401 unauthorized", "save 403 forbidden", "save 404 notFound",
+  "save 409 conflict", "save 422 validationError", "publish 200", "publish 422 validationError", "publish 403 forbidden"]
+if (count >= 500) for (const k of need) if (!kinds.has(k)) { wrong++; console.log("NEVER SEEN " + k) }
+console.log([...kinds].sort().map(([k, n]) => `${k}: ${n}`).join(", "))
+console.log(wrong === 0 ? `compare: ${ports.length} servers, the same answers` : `compare: ${wrong} FAULTS`)
+agent.destroy()
+process.exit(wrong === 0 ? 0 : 1)
