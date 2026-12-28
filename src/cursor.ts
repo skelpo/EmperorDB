@@ -3,7 +3,7 @@
 import { alloc, free, type i32, u32, type u64 } from "@perryts/native"
 import { r16 } from "./bytes.ts"
 import { CHANGED, Engine, MAX_DEPTH, NO_PAGE, OK } from "./engine.ts"
-import { beginOperation, fix, fixed } from "./pool.ts"
+import { beginOperation, fix, fixed, see } from "./pool.ts"
 import { cellAt, childPage, childSlot, FOUND, search } from "./tree.ts"
 
 const EMPTY = -1 // the status of a cursor on a tree without rows
@@ -39,6 +39,7 @@ export function seek(e: Engine, c: Cursor, t: u32, k: Uint8Array, kn: u32): void
   c.changes = e.changes![t]
   let number = e.roots![t]
   if (number === NO_PAGE) {
+    see(e, e.emptied![t])
     stop(c, EMPTY)
     return
   }

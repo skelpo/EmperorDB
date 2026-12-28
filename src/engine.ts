@@ -77,6 +77,9 @@ export class Engine {
   logEnd: u32 = 0 // where the next group goes
   logSize: u32 = 0
   durable: u64 = 0n // no change up to this one can be lost
+  seen: u64 = 0n // the last change of any page used since `startSeeing`
+  emptied: BigUint64Array | null = null // for each tree, the change that took its last row
+  unsynced: boolean = false // a group is written, and the caller syncs its log
   checkpoints: u32 = 0
 }
 
@@ -95,6 +98,7 @@ export function newEngine(frames: u32): Engine {
   e.heights = alloc(u32, TREES)
   e.rows = alloc(u64, TREES)
   e.changes = alloc(u64, TREES)
+  e.emptied = alloc(u64, TREES)
   e.path = alloc(u32, MAX_DEPTH)
   e.slot = alloc(u32, MAX_DEPTH)
   e.upper = alloc(u8, 1024)
@@ -119,6 +123,7 @@ export function freeEngine(e: Engine): void {
   if (e.heights !== null) free(e.heights)
   if (e.rows !== null) free(e.rows)
   if (e.changes !== null) free(e.changes)
+  if (e.emptied !== null) free(e.emptied)
   if (e.path !== null) free(e.path)
   if (e.slot !== null) free(e.slot)
   if (e.upper !== null) free(e.upper)

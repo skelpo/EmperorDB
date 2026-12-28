@@ -5,7 +5,7 @@ set -u
 HOST=${MINI:?set MINI to user@host}
 rsync -a --delete --exclude .git --exclude node_modules --exclude rust/target --exclude out ./ "$HOST:m7-perry/engine/"
 rsync -aL --delete node_modules/@perryts "$HOST:m7-perry/engine/node_modules/"
-ssh "$HOST" 'cd ~/m7-perry/engine; G='"${1:-200}"' R='"${2:-3}"' N='"${3:-5000}"'; P=$HOME/m7-perry/bin-new-3; D=$HOME/m7-perry/data/app; mkdir -p out; rm -rf $D; mkdir -p $D
+ssh "$HOST" 'cd ~/m7-perry/engine; G='"${1:-200}"' R='"${2:-3}"' N='"${3:-5000}"'; P=$HOME/m7-perry/bin-new-6; D=$HOME/m7-perry/data/app; mkdir -p out; rm -rf $D; mkdir -p $D
 export PATH=~/nodebin:/opt/homebrew/opt/llvm@23/bin:/opt/homebrew/bin:$PATH TMPDIR=$HOME/m7-perry/tmp CLOCK="2026-12-28 12:00:00"
 PERRY_RUNTIME_DIR=$P $P/perry compile app/emperor.ts -o out/app > out/app.log 2>&1 || { grep -iE "error|-->" -A6 out/app.log | head -40; exit 1; }
 bad=0

@@ -49,11 +49,13 @@ function checkSeo(seo: Record<string, unknown>, title: string): Problem[] {
   return out
 }
 
+type Types = { bySlug: Map<string, Type>; byId: Map<number, Type> }
+
 export class App {
-  private readonly data: Data
-  private readonly now: () => string
-  private readonly cache: Cache | null
-  private types: { bySlug: Map<string, Type>; byId: Map<number, Type> } | null = null
+  readonly data: Data
+  readonly now: () => string
+  readonly cache: Cache | null
+  types: Types | null = null
 
   /** `now` gives the time as `YYYY-MM-DD HH:MM:SS`, so that a comparison can hold it still. */
   constructor(data: Data, now: () => string, cached: boolean) {
@@ -63,6 +65,23 @@ export class App {
   }
 
   /** One request, from its parts to the answer. The answer may be sent: what it tells cannot be lost. */
+  handle(method: string, url: string, token: string | null, body: string): Promise<Answer> { return new Handling(this).handle(method, url, token, body) }
+}
+
+/** One request. */
+class Handling {
+  private readonly app: App
+  private readonly data: Data
+  private readonly now: () => string
+  private readonly cache: Cache | null
+
+  constructor(app: App) {
+    this.app = app
+    this.data = app.data.request()
+    this.now = app.now
+    this.cache = app.cache
+  }
+
   async handle(method: string, url: string, token: string | null, body: string): Promise<Answer> {
     const cut = url.indexOf("?"), path = cut < 0 ? url : url.slice(0, cut)
     const query = new URLSearchParams(cut < 0 ? "" : url.slice(cut + 1))
@@ -95,12 +114,12 @@ export class App {
   }
 
   /** The content types stay in memory, as in the CMS. */
-  private async registry(): Promise<{ bySlug: Map<string, Type>; byId: Map<number, Type> }> {
-    if (this.types === null) {
+  private async registry(): Promise<Types> {
+    if (this.app.types === null) {
       const all = (await this.data.types()).map((t): Type => ({ ...t, fields: (JSON.parse(t.fieldsSchema) as { fields: FieldDef[] }).fields }))
-      this.types = { bySlug: new Map(all.map(t => [t.slug, t])), byId: new Map(all.map(t => [t.id, t])) }
+      this.app.types = { bySlug: new Map(all.map(t => [t.slug, t])), byId: new Map(all.map(t => [t.id, t])) }
     }
-    return this.types
+    return this.app.types
   }
 
   private async inflate(c: Content, relations: boolean): Promise<Record<string, unknown>> {

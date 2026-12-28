@@ -103,6 +103,7 @@ export function openSql(dialect: Dialect, client: Client): Data {
       } catch (e) { if (e !== refused) throw e }
       return refused.why
     },
+    request() { return this },
     async saved() { /* COMMIT has waited for the disk */ },
     close: () => client.close(),
   }

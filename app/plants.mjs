@@ -28,7 +28,7 @@ let missed = 0
 async function run(i) {
   const [from, to] = plants[i], dir = join(root, String(i)), port = 4800 + 2 * i
   for (const d of ["app", "src"]) cpSync(d, join(dir, d), { recursive: true })
-  cpSync("test/disk.sim.ts", join(dir, "src/disk.ts")); cpSync("package.json", join(dir, "package.json")); symlinkSync(resolve("node_modules"), join(dir, "node_modules"))
+  cpSync("test/disk.sim.ts", join(dir, "src/disk.ts")); cpSync("test/sync.sim.ts", join(dir, "src/sync.ts")); cpSync("package.json", join(dir, "package.json")); symlinkSync(resolve("node_modules"), join(dir, "node_modules"))
   if (from !== "" && source.split(from).length !== 2) throw new Error("not exactly once: " + from)
   writeFileSync(join(dir, FILE), (from === "" ? source : source.replace(from, () => to)).replace("LOG = 64 << 20", "LOG = 2 << 20")) // a simulated file is small
   writeFileSync(join(dir, "app/both.ts"), `import { loadEmperor, openEmperor } from "./db-emperor.ts"\nimport { seed } from "./seed.ts"\nimport { run } from "./server.ts"\nimport { simReset } from "../src/disk.ts"\nsimReset(1)\nawait seed(await loadEmperor("x"), 100, 0)\nawait run(openEmperor, loadEmperor)\n`)

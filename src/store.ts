@@ -250,16 +250,40 @@ export function del(e: Engine, t: u32, k: Uint8Array, kn: u32, time: u64): i32 {
 
 /** Returns OK when no change so far can be lost any more. After an error nobody knows, until the next open. */
 export function commit(e: Engine): i32 {
+  if (e.unsynced) {
+    // Another sync of this log could hide the error of the one that is under way. A checkpoint does not need the log.
+    return e.status !== OK || (e.durable === e.seq && !e.inside) ? e.status : checkpoint(e)
+  }
+  const status = writeGroup(e)
+  if (status !== OK || !e.unsynced) return status
+  return synced(e, e.seq, diskSync(logFile(e)))
+}
+
+function logFile(e: Engine): i32 { return (e.generation & 1n) === 0n ? e.logFile0 : e.logFile1 }
+
+/**
+ * Commits without waiting for the disk. If `isUnsynced` says so afterwards, the caller has to sync the log of
+ * `currentLog` and then call `synced`, and until then it must not call this again. Everything else may go on meanwhile.
+ */
+export function writeGroup(e: Engine): i32 {
   if (e.status !== OK) return e.status
-  if (e.inside) return BAD_ARGUMENT
+  if (e.inside || e.unsynced) return BAD_ARGUMENT
   if (e.groupEnd === 0) return OK
   const size = padGroup(e.group!, e.groupEnd)
   if (size > e.logSize - e.logEnd) return checkpoint(e) // it has the changes of the group too
-  const log = (e.generation & 1n) === 0n ? e.logFile0 : e.logFile1
-  if (!diskWrite(log, e.group!, 0, size, BigInt(e.logEnd)) || !diskSync(log)) return fail(e, IO_ERROR)
+  if (!diskWrite(logFile(e), e.group!, 0, size, BigInt(e.logEnd))) return fail(e, IO_ERROR)
   e.logEnd += size
   e.groupEnd = 0
-  e.durable = e.seq
+  e.unsynced = true
+  return OK
+}
+
+/** The sync after `writeGroup` has ended; `seq` was the last change then. */
+export function synced(e: Engine, seq: u64, ok: boolean): i32 {
+  e.unsynced = false
+  if (e.status !== OK) return e.status
+  if (!ok) return fail(e, IO_ERROR)
+  if (seq > e.durable) e.durable = seq // a checkpoint may have been faster
   return OK
 }
 

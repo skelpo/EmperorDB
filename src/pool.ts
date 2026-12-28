@@ -1,8 +1,8 @@
 "use native"
 // Pages in memory. A page is found through `table`; the clock drops unchanged
 // pages when all frames are taken. Changed pages stay until a checkpoint.
-import { alloc, free, u32 } from "@perryts/native"
-import { r32, w32, w64 } from "./bytes.ts"
+import { alloc, free, u32, type u64 } from "@perryts/native"
+import { r32, r64, w32, w64 } from "./bytes.ts"
 import { loadPage } from "./file.ts"
 import { Engine, NO_PAGE, OK, TOO_SMALL } from "./engine.ts"
 import { FREE, initPage, PAGE } from "./page.ts"
@@ -22,9 +22,14 @@ export function fixed(e: Engine, number: u32): u32 {
 
 /** Where page `number` is in `mem`, or 0 after an error, which is then in `status`. */
 export function fix(e: Engine, number: u32): u32 {
-  const g = fixed(e, number)
-  return g !== 0 ? g : load(e, number)
+  let g = fixed(e, number)
+  if (g === 0) g = load(e, number)
+  if (g !== 0) see(e, r64(e.mem!, g + 8))
+  return g
 }
+
+/** Who uses the engine now has seen change `seq`. */
+export function see(e: Engine, seq: u64): void { if (seq > e.seen) e.seen = seq }
 
 function load(e: Engine, number: u32): u32 {
   const frame = takeFrame(e)
@@ -68,6 +73,7 @@ function takeFrame(e: Engine): u32 {
 export function touch(e: Engine, g: u32): void {
   const dirty = e.dirty!, frame = g / PAGE >>> 0
   w64(e.mem!, g + 8, e.seq)
+  see(e, e.seq)
   if (dirty[frame] === 0) {
     dirty[frame] = 1
     e.dirtyCount++

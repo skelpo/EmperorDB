@@ -22,7 +22,7 @@ function run(i: number): Promise<void> {
   cpSync("package.json", join(dir, "package.json"))
   symlinkSync(resolve("node_modules"), join(dir, "node_modules"))
   const onDisk = test === "crash" || test === "damage" || test === "transactions" || test === "tables" || test === "shared"
-  if (onDisk) cpSync("test/disk.sim.ts", join(dir, "src/disk.ts"))
+  if (onDisk) for (const f of ["disk", "sync"]) cpSync(`test/${f}.sim.ts`, join(dir, `src/${f}.ts`))
   const text = readFileSync(file, "utf8")
   if (text.split(from).length !== 2) throw new Error(`${file} has not exactly one: ${from}`)
   writeFileSync(join(dir, file), text.replace(from, () => to))

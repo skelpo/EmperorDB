@@ -4,7 +4,7 @@ import { cursorStatus, newCursor, next, seek } from "../src/cursor.ts"
 import { type Engine, EXISTS, OK } from "../src/engine.ts"
 import { keyI64, keyNull, keyText, keyThere, turnRound } from "../src/key.ts"
 import { BOOL, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newLayout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, readFields, startRow, TEXT, textLength, type Writer } from "../src/row.ts"
-import { Shared } from "../src/shared.ts"
+import { type Request, Shared } from "../src/shared.ts"
 import { begin, checkpoint, create, end, openStore, undo } from "../src/store.ts"
 import { addIndex, copyRow, copyText, entryId, findEntry, insertRow, newTable, startsWith, type Table, updateRow } from "../src/table.ts"
 import type { Column, Content, ContentType, Data, ListQuery, Loader, Menu, MenuItem, Relation, Revision, Role, Saved, Session, User } from "./data.ts"
@@ -133,7 +133,7 @@ class Tables {
 const folderOf = (path: string): Uint8Array => encoder.encode(path)
 
 export async function openEmperor(path: string, megabytes: number): Promise<Data> {
-  const e = openStore(folderOf(path), megabytes * 64), t = new Tables(e), shared = new Shared(e), c = t.content, l = c.layout
+  const e = openStore(folderOf(path), megabytes * 64), t = new Tables(e), shared = new Shared(e, path), c = t.content, l = c.layout
   check(e)
   const PUBLISHED = c.field("publishedAt"), AUTHOR = c.field("authorId"), REVISION = c.field("revision")
   let revisions = Number(rowCount(e, t.revisions.tree)) // none is ever deleted
@@ -150,7 +150,7 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
     }
     seek(e, cursor, c.tree + 3, key, at)
   }
-  return {
+  const all: Work = {
     async types() { return t.types.ids(1, 0).map(id => t.types.get(id)!) },
     async contentById(id) { return c.get(BigInt(id)) },
     async contentBySlug(typeSlug, slug, locale) { return c.byKey(0, addText(addText(addText(0, typeSlug), slug), locale)) },
@@ -203,9 +203,36 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
       revisions++
       return "ok"
     },
-    async saved() { const status = await shared.saved(); if (status !== OK) throw problem(e, `a sync failed with ${status}`) },
-    async close() { shared.close() },
   }
+  const failed = (status: number): Error => problem(e, `a sync failed with ${status}`)
+  return new View(all, shared, shared.request(), failed)
+}
+
+type Work = Omit<Data, "request" | "saved" | "close">
+
+/** What one request does. No method of `Work` waits for anything before it is done with the engine. */
+class View implements Data {
+  private readonly all: Work
+  private readonly shared: Shared
+  private readonly r: Request
+  private readonly failed: (status: number) => Error
+
+  constructor(all: Work, shared: Shared, r: Request, failed: (status: number) => Error) { this.all = all; this.shared = shared; this.r = r; this.failed = failed }
+
+  request(): Data { return new View(this.all, this.shared, this.shared.request(), this.failed) }
+  types() { return this.r.run(() => this.all.types()) }
+  contentById(id: number) { return this.r.run(() => this.all.contentById(id)) }
+  contentBySlug(typeSlug: string, slug: string, locale: string) { return this.r.run(() => this.all.contentBySlug(typeSlug, slug, locale)) }
+  related(fromId: number) { return this.r.run(() => this.all.related(fromId)) }
+  list(q: ListQuery) { return this.r.run(() => this.all.list(q)) }
+  menu(slug: string) { return this.r.run(() => this.all.menu(slug)) }
+  menuItems(menuId: number) { return this.r.run(() => this.all.menuItems(menuId)) }
+  session(id: string, now: string) { return this.r.run(() => this.all.session(id, now)) }
+  user(id: number) { return this.r.run(() => this.all.user(id)) }
+  role(id: number) { return this.r.run(() => this.all.role(id)) }
+  save(x: Content, was: number, changed: Column[], snapshot: string, authorId: number, reason: string) { return this.r.run(() => this.all.save(x, was, changed, snapshot, authorId, reason)) }
+  async saved() { const status = await this.r.saved(); if (status !== OK) throw this.failed(status) }
+  async close() { this.shared.close() }
 }
 
 export async function loadEmperor(path: string): Promise<Loader> {
@@ -220,6 +247,6 @@ export async function loadEmperor(path: string): Promise<Loader> {
     revision: x => add(t.revisions, x), menu: x => add(t.menus, x), menuItem: x => add(t.items, x),
     session: x => add(t.sessions, { id: ++sessions, token: x.id, userId: x.userId, expiresAt: x.expiresAt }),
     async pause() {},
-    async done() { if (checkpoint(e) !== OK || new Shared(e).close() !== OK) throw problem(e, "the last sync failed") },
+    async done() { if (checkpoint(e) !== OK || new Shared(e, path).close() !== OK) throw problem(e, "the last sync failed") },
   }
 }

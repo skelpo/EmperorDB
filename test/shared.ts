@@ -1,10 +1,12 @@
 // Many requests that share one sync, on the simulated disk.
 import { BAD_ARGUMENT, type Engine, IO_ERROR, OK } from "../src/engine.ts"
-import { begin, closeStore, create, end, openStore, put } from "../src/store.ts"
-import { durableSeq, lastSeq, storeStatus } from "../src/access.ts"
+import { newCursor, next, seek } from "../src/cursor.ts"
+import { begin, checkpoint, closeStore, commit, create, del, end, openStore, put, synced, undo, writeGroup } from "../src/store.ts"
+import { copyCellOut, durableSeq, lastSeq, seenSeq, startSeeing, storeStatus } from "../src/access.ts"
 import { Shared } from "../src/shared.ts"
 import { find } from "../src/tree.ts"
 import { simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
+import { LogSync, simLand, simTurns } from "../src/sync.ts"
 
 let checks = 0, failed = 0
 function check(ok: boolean, what: string): void {
@@ -21,9 +23,12 @@ function start(): Engine {
 const set = (e: Engine, i: number): number => put(e, 0, keyOf(i), 3, value, 100, 0n)
 const has = (e: Engine, i: number): boolean => find(e, 0, keyOf(i), 3) !== 0
 const turn = (): Promise<void> => new Promise(done => setImmediate(() => done()))
+/** Until a sync is under way: at once, or when `Shared` has waited long enough for others. */
+async function underWay(): Promise<void> { for (const from = performance.now(); LogSync.busy === 0 && performance.now() < from + 2000;) await turn() }
+const pause = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms))
 
 { // forty requests of one moment: one write and one sync, and nobody hears before it
-  const e = start(), s = new Shared(e)
+  const e = start(), s = new Shared(e, "d")
   let early = 0
   const before = simCalls()
   const all = Array.from({ length: 40 }, async (_, i) => {
@@ -42,7 +47,7 @@ const turn = (): Promise<void> => new Promise(done => setImmediate(() => done())
   closeStore(f)
 }
 { // a reader waits for what it has seen; with nothing open it waits for no disk
-  const e = start(), s = new Shared(e)
+  const e = start(), s = new Shared(e, "d")
   const before = simCalls()
   check(await s.saved() === OK && simCalls() === before, "nothing to wait for")
   set(e, 1)
@@ -57,7 +62,7 @@ const turn = (): Promise<void> => new Promise(done => setImmediate(() => done())
   closeStore(e)
 }
 { // a change made while the others are being told belongs to the next sync
-  const e = start(), s = new Shared(e)
+  const e = start(), s = new Shared(e, "d")
   set(e, 1)
   await s.saved()
   set(e, 2)
@@ -69,7 +74,7 @@ const turn = (): Promise<void> => new Promise(done => setImmediate(() => done())
   closeStore(e)
 }
 { // the disk fails: everybody of this sync is told, and everybody after it
-  const e = start(), s = new Shared(e)
+  const e = start(), s = new Shared(e, "d")
   set(e, 1)
   check(await s.saved() === OK, "the first is safe")
   simPlan(0, 2)
@@ -82,7 +87,7 @@ const turn = (): Promise<void> => new Promise(done => setImmediate(() => done())
   closeStore(e)
 }
 { // a transaction that is left open over a wait is a mistake of the program, and nobody is told OK
-  const e = start(), s = new Shared(e)
+  const e = start(), s = new Shared(e, "d")
   set(e, 1)
   begin(e, 0n)
   set(e, 2)
@@ -91,7 +96,7 @@ const turn = (): Promise<void> => new Promise(done => setImmediate(() => done())
   closeStore(e)
 }
 { // closing with somebody waiting: told first, and the turn that was planned finds nothing to do
-  const e = start(), s = new Shared(e)
+  const e = start(), s = new Shared(e, "d")
   set(e, 1)
   const a = s.saved()
   check(s.close() === OK && await a === OK, "told before it is closed")
@@ -102,5 +107,288 @@ const turn = (): Promise<void> => new Promise(done => setImmediate(() => done())
   check(has(f, 1), "the change is there")
   closeStore(f)
 }
+{ // while a sync is under way the next requests are served, and what they change waits for the next one
+  const e = start(), s = new Shared(e, "d"), told: string[] = []
+  simTurns(-1)
+  set(e, 1)
+  const a = s.saved().then(x => told.push(`a${x}`))
+  await turn()
+  check(told.length === 0 && durableSeq(e) < lastSeq(e), "the first is under way")
+  const reader = s.saved().then(x => told.push(`r${x}`))
+  check(set(e, 2) === OK, "a change meanwhile")
+  const b = s.saved().then(x => told.push(`b${x}`)), before = simCalls()
+  await turn()
+  await turn()
+  check(told.length === 0 && simCalls() === before, "and nobody hears, and no second sync starts")
+  simLand()
+  await turn()
+  check(told.join() === "a0,r0" && Number(durableSeq(e)) === 1, `the first and its reader hear, not the second: ${told}`)
+  await underWay()
+  simLand()
+  await Promise.all([a, b, reader])
+  check(told.join() === "a0,r0,b0" && durableSeq(e) === lastSeq(e), "then the second")
+  simTurns(1)
+  closeStore(e)
+}
+{ // a checkpoint, a commit and the end of the database do not wait for the sync that is under way, and are right without it
+  for (const how of ["checkpoint", "commit", "close"] as const) {
+    const e = start(), s = new Shared(e, "d")
+    simTurns(-1)
+    set(e, 1)
+    const a = s.saved()
+    await turn()
+    set(e, 2)
+    const b = s.saved()
+    if (how === "close") check(s.close() === OK && await a === OK && await b === OK, "both are told at the end")
+    else check((how === "commit" ? commit(e) : checkpoint(e)) === OK && durableSeq(e) === lastSeq(e), `${how} makes all of it safe`)
+    simCrash()
+    const f = openStore(folder, 200)
+    check(has(f, 1) && has(f, 2), `both are there after ${how} and a crash`)
+    closeStore(f)
+    simLand()
+    simTurns(1)
+    if (how !== "close") {
+      check(await a === OK && await b === OK, `told after ${how}`)
+      closeStore(e)
+    }
+  }
+}
+{ // the same without a change after the sync began: a commit has to wait all the same, and the late sync takes nothing back
+  const e = start(), s = new Shared(e, "d")
+  simTurns(-1)
+  set(e, 1)
+  const a = s.saved()
+  await turn()
+  check(commit(e) === OK && durableSeq(e) === lastSeq(e), "a commit during the sync")
+  set(e, 2)
+  check(commit(e) === OK, "and one more")
+  simLand()
+  check(await a === OK && durableSeq(e) === lastSeq(e), "what was safe stays safe")
+  set(e, 3)
+  void s.saved()
+  await underWay()
+  check(commit(e) === OK, "a commit during the next sync")
+  simCrash()
+  const f = openStore(folder, 200)
+  check(has(f, 1) && has(f, 2) && has(f, 3), "all are there after a crash")
+  closeStore(f)
+  simLand()
+  simTurns(1)
+  closeStore(e)
+}
+{ // the disk fails while the database closes: those who wait hear of it
+  const e = start(), s = new Shared(e, "d")
+  set(e, 1)
+  const a = s.saved()
+  simPlan(0, 2)
+  check(s.close() === IO_ERROR && await a === IO_ERROR, "told of the error at the end")
+}
+{ // the sync under way fails: neither its requests nor later ones are told OK, also when a commit came in between
+  for (const between of [false, true]) {
+    const e = start(), s = new Shared(e, "d")
+    simTurns(-1)
+    set(e, 1)
+    const a = s.saved()
+    await turn()
+    set(e, 2)
+    const b = s.saved()
+    if (between) check(commit(e) === OK, "a commit in between")
+    simPlan(0, 1)
+    simLand()
+    check(await a === IO_ERROR && await b === IO_ERROR && storeStatus(e) === IO_ERROR, "both hear of the error")
+    simTurns(1)
+    closeStore(e)
+  }
+}
+{ // the next sync waits for those who were just told and come back at once, but not for ever; who is alone does not wait
+  const e = start(), s = new Shared(e, "d")
+  let n = 0, told = 0
+  const save = (): Promise<unknown> => { set(e, n++); return s.saved().then(x => { check(x === OK, "told OK"); told++ }) }
+  simTurns(-1)
+  const first = [save(), save(), save()]
+  await turn()
+  const second = [save(), save()] // they come during the sync
+  await pause(400)
+  simLand()
+  await Promise.all(first)
+  for (let i = 0; i < 5; i++) await turn()
+  check(LogSync.busy === 0, "it waits for the three")
+  second.push(save(), save())
+  for (let i = 0; i < 5; i++) await turn()
+  check(LogSync.busy === 0, "one is missing")
+  second.push(save())
+  await turn()
+  check(LogSync.busy === 1, "with all of them it begins at once")
+  const third = [save()]
+  await pause(200)
+  simLand()
+  await Promise.all(second)
+  check(told === 8 && durableSeq(e) === 8n, "one sync for five")
+  await turn()
+  check(LogSync.busy === 0, "it waits again")
+  const from = performance.now()
+  await underWay()
+  check(LogSync.busy === 1 && performance.now() - from < 150, "nobody comes, and it begins without them")
+  simLand()
+  await Promise.all(third)
+  for (let i = 0; i < 3; i++) {
+    const alone = save()
+    await turn()
+    check(LogSync.busy === 1, "who is alone does not wait")
+    await pause(50)
+    simLand()
+    await alone
+  }
+  const last = [save(), save()]
+  await turn()
+  void save()
+  await pause(200)
+  simLand()
+  await Promise.all(last)
+  await turn()
+  check(LogSync.busy === 0 && s.close() === OK && told === 14, "closing while the next sync waits for others")
+  await pause(80)
+  check(LogSync.busy === 0, "and nothing follows")
+  simTurns(1)
+}
+{ // a request waits only for what it has seen or changed itself
+  const e = start(), s = new Shared(e, "d")
+  simTurns(-1)
+  for (let i = 0; i < 400; i++) set(e, i)
+  check(commit(e) === OK, "rows on several pages")
+  const writer = s.request(), near = s.request(), far = s.request(), told: string[] = []
+  writer.run(() => set(e, 1))
+  check(writer.run(() => has(e, 399)), "it reads elsewhere afterwards, and still has to wait for its change")
+  void writer.saved().then(() => told.push("writer"))
+  check(near.run(() => has(e, 1)) && far.run(() => has(e, 399)), "both read")
+  void near.saved().then(() => told.push("near"))
+  void far.saved().then(() => told.push("far"))
+  await turn()
+  check(told.join() === "far", `only the reader of another page is told before the sync: ${told}`)
+  // Its own later look at the changed page counts too, and what others do in between does not.
+  far.run(() => has(e, 2))
+  near.run(() => has(e, 398))
+  void far.saved().then(() => told.push("far again"))
+  await turn()
+  check(told.length === 1, "it waits after it has seen the change")
+  simLand()
+  await turn()
+  check(told.join() === "far,writer,near,far again", `then all are told: ${told}`)
+  simTurns(1)
+  s.close()
+}
+// What anybody sees is as it is on the disk for sure, or they know that it is not. Random changes, also taken back, of a few
+// trees that grow, shrink and get empty, against two models: all changes, and those that are safe.
+let looks = 0, differ = 0, needless = 0
+for (let seed = 1; seed <= 60; seed++) {
+  let x = (Math.imul(seed, 0x9e3779b1) | 1) >>> 0
+  const random = (n: number): number => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
+  const e = start(), c = newCursor(), out = new Uint8Array(20000), long = new Uint8Array(9000), space = 1 + random(seed % 3 === 0 ? 3 : 300)
+  type Change = [seq: bigint, id: number, value: string | null]
+  const all = new Map<number, string>(), safe = new Map<number, string>()
+  let open: Change[] = [], flight = -1n
+  const settle = (): void => {
+    const done = durableSeq(e)
+    for (const [seq, id, v] of open) if (seq <= done) { if (v === null) safe.delete(id); else safe.set(id, v) }
+    open = open.filter(o => o[0] > done)
+  }
+  const change = (inside: Change[] | null): void => {
+    const t = random(3), i = random(space), id = t * 1000 + i, gone = random(5) < (seed % 5), n = random(8) === 0 ? 2000 + random(7000) : 8 + random(300)
+    const tag = random(1 << 30)
+    new DataView(long.buffer).setUint32(0, tag)
+    const status = gone ? del(e, t, keyOf(i), 3, 0n) : put(e, t, keyOf(i), 3, long, n, 0n)
+    if (status !== OK) return
+    const v = gone ? null : `${tag} ${n}`
+    if (inside !== null) inside.push([0n, id, v])
+    else { open.push([lastSeq(e), id, v]); if (v === null) all.delete(id); else all.set(id, v) }
+  }
+  for (let step = 0; step < 400; step++) {
+    const what = random(20)
+    if (what < 9) change(null)
+    else if (what < 12) {
+      if (begin(e, 0n) !== OK) continue
+      const inside: Change[] = []
+      for (let n = random(12); n > 0; n--) change(inside)
+      const keep = random(2) === 0
+      if ((keep ? end(e) : undo(e)) === OK && keep) for (const [, id, v] of inside) { open.push([lastSeq(e), id, v]); if (v === null) all.delete(id); else all.set(id, v) }
+    } else if (what === 12 && flight < 0n) {
+      if (writeGroup(e) === OK && durableSeq(e) < lastSeq(e)) flight = lastSeq(e)
+    } else if (what < 15 && flight >= 0n) {
+      synced(e, flight, true)
+      flight = -1n
+    } else if (what === 15 && random(6) === 0) commit(e)
+    settle()
+    // One look: a row, or some rows in order. What it finds is right by `all`; is it the same by `safe`?
+    startSeeing(e, 0n)
+    const t = random(3), from = random(space), most = random(3) === 0 ? 1 + random(20) : 0
+    const want = (m: Map<number, string>): string => {
+      if (most === 0) return m.get(t * 1000 + from) === undefined ? "" : String(from)
+      return [...m.keys()].filter(id => id >= t * 1000 + from && id < t * 1000 + 1000).sort((a, b) => a - b).slice(0, most).map(id => id % 1000).join()
+    }
+    const same = (): boolean => {
+      if (most === 0) return all.get(t * 1000 + from) === safe.get(t * 1000 + from)
+      const ids = want(all)
+      return ids === want(safe) && ids.split(",").every(i => i === "" || all.get(t * 1000 + Number(i)) === safe.get(t * 1000 + Number(i)))
+    }
+    const found: number[] = []
+    if (most === 0) { if (find(e, t, keyOf(from), 3) !== 0) found.push(from) }
+    else {
+      seek(e, c, t, keyOf(from), 3)
+      for (let at = next(e, c); at !== 0 && found.length < most; at = next(e, c)) { copyCellOut(e, at, out); found.push(out[5] << 8 | out[6]) }
+    }
+    check(found.join() === want(all), `seed ${seed} step ${step}: found ${found}, not ${want(all)}`)
+    const waits = seenSeq(e) > durableSeq(e)
+    looks++
+    if (!same()) { differ++; check(waits, `seed ${seed} step ${step}: tree ${t} from ${from}, ${most} rows: not on the disk yet, and nobody says so`) }
+    else if (waits) needless++
+  }
+  if (flight >= 0n) synced(e, flight, true)
+  closeStore(e)
+}
+check(differ > 2000 && looks - differ - needless > 2000, "all three cases are frequent")
+console.log(`shared: ${looks} looks, ${differ} at something that is not on the disk yet, ${needless} waited without need`)
+// Random requests with syncs that take 0 to 4 turns, until the power goes: every change that was told OK is there, and no
+// change without all before it. The log is small, so that checkpoints fall into syncs.
+let crashes = 0, inFlight = 0, lost = 0
+for (let seed = 1; seed <= 500; seed++) {
+  let x = (Math.imul(seed, 0x9e3779b1) | 1) >>> 0
+  const random = (n: number): number => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
+  simReset(seed)
+  check(create(folder, 256 * 4096) === OK, "create")
+  const e = openStore(folder, 200), s = new Shared(e, "d"), first = LogSync.open
+  let confirmed = 0, made = 0
+  simPlan(1 + random(40), 0)
+  const big = new Uint8Array(1500)
+  while (storeStatus(e) === OK && made < 2000) {
+    simTurns(random(5))
+    for (let n = random(8); n > 0; n--) {
+      const i = made
+      if (put(e, 0, keyOf(i), 3, big, 1 + random(1500), 0n) !== OK) break
+      made++
+      void s.saved().then(status => { if (status === OK && i + 1 > confirmed) confirmed = i + 1 })
+      if (random(200) === 0) commit(e)
+      if (random(200) === 0) checkpoint(e)
+    }
+    await turn()
+  }
+  check(storeStatus(e) !== OK, "the power went")
+  if (LogSync.busy > 0) inFlight++
+  const promised = confirmed
+  simCrash()
+  const f = openStore(folder, 200)
+  check(storeStatus(f) === OK, `opens after a crash, seed ${seed}`)
+  let there = 0
+  while (there < made + 1 && has(f, there)) there++
+  if (there < promised) { lost++; check(false, `seed ${seed}: told of ${promised} changes, ${there} are there`) }
+  for (let i = there; i <= made; i++) check(!has(f, i), `seed ${seed}: change ${i} is there without ${there}`)
+  closeStore(f)
+  for (let i = 0; i < 6; i++) await turn() // the sync under way ends, and finds the disk it had no longer
+  crashes++
+  check(confirmed === promised, `seed ${seed}: nobody is told OK after the power went`)
+  s.close()
+  check(LogSync.open === first - 1 && LogSync.busy === 0, "closed")
+}
+check(inFlight > 30, `the power went during a sync only ${inFlight} times`)
+console.log(`shared: ${crashes} power failures, ${inFlight} during a sync, ${lost} with a loss`)
 console.log(`shared: ${checks} checks, ${failed} failed`)
 process.exit(failed > 0 ? 1 : 0)

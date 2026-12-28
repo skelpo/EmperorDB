@@ -29,6 +29,8 @@ export interface ListQuery {
 export type Saved = "ok" | "conflict" | "slugTaken"
 
 export interface Data {
+  /** The database as one request uses it: `saved` then waits only for what this request wrote or saw. */
+  request(): Data
   types(): Promise<ContentType[]>
   contentById(id: number): Promise<Content | null>
   contentBySlug(typeSlug: string, slug: string, locale: string): Promise<Content | null>

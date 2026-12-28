@@ -4,9 +4,9 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
 
 - Bytes to bytes, in order of the keys: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Up to 1,000 trees in one database, each with its own keys: a table is one, an index is another, and one transaction can change several. `begin` and `end` make several changes one: after a crash all of them are there or none. `undo` takes them back. Keys up to 1024 bytes, values up to 256 KB; those over 4 KB have pages of their own.
 - Tables on top of it (`src/table.ts`): a row, its entries in the indexes and its long texts change as one. Fields are read where they lie, without making objects of a row.
-- `Shared` (`src/shared.ts`) lets all requests that a server has at hand share one sync. A request answers after `saved()`, also one that only reads: what it has seen may not be safe yet.
+- `Shared` (`src/shared.ts`) lets the requests of a server share syncs, and the server goes on while the disk works. Each request has its `request()`: it uses the engine through `run`, and answers after `saved()`, also if it only reads. That waits only if something the request has seen or changed is not on the disk yet.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
-- One thread, one process. macOS and Linux.
+- One process; one thread for everything but the syncs of `Shared`. macOS and Linux.
 
 `FORMATS.md` describes the files. `rust/` and `blood/` have the same engine in Rust and in Blood. They are there to compare speed and files, not to be used.
 
@@ -32,7 +32,7 @@ A trimmed CMS over HTTP, to compare databases by a whole app instead of single o
 
 - `emperor.ts`, `sqlite.ts`, `mysql.ts`, `mysql2.ts`, `postgres.ts`, `pg.ts`: `load <where> <groups> <revisions>` fills a new database, `serve <where> <port>` is the app.
 - `compare.ts`: the same requests to several servers, whose answers must have the same bytes.
-- `load.ts`: requests per second and times, for reading only, 5 % saves and 50 % saves.
+- `load.ts`: requests per second and times, for reading only, 5 %, 50 % and 100 % saves.
 - `plants.mjs`: puts mistakes into the EmperorDB layer, one at a time; `compare.ts` must notice each.
 - `servers.sh`: starts and stops a MySQL or Postgres of its own for the app.
 - `kill.ts`: kills the server in the middle of saves; every save that was answered must be there afterwards.

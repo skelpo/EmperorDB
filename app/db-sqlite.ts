@@ -83,6 +83,7 @@ export async function openSqlite(path: string, megabytes: number): Promise<Data>
         return result
       } catch (e) { db.exec("ROLLBACK"); throw e }
     },
+    request() { return this as Data },
     async saved() { /* COMMIT has waited for the disk */ },
     async close() { db.close() },
   }

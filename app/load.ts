@@ -1,11 +1,11 @@
 // load.ts <groups> <mix> <connections> <seconds> <port>: requests per second and how long they take. Each connection sends its
-// next request when the last is answered. Mixes: read; mixed (5 % saves); editor (50 % saves).
+// next request when the last is answered. Mixes: read; mixed (5 % saves); editor (50 % saves); saves.
 import { Agent, request } from "node:http"
 import { fieldsOf, idOf, isDraft, LOCALES, Random, slugOf, tokenOf, typeOf, TYPES } from "./seed.ts"
 
 const [g, mix, c, s, port] = process.argv.slice(2), groups = Number(g), connections = Number(c), seconds = Number(s)
-const saves = { read: 0, mixed: 5, editor: 50 }[mix]
-if (saves === undefined) throw new Error("read, mixed or editor")
+const saves = { read: 0, mixed: 5, editor: 50, saves: 100 }[mix]
+if (saves === undefined) throw new Error("read, mixed, editor or saves")
 const agent = new Agent({ keepAlive: true, maxSockets: connections }), WARM = 2000
 const bodies = Array.from({ length: 200 }, (_, i) => { const r = new Random(i + 1); return JSON.stringify({ title: "Saved " + i, fields: JSON.parse(fieldsOf(r, 2000 + r.below(18_000))) as unknown }) })
 const times: Record<string, number[]> = {}

@@ -1,9 +1,10 @@
 #!/bin/bash
-# sim.sh <folder>: a copy of the sources in which src/disk.ts is the simulated disk.
+# sim.sh <folder>: a copy of the sources in which src/disk.ts and src/sync.ts are the simulated disk.
 set -eu
 rm -rf "$1"; mkdir -p "$1"
 cp -R src test package.json "$1/"
 cp test/disk.sim.ts "$1/src/disk.ts"
+cp test/sync.sim.ts "$1/src/sync.ts"
 ln -s "$PWD/node_modules" "$1/node_modules"
 # These are only right with the simulated disk, so their types are checked there.
 sed -e 's|"test/crash.ts", *||; s|"test/damage.ts", *||; s|"test/transactions.ts", *||; s|"test/tables.ts", *||; s|"test/shared.ts", *||' -e '/"test\/crash.ts",$/d; /"test\/damage.ts",$/d; /"test\/transactions.ts",$/d; /"test\/tables.ts",$/d; /"test\/shared.ts",$/d' tsconfig.json > "$1/tsconfig.json"

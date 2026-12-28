@@ -6,7 +6,7 @@ import { be64, r16, r32, w16, w32 } from "./bytes.ts"
 import { Engine, NO_PAGE, NOT_FOUND, OK } from "./engine.ts"
 import { leaveOld, writeLong } from "./long.ts"
 import { addCell, INNER, LEAF, LONG, LONG_CELL, PAGE, PAGE_HEADER, SIZE } from "./page.ts"
-import { beginOperation, dropPage, fix, newPage, touch } from "./pool.ts"
+import { beginOperation, dropPage, fix, newPage, touch, see } from "./pool.ts"
 import { MAX_INLINE } from "./record.ts"
 
 export const FOUND = 0x10000 // added to a slot by `search` when its key is equal
@@ -86,7 +86,10 @@ function descend(e: Engine, t: u32, k: Uint8Array, kn: u32): u32 {
 
 /** Where the cell of `k` in tree `t` starts in `mem`, until the next call; 0 when there is none or after an error. */
 export function find(e: Engine, t: u32, k: Uint8Array, kn: u32): u32 {
-  if (e.roots![t] === NO_PAGE) return 0
+  if (e.roots![t] === NO_PAGE) {
+    see(e, e.emptied![t])
+    return 0
+  }
   beginOperation(e)
   const g = leafFor(e, t, k, kn)
   if (g === 0) return 0
@@ -270,7 +273,10 @@ function merge(e: Engine, g: u32, h: u32, parent: u32, right: u32): boolean {
 
 /** Takes a key out of a tree. `freeOld` comes after it. */
 export function remove(e: Engine, t: u32, k: Uint8Array, kn: u32): i32 {
-  if (e.roots![t] === NO_PAGE) return NOT_FOUND
+  if (e.roots![t] === NO_PAGE) {
+    see(e, e.emptied![t])
+    return NOT_FOUND
+  }
   beginOperation(e)
   const m = e.mem!, path = e.path!, slot = e.slot!
   let g = descend(e, t, k, kn)
@@ -316,6 +322,7 @@ export function remove(e: Engine, t: u32, k: Uint8Array, kn: u32): i32 {
     if (g === 0) return e.status
     e.roots![t] = NO_PAGE
     e.heights![t] = 0
+    e.emptied![t] = e.seq
     dropPage(e, g)
   }
   return OK
