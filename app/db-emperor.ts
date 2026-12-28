@@ -3,16 +3,16 @@ import { rowCount, storeStatus } from "../src/access.ts"
 import { cursorStatus, newCursor, next, seek } from "../src/cursor.ts"
 import { type Engine, EXISTS, OK } from "../src/engine.ts"
 import { keyI64, keyNull, keyText, keyThere, turnRound } from "../src/key.ts"
-import { BOOL, getBool, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newLayout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, startRow, TEXT, textLength, textStart, type Writer } from "../src/row.ts"
+import { BOOL, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newLayout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, readFields, startRow, TEXT, textLength, type Writer } from "../src/row.ts"
 import { Shared } from "../src/shared.ts"
 import { begin, checkpoint, create, end, openStore, undo } from "../src/store.ts"
 import { addIndex, copyRow, copyText, entryId, findEntry, insertRow, newTable, startsWith, type Table, updateRow } from "../src/table.ts"
 import type { Column, Content, ContentType, Data, ListQuery, Loader, Menu, MenuItem, Relation, Revision, Role, Saved, Session, User } from "./data.ts"
 
 const LOG = 64 << 20
-const encoder = new TextEncoder(), decoder = new TextDecoder()
+const encoder = new TextEncoder()
 // One request at a time runs between two waits, so all share these.
-const row = new Uint8Array(1_100_000), got = new Uint8Array(4096), text = new Uint8Array(262_144), key = new Uint8Array(2048)
+const row = new Uint8Array(1_100_000), got = Buffer.alloc(4096), text = Buffer.alloc(262_144), spots = new Int32Array(3 * 20), key = new Uint8Array(2048)
 
 type Field = [name: string, kind: number, optional?: boolean]
 
@@ -67,20 +67,19 @@ class Rows<T> {
   }
 
   get(id: bigint): T | null {
-    const l = this.layout, fields = this.fields, out: Record<string, unknown> = {}
+    const fields = this.fields, out: Record<string, unknown> = {}
     if (copyRow(this.e, this.t, id, got) === 0) { check(this.e); return null }
-    for (let f = 0; f < fields.length; f++) {
-      const [name, kind] = fields[f]
-      if (isNull(got, 0, f)) out[name] = null
-      else if (kind === I64) out[name] = Number(getI64(l, got, 0, f))
-      else if (kind === I32) out[name] = getI32(l, got, 0, f)
-      else if (kind === BOOL) out[name] = getBool(l, got, 0, f)
+    readFields(this.layout, got, 0, spots)
+    for (let f = 0, o = 0; f < fields.length; f++, o += 3) {
+      const name = fields[f][0], kind = fields[f][1], what = spots[o], a = spots[o + 1], b = spots[o + 2]
+      if (what === 0) out[name] = null
+      else if (kind === I32) out[name] = a
+      else if (kind === I64) out[name] = b * 4294967296 + (a >>> 0)
+      else if (kind === BOOL) out[name] = a !== 0
+      else if (what === 1) out[name] = got.toString("utf8", a, a + b)
       else {
-        const n = textLength(l, got, 0, f)
-        if (isOutside(l, got, 0, f)) {
-          if (!copyText(this.e, this.t, id, f, text)) throw problem(this.e, "a text is missing")
-          out[name] = decoder.decode(text.subarray(0, n))
-        } else { const from = textStart(l, got, 0, f); out[name] = decoder.decode(got.subarray(from, from + n)) }
+        if (!copyText(this.e, this.t, id, f, text)) throw problem(this.e, "a text is missing")
+        out[name] = text.toString("utf8", 0, b)
       }
     }
     return out as T

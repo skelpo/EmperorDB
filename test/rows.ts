@@ -1,6 +1,6 @@
 // Rows against the file of golden.py and against random ones; keys: their bytes must sort as the values do.
 import { readFileSync } from "node:fs"
-import { BOOL, getBool, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newLayout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, rowEnd, startRow, TEXT, textLength, textStart } from "../src/row.ts"
+import { BOOL, getBool, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newLayout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, readFields, rowEnd, startRow, TEXT, textLength, textStart } from "../src/row.ts"
 import { idAt, keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "../src/key.ts"
 import { compare } from "../src/tree.ts"
 
@@ -52,6 +52,17 @@ for (let round = 0; round < 400; round++) { // rows of any fields, at any place,
     }
     const n = rowEnd(w), r = random(500), m = new Uint8Array(r + n)
     m.set(b.subarray(0, n), r)
+    const all = new Int32Array(3 * count + 1).fill(77) // all fields in one call; what was there before may not show
+    readFields(l, m, r, all)
+    for (let f = 0; f < count; f++) {
+      const v = values[f], what = all[3 * f], x = all[3 * f + 1], y = all[3 * f + 2], name = `round ${round} field ${f} of all`
+      if (v === null) check(what === 0 && x === 0 && y === 0, name + " null")
+      else if (v instanceof Uint8Array) check(what === 1 && sameText(m, x, y, v), name + " text")
+      else if (typeof v === "object") check(what === 2 && x === 0 && y === v.outside, name + " outside")
+      else if (typeof v === "bigint") check(what === 1 && ((BigInt(y) << 32n) | BigInt(x >>> 0)) === v, name + " i64")
+      else check(what === 1 && x === Number(v) && y === 0, name + " number")
+    }
+    check(all[3 * count] === 77, `round ${round}: nothing is written behind the fields`)
     for (let i = 0; i < 2 * count; i++) {
       const f = random(count), v = values[f], kind = kinds[f], name = `round ${round} field ${f}`
       check(isNull(m, r, f) === (v === null), name + " null")

@@ -18,6 +18,7 @@ export class Layout {
   place: Uint32Array | null = null // field -> its bytes, or where its end is when it is a text
   before: Uint32Array | null = null // text -> where the end of the text before it is, 0 for the first
   texts: Uint8Array | null = null // field -> 1 for a text
+  kinds: Uint8Array | null = null
   fixed: u32 = 0 // where the texts start
 }
 
@@ -28,10 +29,12 @@ export function newLayout(version: u32, kinds: Uint8Array): Layout {
   l.place = alloc(u32, count)
   l.before = alloc(u32, count)
   l.texts = alloc(u8, count)
+  l.kinds = alloc(u8, count)
   let at: u32 = HEADER + ((count + 7) >>> 3), text: u32 = 0
   for (let f: u32 = 0; f < count; f++) {
     const kind = kinds[f]
     l.place![f] = at
+    l.kinds![f] = kind
     if (kind === TEXT) {
       l.texts![f] = 1
       l.before![f] = text
@@ -46,6 +49,7 @@ export function freeLayout(l: Layout): void {
   free(l.place!)
   free(l.before!)
   free(l.texts!)
+  free(l.kinds!)
   free(l)
 }
 
@@ -111,3 +115,35 @@ export function textLength(l: Layout, b: Uint8Array, r: u32, f: u32): u32 {
   return end >= OUTSIDE ? r32(b, start) : r + end - start
 }
 export function isOutside(l: Layout, b: Uint8Array, r: u32, f: u32): boolean { return r32(b, r + l.place![f]) >= OUTSIDE }
+
+/** All fields at once, three numbers for each: 0 for null, 1, or 2 for a text outside; then the low and the high half of the value,
+ *  or where a text starts in `b` (0 for one outside) and how many bytes it has. */
+export function readFields(l: Layout, b: Uint8Array, r: u32, out: Int32Array): void {
+  const count = l.count
+  let text: u32 = r + l.fixed // where the next text starts
+  for (let f: u32 = 0, o: u32 = 0; f < count; f++, o += 3) {
+    const at: u32 = r + l.place![f], kind = l.kinds![f]
+    out[o] = 0
+    out[o + 1] = 0
+    out[o + 2] = 0
+    if (isNull(b, r, f)) continue
+    out[o] = 1
+    if (kind === BOOL) out[o + 1] = b[at]
+    else {
+      const v = r32(b, at)
+      if (kind !== TEXT) {
+        out[o + 1] = v | 0
+        if (kind === I64) out[o + 2] = r32(b, at + 4) | 0
+      } else if (v >= OUTSIDE) {
+        out[o] = 2
+        out[o + 2] = r32(b, text) | 0
+        text += 4
+      } else {
+        const end: u32 = r + v
+        out[o + 1] = text | 0
+        out[o + 2] = (end - text) | 0
+        text = end
+      }
+    }
+  }
+}
