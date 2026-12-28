@@ -4,6 +4,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
 
 - Bytes to bytes, in order of the keys: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Up to 1,000 trees in one database, each with its own keys: a table is one, an index is another, and one transaction can change several. `begin` and `end` make several changes one: after a crash all of them are there or none. `undo` takes them back. Keys up to 1024 bytes, values up to 256 KB; those over 4 KB have pages of their own.
 - Tables on top of it (`src/table.ts`): a row, its entries in the indexes and its long texts change as one. Fields are read where they lie, without making objects of a row.
+- `Shared` (`src/shared.ts`) lets all requests that a server has at hand share one sync. A request answers after `saved()`, also one that only reads: what it has seen may not be safe yet.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
 - One thread, one process. macOS and Linux.
 
@@ -20,6 +21,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     test/sim.sh out/sim && (cd out/sim && node test/damage.ts)       # damaged files
     test/sim.sh out/sim && (cd out/sim && node test/transactions.ts) # several changes as one
     test/sim.sh out/sim && (cd out/sim && node test/tables.ts)       # rows with their indexes and long texts
+    test/sim.sh out/sim && (cd out/sim && node test/shared.ts)       # requests that share a sync
     node test/plant.ts                                               # plants mistakes; the tests must catch each
 
 These run in Node. `mini.sh` compiles them with Perry on another Mac, compares the files of both engines, and kills a writing process again and again (`test/kill.ts`).

@@ -195,5 +195,15 @@
   ["tables", "src/table.ts", "    const status = del(e, t.indexes![4 * i], key, indexKey(t, i, old, key), 0n)", "    const status = i > 1 ? OK : del(e, t.indexes![4 * i], key, indexKey(t, i, old, key), 0n)"],
   ["tables", "src/table.ts", "at !== 0 && startsWith(e, at, k, kn) ? at : 0", "at"],
   ["tables", "src/table.ts", "    if (t.parts![2 * p + 1] === 1) turnRound(out, from, at)\n", ""],
-  ["tables", "src/table.ts", "  if (r === 0 || isNull(m, r, f)) return false\n  if (isOutside", "  if (r === 0) return false\n  if (isOutside"]
+  ["tables", "src/table.ts", "  if (r === 0 || isNull(m, r, f)) return false\n  if (isOutside", "  if (r === 0) return false\n  if (isOutside"],
+  ["shared", "src/shared.ts", "const status = commit(this.e)\n    for (const done of all) done(status)", "for (const done of all) done(0)\n    commit(this.e)"],
+  ["shared", "src/shared.ts", "if (this.waiting.push(done) === 1) setImmediate(() => this.sync())", "this.waiting.push(done)\n      this.sync()"],
+  ["shared", "src/shared.ts", "if (this.waiting.push(done) === 1) setImmediate(() => this.sync())", "if (this.waiting.push(done) === 1) setImmediate(() => this.sync())\n      else done(0)"],
+  ["shared", "src/shared.ts", "for (const done of all) done(status)", "for (const done of all) done(0)"],
+  ["shared", "src/shared.ts", "for (const done of all) done(status)", "all[0](status)"],
+  ["shared", "src/shared.ts", "this.waiting = []\n    const", "const"],
+  ["shared", "src/shared.ts", "durableSeq(this.e) === lastSeq(this.e)", "durableSeq(this.e) !== 0n"],
+  ["shared", "src/shared.ts", "if (durableSeq(this.e) === lastSeq(this.e)) return Promise.resolve(storeStatus(this.e))", "commit(this.e)"],
+  ["shared", "src/shared.ts", "    this.sync()\n    this.closed = true", "    this.closed = true"],
+  ["shared", "src/shared.ts", "    this.closed = true\n", ""]
 ]

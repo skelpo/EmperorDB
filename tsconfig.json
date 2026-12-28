@@ -22,6 +22,7 @@
     "test/damage.ts",
     "test/transactions.ts",
     "test/tables.ts",
+    "test/shared.ts",
     "out",
     "node_modules",
     "vendor",
