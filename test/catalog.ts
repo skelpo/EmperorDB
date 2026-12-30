@@ -285,7 +285,7 @@ const F: Field[] = [["id", I64, false], ["slug", TEXT, false], ["n", I32, true],
   compare(e, t, T, rows); freeTable(t); closeStore(e)
 }
 { // definitions of the longest indexes
-  const e = start(), one = (i: number): Index => ({ name: (i + "-").padEnd(255, "x"), unique: false, on: Array.from({ length: 255 }, () => [2, false] as [number, boolean]) })
+  const e = start(), one = (i: number): Index => ({ name: (i + "-").padEnd(255, "x"), unique: false, on: Array.from({ length: 255 }, (_, p) => [2, (i >> p & 1) === 1 && p < 31] as [number, boolean]) })
   let refused = 0
   for (let i = 0; i < 200; i++) { const t = open(e, "t", F, [one(i)]); if (i === 0) insert(e, t, [1n, bytes("a"), 1, null]); if (tableStatus(t) !== OK) refused++; freeTable(t) }
   check(refused > 20 && refused < 60 && storeStatus(e) === OK, `${refused} of the longest refused`)
@@ -298,7 +298,7 @@ const F: Field[] = [["id", I64, false], ["slug", TEXT, false], ["n", I32, true],
   insert(e, t, [1n, ...Array.from({ length: 8 }, () => true)])
   freeTable(t)
   for (let round = 0; round < 40; round++) {
-    t = open(e, "t", W, Array.from({ length: 32 }, (_, i) => ({ name: name(round * 32 + i), unique: false, on: Array.from({ length: 8 }, (_, p) => [p, false] as [number, boolean]) })))
+    t = open(e, "t", W, Array.from({ length: 32 }, (_, i) => ({ name: name(round * 32 + i), unique: false, on: Array.from({ length: 8 }, (_, p) => [Math.floor((round * 32 + i) / 9 ** p) % 9, false] as [number, boolean]) })))
     if (tableStatus(t) === TOO_LARGE) refused++; else check(tableStatus(t) === OK, "status " + tableStatus(t))
     freeTable(t)
   }

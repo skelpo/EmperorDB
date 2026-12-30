@@ -1,0 +1,647 @@
+"use native"
+// The C interface: `perry compile lib/emperordb.ts --output-type cdylib` makes the library that every other language uses.
+// include/emperordb.h is its description, and the names here are the names there. Unlike the engine, these functions check
+// what they are given: a wrong field number or kind is BAD_ARGUMENT, or a value of nothing, but never a wrong place in memory.
+import { alloc, free, type i32, i64, u32, type u64, u8 } from "@perryts/native"
+import { r16 } from "../src/bytes.ts"
+import { idAt, keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "../src/key.ts"
+import { indexIsReady, openBucket, tidyTable, treeOfTable } from "../src/catalog.ts"
+import { beginBackup, stepBackup } from "../src/backup.ts"
+import { Cursor, cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
+import { Description, freeDescription, openDescribed, readDescription, takeParts } from "../src/describe.ts"
+import { diskClose, diskLock, diskMakeFolder, diskOpenForReading } from "../src/disk.ts"
+import { isUsed } from "../src/folder.ts"
+import { Engine, BAD_ARGUMENT, CHANGED, EXISTS, IN_USE, IO_ERROR, MORE, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
+import { readValue, valueSize } from "../src/long.ts"
+import { beginOperation, fix } from "../src/pool.ts"
+import { MAX_KEY, MAX_VALUE } from "../src/record.ts"
+import { BOOL, freeWriter, getBool, getI32, getI64, I32, I64, isNull, isOutside, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, startRow, TEXT, textLength, textStart, valueOf, Writer } from "../src/row.ts"
+import { begin, checkpoint, closeStore, commit, create, del, end, openForReading, openStore, put, undo } from "../src/store.ts"
+import { COPY_ROOM, copyRow, copyText, deleteRow, entryId, freeTable, insertRow, startsWith, Table, updateRow } from "../src/table.ts"
+import { cellAt, childPage, compare, find } from "../src/tree.ts"
+
+export const EMPEROR_OK = 0
+export const EMPEROR_NOT_FOUND = 1
+export const EMPEROR_BAD_ARGUMENT = 2
+export const EMPEROR_IO_ERROR = 3
+export const EMPEROR_DAMAGED = 4
+export const EMPEROR_TOO_SMALL = 6
+export const EMPEROR_EXISTS = 7
+export const EMPEROR_TOO_LARGE = 8
+export const EMPEROR_IN_USE = 9
+export const EMPEROR_OTHER_TABLE = 10
+export const EMPEROR_MORE = 11
+export const EMPEROR_READ_ONLY = 12
+export const EMPEROR_CREATE = 1
+export const EMPEROR_ONLY_READ = 2
+
+const LOG = 32 << 20 // bytes of each log file
+const SHORT = 4096 // a value up to this size is copied when a scan comes to it
+const BUCKET = 1
+const TABLE = 2
+const UNSET = 0
+const NULL = 1
+const VALUE = 2
+
+export class emperor_db {
+  e: Engine | null = null
+  status: i32 = OK
+  trees: Uint8Array | null = null // tree -> BUCKET when it is a bucket that was opened, TABLE when it has the rows of a table that is open
+  tables: u32 = 0 // open ones
+}
+export class emperor_table {
+  db: emperor_db | null = null
+  t: Table | null = null
+  d: Description | null = null
+  status: i32 = OK
+}
+export class emperor_row {
+  table: emperor_table | null = null
+  got: Uint8Array | null = null // the row that was read
+  has: boolean = false
+  id: i64 = 0n
+  set: Uint8Array | null = null // field of the rows -> UNSET, NULL or VALUE
+  numbers: BigInt64Array | null = null // values of fields that are no text
+  from: Uint32Array | null = null // where a text starts in `texts`
+  size: Uint32Array | null = null
+  texts: Uint8Array | null = null
+  textEnd: u32 = 0
+  out: Uint8Array | null = null // the row as it is written
+}
+export class emperor_query {
+  table: emperor_table | null = null
+  index: i32 = -1 // -1 is the id
+  part: u32 = 0 // the next field of the index
+  c: Cursor | null = null
+  key: Uint8Array | null = null
+  keyEnd: u32 = 0
+  equal: u32 = 0 // bytes that every key must start with
+  ranged: boolean = false // the last field is a lowest value
+  last: Uint8Array | null = null // the key of the last row
+  lastEnd: u32 = 0
+  started: boolean = false
+  status: i32 = OK
+}
+export class emperor_scan {
+  db: emperor_db | null = null
+  tree: u32 = 0
+  c: Cursor | null = null
+  last: Uint8Array | null = null
+  lastEnd: u32 = 0
+  started: boolean = false
+  has: boolean = false
+  value: Uint8Array | null = null
+  size: u32 = 0
+}
+
+function withEnd(path: Uint8Array): Uint8Array {
+  const p = alloc(u8, path.length + 1)
+  p.set(path)
+  return p
+}
+
+// The database
+
+export function emperor_open(folder: Uint8Array, memory_mb: u32, how: u32): emperor_db {
+  const db = new emperor_db()
+  db.trees = alloc(u8, 1000)
+  const frames: u32 = (memory_mb === 0 ? 64 : memory_mb > 65536 ? 65536 : memory_mb) * 64
+  if (folder.length === 0 || how > 2) {
+    db.status = BAD_ARGUMENT
+    return db
+  }
+  const e = how === EMPEROR_ONLY_READ ? openForReading(folder, frames) : openStore(folder, frames)
+  if (e.status === OK || e.status === IN_USE || (e.pagesFile >= 0 && isUsed(folder))) {
+    db.e = e
+    return db
+  }
+  // There is no database, or one whose making a crash ended.
+  closeStore(e)
+  if (how !== EMPEROR_CREATE) db.status = NOT_FOUND
+  else makeIn(db, folder, frames)
+  return db
+}
+/** Makes a database and opens it. Only one program at a time does that in a folder: the lock is on the folder itself. */
+function makeIn(db: emperor_db, folder: Uint8Array, frames: u32): void {
+  const path = withEnd(folder)
+  diskMakeFolder(path)
+  const fd = diskOpenForReading(path)
+  free(path)
+  if (fd < 0) db.status = IO_ERROR
+  else {
+    db.status = diskLock(fd, false) ? create(folder, LOG) : IN_USE
+    if (db.status === OK || db.status === EXISTS) db.e = openStore(folder, frames) // another one may have made it just now
+    diskClose(fd)
+  }
+}
+export function emperor_status(db: emperor_db): i32 { return db.e === null ? db.status : db.e!.status }
+export function emperor_close(db: emperor_db): i32 {
+  if (db.tables > 0) return BAD_ARGUMENT
+  const status = db.e === null ? db.status : closeStore(db.e!)
+  free(db.trees!)
+  free(db)
+  return status
+}
+export function emperor_begin(db: emperor_db): i32 { return db.e === null ? db.status : begin(db.e!, 0n) }
+export function emperor_end(db: emperor_db): i32 { return db.e === null ? db.status : end(db.e!) }
+export function emperor_undo(db: emperor_db): i32 { return db.e === null ? db.status : undo(db.e!) }
+export function emperor_commit(db: emperor_db): i32 { return db.e === null ? db.status : commit(db.e!) }
+export function emperor_checkpoint(db: emperor_db): i32 { return db.e === null ? db.status : checkpoint(db.e!) }
+export function emperor_backup(db: emperor_db, folder: Uint8Array): i32 {
+  if (db.e === null) return db.status
+  if (folder.length === 0) return BAD_ARGUMENT
+  const path = withEnd(folder)
+  diskMakeFolder(path)
+  free(path)
+  let status = beginBackup(db.e!, folder)
+  if (status !== OK) return status
+  do status = stepBackup(db.e!, true)
+  while (status === MORE)
+  return status
+}
+
+// Keys and values
+
+export function emperor_bucket(db: emperor_db, name: Uint8Array): u32 {
+  const tree: u32 = db.e === null ? 0 : openBucket(db.e!, name)
+  if (tree !== 0) db.trees![tree] = BUCKET
+  return tree
+}
+function isBucket(db: emperor_db, bucket: u32): boolean { return bucket < 1000 && db.trees![bucket] === BUCKET }
+function isKey(db: emperor_db, bucket: u32, k: Uint8Array): boolean { return isBucket(db, bucket) && k.length > 0 && k.length <= MAX_KEY && db.e !== null }
+
+export function emperor_put(db: emperor_db, bucket: u32, key: Uint8Array, value: Uint8Array): i32 {
+  if (!isKey(db, bucket, key)) return db.e === null ? db.status : BAD_ARGUMENT
+  return value.length > MAX_VALUE ? TOO_LARGE : put(db.e!, bucket, key, key.length, value, value.length, 0n)
+}
+export function emperor_delete(db: emperor_db, bucket: u32, key: Uint8Array): i32 {
+  if (!isKey(db, bucket, key)) return db.e === null ? db.status : BAD_ARGUMENT
+  return del(db.e!, bucket, key, key.length, 0n)
+}
+/** Copies the value at a cell, if `out` has room for it, and returns its size; -1 after an error. */
+function valueTo(e: Engine, at: u32, out: Uint8Array): i32 {
+  const n = valueSize(e.mem!, at)
+  if (n <= out.length && !readValue(e, at, out)) return -1
+  return n
+}
+export function emperor_get(db: emperor_db, bucket: u32, key: Uint8Array, out: Uint8Array): i32 {
+  if (!isKey(db, bucket, key)) return -1
+  const at = find(db.e!, bucket, key, key.length)
+  return at === 0 ? -1 : valueTo(db.e!, at, out)
+}
+
+export function emperor_scan_new(db: emperor_db, bucket: u32, from: Uint8Array): emperor_scan {
+  const s = new emperor_scan()
+  s.db = db
+  s.tree = from.length <= MAX_KEY && isBucket(db, bucket) ? bucket : 0
+  s.c = newCursor()
+  s.last = alloc(u8, MAX_KEY)
+  s.value = alloc(u8, SHORT)
+  if (s.tree !== 0) {
+    s.last!.set(from)
+    s.lastEnd = from.length
+  }
+  return s
+}
+/** The cell of the next key behind `last`, or the first one from it on. The tree may have changed since the last call. */
+function step(e: Engine, c: Cursor, tree: u32, last: Uint8Array, n: u32, started: boolean): u32 {
+  let at: u32 = 0
+  if (started) {
+    at = next(e, c)
+    if (at !== 0 || cursorStatus(c) !== CHANGED) return at
+  }
+  seek(e, c, tree, last, n)
+  at = next(e, c)
+  if (started && at !== 0 && compare(e.mem!, at + 4, r16(e.mem!, at), last, 0, n) === 0) at = next(e, c)
+  return at
+}
+export function emperor_scan_next(s: emperor_scan): i32 {
+  const e = s.db!.e
+  if (e === null) return s.db!.status
+  if (s.tree === 0) return BAD_ARGUMENT
+  if (s.started && !s.has) return NOT_FOUND
+  const at = step(e!, s.c!, s.tree, s.last!, s.lastEnd, s.started), m = e!.mem!
+  s.started = true
+  s.has = at !== 0
+  if (at === 0) return e!.status === OK ? NOT_FOUND : e!.status
+  s.lastEnd = r16(m, at)
+  s.last!.set(m.subarray(at + 4, at + 4 + s.lastEnd))
+  s.size = valueSize(m, at)
+  return s.size > SHORT || readValue(e!, at, s.value!) ? OK : e!.status
+}
+export function emperor_scan_key(s: emperor_scan, out: Uint8Array): i32 {
+  if (!s.has) return -1
+  if (s.lastEnd <= out.length) out.set(s.last!.subarray(0, s.lastEnd))
+  return s.lastEnd
+}
+export function emperor_scan_value(s: emperor_scan, out: Uint8Array): i32 {
+  if (!s.has) return -1
+  if (s.size > SHORT) return emperor_get(s.db!, s.tree, s.last!.subarray(0, s.lastEnd), out)
+  if (s.size <= out.length) out.set(s.value!.subarray(0, s.size))
+  return s.size
+}
+export function emperor_scan_free(s: emperor_scan): void {
+  freeCursor(s.c!)
+  free(s.last!)
+  free(s.value!)
+  free(s)
+}
+
+// Tables
+
+export function emperor_table_open(db: emperor_db, name: Uint8Array, description: Uint8Array): emperor_table {
+  const t = new emperor_table()
+  t.db = db
+  t.d = readDescription(description)
+  if (db.e === null) {
+    t.status = db.status
+    return t
+  }
+  // Two open at once would not know of each other's indexes.
+  const tree = treeOfTable(db.e!, name)
+  if (tree !== 0 && db.trees![tree] === TABLE) {
+    t.status = IN_USE
+    return t
+  }
+  t.t = openDescribed(db.e!, name, t.d!)
+  t.status = t.t!.status
+  if (t.status !== OK) return t
+  db.trees![t.t!.tree] = TABLE
+  db.tables++
+  return t
+}
+export function emperor_table_status(t: emperor_table): i32 { return t.status }
+export function emperor_table_mistake(t: emperor_table): i32 { return t.d!.ok ? -1 : t.d!.at }
+export function emperor_table_tidy(t: emperor_table, most: u32): i32 { return t.status !== OK ? t.status : tidyTable(t.db!.e!, t.t!, most) }
+export function emperor_table_rows(t: emperor_table): u64 { return t.status !== OK ? 0n : t.db!.e!.rows![t.t!.tree] }
+export function emperor_table_close(t: emperor_table): void {
+  if (t.t !== null) {
+    if (t.status === OK) {
+      t.db!.trees![t.t!.tree] = 0
+      t.db!.tables--
+    }
+    freeTable(t.t!)
+  }
+  freeDescription(t.d!)
+  free(t)
+}
+export function emperor_field(t: emperor_table, name: Uint8Array): i32 {
+  const d = t.d!
+  for (let i: u32 = 0; i < d.count; i++) {
+    const at: u32 = 256 * i, n: u32 = d.names![at]
+    if (n === name.length && compare(d.names!, at + 1, n, name, 0, n) === 0) return i
+  }
+  return -1
+}
+export function emperor_delete_row(t: emperor_table, id: i64): i32 { return t.status !== OK ? t.status : deleteRow(t.db!.e!, t.t!, id, 0n) }
+
+/** The highest id of a table; false when it has no rows or after an error. The key is copied to `out`. */
+function lastId(e: Engine, tree: u32, out: Uint8Array): boolean {
+  let number = e.roots![tree]
+  if (number === NO_PAGE) return false
+  beginOperation(e)
+  for (let level: u32 = 1; ; level++) {
+    const g = fix(e, number)
+    if (g === 0) return false
+    const n = r16(e.mem!, g + 18)
+    if (level === e.heights![tree]) {
+      const at = cellAt(e.mem!, g, n - 1)
+      out.set(e.mem!.subarray(at + 4, at + 12))
+      return true
+    }
+    number = childPage(e.mem!, g, n - 1)
+  }
+}
+
+// Rows
+
+export function emperor_row_new(t: emperor_table): emperor_row {
+  const r = new emperor_row(), n: u32 = t.status !== OK ? 1 : t.t!.layout!.count
+  r.table = t
+  r.got = alloc(u8, COPY_ROOM)
+  r.set = alloc(u8, n)
+  r.numbers = alloc(i64, n)
+  r.from = alloc(u32, n)
+  r.size = alloc(u32, n)
+  r.texts = alloc(u8, 4096)
+  r.out = alloc(u8, 2 * COPY_ROOM)
+  return r
+}
+export function emperor_row_free(r: emperor_row): void {
+  free(r.got!)
+  free(r.set!)
+  free(r.numbers!)
+  free(r.from!)
+  free(r.size!)
+  free(r.texts!)
+  free(r.out!)
+  free(r)
+}
+export function emperor_row_clear(r: emperor_row): void {
+  r.set!.fill(0)
+  r.textEnd = 0
+  r.has = false
+}
+const NO_FIELD = 0xffffffff
+/** The number that a field has in the rows, if it is of this kind; 0 as kind is any. */
+function placeOf(r: emperor_row, field: u32, kind: u32): u32 {
+  const t = r.table!
+  if (t.status !== OK || field >= t.d!.count || (kind !== 0 && t.d!.kinds![field] !== kind)) return NO_FIELD
+  return t.d!.place![field]
+}
+function setNumber(r: emperor_row, field: u32, kind: u32, v: i64): i32 {
+  const f = placeOf(r, field, kind)
+  if (f === NO_FIELD) return BAD_ARGUMENT
+  r.set![f] = VALUE
+  r.numbers![f] = v
+  return OK
+}
+export function emperor_set_null(r: emperor_row, field: u32): i32 {
+  const f = placeOf(r, field, 0)
+  if (f === NO_FIELD || r.table!.t!.optional![f] === 0) return BAD_ARGUMENT
+  r.set![f] = NULL
+  return OK
+}
+export function emperor_set_bool(r: emperor_row, field: u32, v: boolean): i32 { return setNumber(r, field, BOOL, v ? 1n : 0n) }
+export function emperor_set_i32(r: emperor_row, field: u32, v: i32): i32 { return setNumber(r, field, I32, BigInt(v)) }
+export function emperor_set_i64(r: emperor_row, field: u32, v: i64): i32 { return setNumber(r, field, I64, v) }
+export function emperor_set_text(r: emperor_row, field: u32, v: Uint8Array): i32 {
+  const f = placeOf(r, field, TEXT), n = v.length
+  if (f === NO_FIELD) return BAD_ARGUMENT
+  if (n > MAX_VALUE) return TOO_LARGE
+  if (r.set![f] !== VALUE || n > r.size![f]) { // else it takes the place of the text it had
+    if (r.textEnd + n > r.texts!.length) moveTexts(r, f, n)
+    r.from![f] = r.textEnd
+    r.textEnd += n
+  }
+  r.set![f] = VALUE
+  r.size![f] = n
+  r.texts!.set(v, r.from![f])
+  return OK
+}
+/** Makes room for a text of field `f` with `n` bytes, and leaves out what no field has any more. */
+function moveTexts(r: emperor_row, f: u32, n: u32): void {
+  const kinds = r.table!.t!.kinds!, old = r.texts!
+  let size = n
+  for (let i: u32 = 0; i < kinds.length; i++) if (i !== f && kinds[i] === TEXT && r.set![i] === VALUE) size += r.size![i]
+  const b = alloc(u8, 2 * size)
+  r.textEnd = 0
+  for (let i: u32 = 0; i < kinds.length; i++) {
+    if (i === f || kinds[i] !== TEXT || r.set![i] !== VALUE) continue
+    b.set(old.subarray(r.from![i], r.from![i] + r.size![i]), r.textEnd)
+    r.from![i] = r.textEnd
+    r.textEnd += r.size![i]
+  }
+  free(old)
+  r.texts = b
+}
+
+/** Writes the fields that were set to `out`. The others have what the row in `got` has, or without one their value or null. */
+function build(r: emperor_row, id: i64, had: boolean): void {
+  const t = r.table!.t!, l = t.layout!, got = r.got!
+  let size: u32 = l.fixed + COPY_ROOM
+  for (let f: u32 = 1; f < l.count; f++) if (l.texts![f] === 1 && r.set![f] === VALUE) size += r.size![f]
+  if (size > r.out!.length) {
+    free(r.out!)
+    r.out = alloc(u8, 2 * size)
+  }
+  const w: Writer = newWriter(l, r.out!)
+  startRow(w, 0n)
+  putI64(w, 0, id)
+  for (let f: u32 = 1; f < l.count; f++) {
+    const kind: u32 = t.kinds![f], set: u32 = r.set![f]
+    if (set === NULL) putNull(w, f)
+    else if (set === VALUE) {
+      const v = r.numbers![f]
+      if (kind === TEXT) putText(w, f, r.texts!.subarray(r.from![f]), r.size![f])
+      else if (kind === BOOL) putBool(w, f, v !== 0n)
+      else if (kind === I32) putI32(w, f, Number(v))
+      else putI64(w, f, v)
+    } else if (had) {
+      if (isNull(got, 0, f)) putNull(w, f)
+      else if (kind === BOOL) putBool(w, f, getBool(l, got, 0, f))
+      else if (kind === I32) putI32(w, f, getI32(l, got, 0, f))
+      else if (kind === I64) putI64(w, f, getI64(l, got, 0, f))
+      else if (isOutside(l, got, 0, f)) putOutside(w, f, textLength(l, got, 0, f))
+      else putText(w, f, got.subarray(textStart(l, got, 0, f)), textLength(l, got, 0, f))
+    } else {
+      const at = valueOf(l, f)
+      if (at === 0) putNull(w, f)
+      else if (kind === TEXT) putText(w, f, l.values!.subarray(at), l.values![at - 1])
+      else r.out!.set(l.values!.subarray(at, at + l.values![at - 1]), l.place![f])
+    }
+  }
+  freeWriter(w)
+}
+export function emperor_insert(r: emperor_row): i32 {
+  const t = r.table!
+  if (t.status !== OK) return t.status
+  const e = t.db!.e!
+  if (e.status !== OK) return e.status
+  let id: i64 = 1n
+  if (r.set![0] === VALUE) id = r.numbers![0]
+  else {
+    using k = alloc(u8, 8)
+    if (lastId(e, t.t!.tree, k)) {
+      const last = idAt(k, 0)
+      if (last === 0x7fffffffffffffffn) return TOO_LARGE
+      id = last < 0n ? 1n : last + 1n
+    } else if (e.status !== OK) return e.status
+  }
+  build(r, id, false)
+  const status = insertRow(e, t.t!, r.out!, 0n)
+  if (status === OK) r.id = id
+  return status
+}
+export function emperor_update(r: emperor_row): i32 {
+  const t = r.table!
+  if (t.status !== OK) return t.status
+  if (r.set![0] !== VALUE && !r.has) return BAD_ARGUMENT
+  const e = t.db!.e!, id = r.set![0] === VALUE ? r.numbers![0] : r.id
+  r.has = false
+  if (copyRow(e, t.t!, id, r.got!) === 0) return e.status === OK ? NOT_FOUND : e.status
+  r.id = id
+  r.has = true
+  build(r, id, true)
+  return updateRow(e, t.t!, r.out!, 0n)
+}
+/** The id of the row that was read, inserted or updated last. */
+export function emperor_row_id(r: emperor_row): i64 { return r.id }
+
+function load(r: emperor_row, id: i64): i32 {
+  const t = r.table!, e = t.db!.e!
+  emperor_row_clear(r)
+  r.id = id
+  if (copyRow(e, t.t!, id, r.got!) === 0) return e.status === OK ? NOT_FOUND : e.status
+  r.has = true
+  return OK
+}
+export function emperor_read(r: emperor_row, id: i64): i32 { return r.table!.status !== OK ? r.table!.status : load(r, id) }
+
+/** The number in the rows of a field that has a value of this kind in the row that was read. */
+function valueIn(r: emperor_row, field: u32, kind: u32): u32 {
+  const f = placeOf(r, field, kind)
+  return f === NO_FIELD || !r.has || isNull(r.got!, 0, f) ? NO_FIELD : f
+}
+export function emperor_is_null(r: emperor_row, field: u32): boolean { return valueIn(r, field, 0) === NO_FIELD }
+export function emperor_get_bool(r: emperor_row, field: u32): boolean {
+  const f = valueIn(r, field, BOOL)
+  return f !== NO_FIELD && getBool(r.table!.t!.layout!, r.got!, 0, f)
+}
+export function emperor_get_i32(r: emperor_row, field: u32): i32 {
+  const f = valueIn(r, field, I32)
+  return f === NO_FIELD ? 0 : getI32(r.table!.t!.layout!, r.got!, 0, f)
+}
+export function emperor_get_i64(r: emperor_row, field: u32): i64 {
+  const f = valueIn(r, field, I64)
+  return f === NO_FIELD ? 0n : getI64(r.table!.t!.layout!, r.got!, 0, f)
+}
+export function emperor_get_text(r: emperor_row, field: u32, out: Uint8Array): i32 {
+  const f = valueIn(r, field, TEXT)
+  if (f === NO_FIELD) return -1
+  const t = r.table!, l = t.t!.layout!, got = r.got!, n = textLength(l, got, 0, f)
+  if (n > out.length) return n
+  if (!isOutside(l, got, 0, f)) {
+    const from = textStart(l, got, 0, f)
+    out.set(got.subarray(from, from + n))
+    return n
+  }
+  // The row may have changed since: then this text has gone, or another one is in its place.
+  using id = alloc(u8, 9)
+  id[keyI64(id, 0, r.id)] = f
+  const e = t.db!.e!, at = find(e, t.t!.outside, id, 9)
+  return at === 0 || valueSize(e.mem!, at) !== n || !readValue(e, at, out) ? -1 : n
+}
+
+// Queries
+
+export function emperor_query_new(t: emperor_table, index: Uint8Array): emperor_query {
+  const q = new emperor_query()
+  q.table = t
+  q.c = newCursor()
+  q.key = alloc(u8, MAX_KEY + 9 * 256 + 8)
+  q.last = alloc(u8, MAX_KEY)
+  q.status = t.status
+  if (t.status === OK && index.length > 0) q.status = findIndex(q, index)
+  return q
+}
+/** The index that has the fields in this text. */
+function findIndex(q: emperor_query, text: Uint8Array): i32 {
+  const t = q.table!.t!, d = q.table!.d!, was = d.text!, at = d.at
+  using x = alloc(u8, 512)
+  d.text = text
+  d.at = 0
+  const n = takeParts(d, x, 0), whole = d.at === text.length
+  d.text = was
+  d.at = at
+  if (n === 0 || !whole) return BAD_ARGUMENT
+  for (let i: u32 = 0; i < t.indexCount; i++) {
+    const from = t.indexes![4 * i + 2]
+    if (t.indexes![4 * i + 3] - from !== n) continue
+    let same = true
+    for (let p: u32 = 0; p < n; p++) if (t.parts![2 * (from + p)] !== d.place![x[2 * p]] || t.parts![2 * (from + p) + 1] !== x[2 * p + 1]) same = false
+    if (!same) continue
+    q.index = i
+    return indexIsReady(t, i) ? OK : MORE
+  }
+  return BAD_ARGUMENT
+}
+export function emperor_query_clear(q: emperor_query): void {
+  q.part = 0
+  q.keyEnd = 0
+  q.equal = 0
+  q.lastEnd = 0
+  q.started = false
+  q.ranged = false
+  if (q.status === NOT_FOUND) q.status = OK
+}
+/** Adds the next field to the key: a null, a number, or a text. */
+function addPart(q: emperor_query, kind: u32, v: i64, text: Uint8Array): i32 {
+  if (q.status !== OK) return q.status
+  if (q.started || q.ranged) return BAD_ARGUMENT
+  const t = q.table!.t!, k = q.key!, from = q.keyEnd
+  let at = from
+  if (q.index < 0) {
+    if (q.part !== 0 || kind !== I64) return BAD_ARGUMENT
+    at = keyI64(k, at, v)
+  } else {
+    const x: u32 = 4 * q.index, p: u32 = t.indexes![x + 2] + q.part
+    if (p >= t.indexes![x + 3]) return BAD_ARGUMENT
+    const f: u32 = t.parts![2 * p]
+    if (kind === 0 ? t.optional![f] === 0 : t.kinds![f] !== kind) return BAD_ARGUMENT
+    if (kind === 0) at = keyNull(k, at)
+    else {
+      if (t.optional![f] === 1) at = keyThere(k, at)
+      if (kind === BOOL) at = keyBool(k, at, v !== 0n)
+      else if (kind === I32) at = keyI32(k, at, Number(v))
+      else if (kind === I64) at = keyI64(k, at, v)
+      else at = keyText(k, at, text, text.length)
+      if (at === 0 || at > MAX_KEY) { // no row has such a long one
+        q.status = NOT_FOUND
+        return OK
+      }
+    }
+    if (t.parts![2 * p + 1] === 1) turnRound(k, from, at)
+  }
+  q.part++
+  q.keyEnd = at
+  q.equal = at
+  return OK
+}
+export function emperor_where_null(q: emperor_query): i32 { return addPart(q, 0, 0n, q.key!) }
+export function emperor_where_bool(q: emperor_query, v: boolean): i32 { return addPart(q, BOOL, v ? 1n : 0n, q.key!) }
+export function emperor_where_i32(q: emperor_query, v: i32): i32 { return addPart(q, I32, BigInt(v), q.key!) }
+export function emperor_where_i64(q: emperor_query, v: i64): i32 { return addPart(q, I64, v, q.key!) }
+export function emperor_where_text(q: emperor_query, v: Uint8Array): i32 { return addPart(q, TEXT, 0n, v) }
+/** The last value is where the rows start, not what they all have. */
+export function emperor_where_from(q: emperor_query): i32 {
+  if (q.status !== OK) return q.status === NOT_FOUND ? OK : q.status
+  if (q.part === 0 || q.ranged || q.started) return BAD_ARGUMENT
+  // The bytes before the last field: it is written again to see how long it is.
+  q.ranged = true
+  q.equal = beforeLast(q)
+  return OK
+}
+function beforeLast(q: emperor_query): u32 {
+  if (q.index < 0) return 0
+  const t = q.table!.t!, k = q.key!, first: u32 = t.indexes![4 * q.index + 2]
+  let at: u32 = 0
+  for (let p: u32 = first; p < first + q.part - 1; p++) {
+    const f: u32 = t.parts![2 * p], kind: u32 = t.kinds![f], turn: u32 = t.parts![2 * p + 1] === 1 ? 255 : 0
+    if (t.optional![f] === 1 && (k[at++] ^ turn) === 0) continue
+    if (kind === BOOL) at++
+    else if (kind === I32) at += 4
+    else if (kind === I64) at += 8
+    else {
+      while ((k[at] ^ turn) !== 0 || (k[at + 1] ^ turn) !== 0) at++ // a 0 in the text is 0 255
+      at += 2
+    }
+  }
+  return at
+}
+export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
+  if (q.status !== OK) return q.status
+  if (r.table !== q.table) return BAD_ARGUMENT
+  const t = q.table!.t!, e = q.table!.db!.e!, tree: u32 = q.index < 0 ? t.tree : t.indexes![4 * q.index]
+  if (e.status !== OK) return e.status
+  if (!q.started) {
+    q.last!.set(q.key!.subarray(0, q.keyEnd))
+    q.lastEnd = q.keyEnd
+  }
+  const at = step(e, q.c!, tree, q.last!, q.lastEnd, q.started)
+  q.started = true
+  if (at === 0 || !startsWith(e, at, q.key!, q.equal)) {
+    emperor_row_clear(r)
+    q.status = e.status === OK ? NOT_FOUND : e.status
+    return q.status
+  }
+  q.lastEnd = r16(e.mem!, at)
+  q.last!.set(e.mem!.subarray(at + 4, at + 4 + q.lastEnd))
+  return load(r, entryId(e, at))
+}
+export function emperor_query_free(q: emperor_query): void {
+  freeCursor(q.c!)
+  free(q.key!)
+  free(q.last!)
+  free(q)
+}

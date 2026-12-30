@@ -2,14 +2,14 @@
 // The tables that the database knows. Tree 0 has the definition of each: a table is opened by its name, and what the
 // program says about it must fit to what is there. A field can be added at the end, and an index can be added or
 // left out; `tidyTable` does the work of that in steps. FORMATS.md has the layout.
-import { alloc, free, type i32, type i64, type u32, u8 } from "@perryts/native"
+import { alloc, free, type i32, type i64, u32, u8 } from "@perryts/native"
 import { r16, r32, r64, w16, w32, w64 } from "./bytes.ts"
 import { freeCursor, newCursor, next, seek } from "./cursor.ts"
 import { BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, MORE, NO_PAGE, NOT_FOUND, OK, OTHER_TABLE, TOO_LARGE } from "./engine.ts"
 import { idAt, keyI64 } from "./key.ts"
 import { readValue, valueSize } from "./long.ts"
 import { TREES } from "./page.ts"
-import { I64, Layout, newLayout, TEXT } from "./row.ts"
+import { BOOL, I32, I64, Layout, newLayout, TEXT } from "./row.ts"
 import { begin, del, end, put, undo } from "./store.ts"
 import { addIndex, anyNull, bringIn, copyRow, entryId, findEntry, freeTable, giveUp, indexKey, keepsIndexed, newTable, rewriteRow, Table } from "./table.ts"
 import { find } from "./tree.ts"
@@ -17,29 +17,55 @@ import { find } from "./tree.ts"
 const CATALOG = 0 // the tree of the definitions
 const TABLE = 1 // the first byte of a key: then the name of the table
 const PROGRESS = 2 // then the number of a tree: the lowest id that this index does not have yet
+const BUCKET = 3 // then the name of a bucket: its tree
 const VERSION = 1
 const HEAD = 16
 const MOST_FIELDS = 256
 const MOST_INDEXES = 32
-const ROOM = 1 << 17 // bytes of the longest definition
+export const ROOM = 1 << 17 // bytes of the longest definition
 const READY = 0
 const BUILDING = 1
 const GOING = 2 // nobody uses it, and its entries are taken out
 const LOWEST: i64 = -0x8000000000000000n
 const HIGHEST: i64 = 0x7fffffffffffffffn
 
-// A field in a definition: kind, 1 when it may be null, length of the name, name.
-function fieldSize(b: Uint8Array, at: u32): u32 { return 3 + b[at + 2] }
+// A field in a definition: kind, NULLABLE, DROPPED or WITH_VALUE, length of the name, name; with a value its length and its bytes.
+const NULLABLE = 1
+export const DROPPED = 3 // it may be null too, and has no name
+const WITH_VALUE = 4 // rows that are older than the field have this value
+const MOST_VALUES = 1024 // bytes of all values: COPY_ROOM has room for them
+export function fieldSize(b: Uint8Array, at: u32): u32 {
+  const n: u32 = 3 + b[at + 2]
+  return b[at + 1] === WITH_VALUE ? n + 1 + b[at + n] : n
+}
+/** Whether the record of a field at `at` is whole and makes sense in a program's description. */
+function isField(b: Uint8Array, at: u32): boolean {
+  if (at + 3 > b.length) return false
+  const kind = b[at], how = b[at + 1], n: u32 = at + 3 + b[at + 2]
+  if (n > b.length || kind === 0 || kind > TEXT || (how > NULLABLE && how !== WITH_VALUE)) return false
+  if (how !== WITH_VALUE) return true
+  if (n + 1 > b.length || n + 1 + b[n] > b.length) return false
+  if (kind === BOOL) return b[n] === 1 && b[n + 1] < 2
+  return kind === TEXT || b[n] === (kind === I32 ? 4 : 8)
+}
+/** Whether two records say the same about a field. The value does not count: it was only for the start. */
+function isSameField(a: Uint8Array, i: u32, b: Uint8Array, j: u32): boolean {
+  return a[i] === b[j] && a[i + 2] === b[j + 2] && (a[i + 1] === NULLABLE) === (b[j + 1] === NULLABLE) && same(a, i + 3, b, j + 3, a[i + 2])
+}
 // An index: tree (4), state, 1 when unique, number of its fields, length of the name; for each field its number and 1
 // when it goes down; name. What a program says has 0 as tree and state.
 function indexSize(b: Uint8Array, at: u32): u32 { return 8 + 2 * b[at + 6] + b[at + 7] }
+/** Whether two records are for the same index: its fields and whether it is unique decide, not its name. */
+function isSameIndex(a: Uint8Array, i: u32, b: Uint8Array, j: u32): boolean {
+  return a[i + 5] === b[j + 5] && a[i + 6] === b[j + 6] && same(a, i + 8, b, j + 8, 2 * a[i + 6])
+}
 
 function same(a: Uint8Array, i: u32, b: Uint8Array, j: u32, n: u32): boolean {
   for (let k: u32 = 0; k < n; k++) if (a[i + k] !== b[j + k]) return false
   return true
 }
 /** Where the fields of a definition start, behind the number of fields of each version. */
-function fieldsAt(d: Uint8Array): u32 { return HEAD + 2 * r16(d, 12) }
+export function fieldsAt(d: Uint8Array): u32 { return HEAD + 2 * r16(d, 12) }
 function indexesAt(d: Uint8Array): u32 {
   let at: u32 = fieldsAt(d)
   for (let f: u32 = 0; f < r16(d, 2); f++) at += fieldSize(d, at)
@@ -49,13 +75,13 @@ function indexesAt(d: Uint8Array): u32 {
 /** Whether a program's description makes sense: whole records, an id, kinds that there are, indexes on fields that there are. */
 function isDescription(f: Uint8Array, fields: u32, x: Uint8Array, indexes: u32): boolean {
   if (fields === 0 || fields > MOST_FIELDS || indexes > MOST_INDEXES) return false
-  let at: u32 = 0
+  let at: u32 = 0, values: u32 = 0
   for (let i: u32 = 0; i < fields; i++) {
-    if (at + 3 > f.length || at + fieldSize(f, at) > f.length) return false
-    if (f[at] === 0 || f[at] > TEXT || f[at + 1] > 1 || (i === 0 && (f[at] !== I64 || f[at + 1] !== 0))) return false
+    if (!isField(f, at) || (i === 0 && (f[at] !== I64 || f[at + 1] !== 0))) return false
+    if (f[at + 1] === WITH_VALUE) values += f[at + 3 + f[at + 2]]
     at += fieldSize(f, at)
   }
-  if (at !== f.length) return false
+  if (at !== f.length || values > MOST_VALUES) return false
   at = 0
   let parts: u32 = 0
   for (let i: u32 = 0; i < indexes; i++) {
@@ -100,6 +126,9 @@ function markUsed(e: Engine, used: Uint8Array): boolean {
       x += indexSize(d, x)
     }
   }
+  k[0] = BUCKET
+  seek(e, c, CATALOG, k, 1)
+  for (let at = next(e, c); ok && at !== 0 && e.mem![at + 4] === BUCKET; at = next(e, c)) used[r32(e.mem!, at + 4 + r16(e.mem!, at))] = 1
   freeCursor(c)
   return ok && e.status === OK
 }
@@ -109,6 +138,28 @@ function freeTree(used: Uint8Array): u32 {
     return t
   }
   return 0
+}
+
+/**
+ * The tree of the bucket with this name, for `put`, `del`, `find` and cursors with keys and values of the program's own. It is
+ * made when it is not there. 0 when that is not possible: `e.status` is OK then if the name is wrong, a transaction is open or
+ * there are too many trees.
+ */
+export function openBucket(e: Engine, name: Uint8Array): u32 {
+  if (e.status !== OK || name.length === 0 || name.length > 255) return 0
+  using key = alloc(u8, name.length + 1)
+  key[0] = BUCKET
+  key.set(name, 1)
+  const at = find(e, CATALOG, key, key.length)
+  if (at !== 0) return r32(e.mem!, at + 4 + key.length)
+  if (e.inside || e.status !== OK) return 0
+  using used = alloc(u8, TREES)
+  using v = alloc(u8, 4)
+  if (!markUsed(e, used)) return 0
+  const tree = freeTree(used)
+  if (tree === 0) return 0
+  w32(v, 0, tree)
+  return put(e, CATALOG, key, key.length, v, 4, 0n) === OK ? tree : 0
 }
 
 function refusedTable(status: i32): Table {
@@ -148,28 +199,41 @@ export function openTable(e: Engine, name: Uint8Array, fields: Uint8Array, field
   }
   if (!markUsed(e, used)) return refusedTable(e.status === OK ? DAMAGED : e.status)
 
-  // The fields that are there must be the first ones, and those behind them may be null.
-  if (fieldCount < oldFields) return refusedTable(OTHER_TABLE)
-  let a: u32 = fieldsAt(old), f: u32 = 0
-  for (let i: u32 = 0; i < fieldCount; i++) {
-    const n = fieldSize(fields, f)
-    if (i < oldFields) {
-      if (fieldSize(old, a) !== n || !same(old, a, fields, f, n)) return refusedTable(OTHER_TABLE)
-      a += n
-    } else if (at !== 0 && fields[f + 1] === 0) return refusedTable(OTHER_TABLE)
-    f += n
-  }
+  // The fields that are there, without the dropped ones, must be the first ones. Those behind them may be null or have a value.
   now[0] = VERSION
-  w16(now, 2, fieldCount)
   w32(now, 4, at === 0 ? freeTree(used) : r32(old, 4))
   w32(now, 8, at === 0 ? freeTree(used) : r32(old, 8))
   now.set(old.subarray(HEAD, HEAD + 2 * versions), HEAD)
-  if (fieldCount !== oldFields) {
-    w16(now, HEAD + 2 * versions, fieldCount)
+  using here = alloc(u8, MOST_FIELDS) // field of the program -> its number in the table
+  const start: u32 = fieldsAt(old)
+  let a: u32 = start, f: u32 = 0, given: u32 = 0, values: u32 = 0
+  for (let i: u32 = 0; i < oldFields; i++) {
+    if (old[a + 1] !== DROPPED) {
+      if (given === fieldCount || !isSameField(old, a, fields, f)) return refusedTable(OTHER_TABLE)
+      here[given++] = i
+      f += fieldSize(fields, f)
+    }
+    if (old[a + 1] === WITH_VALUE) values += old[a + 3 + old[a + 2]]
+    a += fieldSize(old, a)
+  }
+  const total: u32 = oldFields + fieldCount - given
+  if (total > MOST_FIELDS) return refusedTable(TOO_LARGE)
+  if (total !== oldFields) {
+    w16(now, HEAD + 2 * versions, total)
     versions++
   }
+  w16(now, 2, total)
   w16(now, 12, versions)
-  now.set(fields, fieldsAt(now))
+  const own = fieldsAt(now)
+  now.set(old.subarray(start, a), own)
+  now.set(fields.subarray(f), own + a - start)
+  for (let i = oldFields; i < total; i++) {
+    if (at !== 0 && fields[f + 1] === 0) return refusedTable(OTHER_TABLE)
+    if (fields[f + 1] === WITH_VALUE) values += fields[f + 3 + fields[f + 2]]
+    here[given++] = i
+    f += fieldSize(fields, f)
+  }
+  if (values > MOST_VALUES) return refusedTable(TOO_LARGE)
 
   // First the indexes that the program wants, in its order: they always fit into ROOM. Then those that go.
   const first: u32 = indexesAt(old), count: u32 = old[1], empty = at === 0 || e.rows![r32(old, 4)] === 0n
@@ -178,9 +242,10 @@ export function openTable(e: Engine, name: Uint8Array, fields: Uint8Array, field
   for (let i: u32 = 0; i < indexCount; i++) {
     const n = indexSize(indexes, x)
     now.set(indexes.subarray(x, x + n), to)
+    for (let p: u32 = 0; p < indexes[x + 6]; p++) now[to + 8 + 2 * p] = here[indexes[x + 8 + 2 * p]]
     let o: u32 = first, found = false
     for (let j: u32 = 0; j < count && !found; j++) {
-      if (old[o + 4] !== GOING && indexSize(old, o) === n && same(old, o + 5, indexes, x + 5, n - 5)) {
+      if (old[o + 4] !== GOING && kept[j] === 0 && isSameIndex(old, o, now, to)) {
         found = true
         kept[j] = 1
         now.set(old.subarray(o, o + 5), to)
@@ -214,20 +279,132 @@ export function openTable(e: Engine, name: Uint8Array, fields: Uint8Array, field
     const status = put(e, CATALOG, key, kn, now, to, 0n)
     if (status !== OK) return refusedTable(status)
   }
-  return tableOf(e, key, now, to, indexCount)
+  const t = tableOf(e, key, now, to, indexCount)
+  t.fields = alloc(u8, fieldCount)
+  t.fields!.set(here.subarray(0, fieldCount))
+  return t
+}
+/** The number that field `i` of the program has in the rows of the table. They are the same as long as none was dropped. */
+export function fieldOf(t: Table, i: u32): u32 { return t.fields === null ? i : t.fields![i] }
+/** How many fields a row has, with the dropped ones: a Writer puts null for these. */
+export function fieldCount(t: Table): u32 { return t.layout!.count }
+
+/** Reads the definition of a table into `d`; `size` 0 when it is not there or after an error. */
+export function readDefinition(e: Engine, key: Uint8Array, d: Uint8Array): u32 {
+  const at = find(e, CATALOG, key, key.length)
+  if (at === 0 || e.status !== OK) return 0
+  const size = valueSize(e.mem!, at)
+  if (size > ROOM || !readValue(e, at, d) || d[0] !== VERSION) {
+    if (e.status === OK) e.status = DAMAGED
+    return 0
+  }
+  return size
+}
+/** The tree with the rows of the table that has this name; 0 when it is not there. */
+export function treeOfTable(e: Engine, name: Uint8Array): u32 {
+  if (e.status !== OK || name.length === 0 || name.length > 255) return 0
+  using key = alloc(u8, name.length + 1)
+  using d = alloc(u8, ROOM)
+  key[0] = TABLE
+  key.set(name, 1)
+  return readDefinition(e, key, d) === 0 ? 0 : r32(d, 4)
+}
+/** Where the field with this name is in a definition; 0 when it is not there. */
+export function fieldNamed(d: Uint8Array, name: Uint8Array): u32 {
+  let at: u32 = fieldsAt(d)
+  for (let f: u32 = 0; f < r16(d, 2); f++) {
+    if (d[at + 1] !== DROPPED && d[at + 2] === name.length && same(d, at + 3, name, 0, name.length)) return at
+    at += fieldSize(d, at)
+  }
+  return 0
+}
+
+/**
+ * Gives a field another name; its values and indexes stay. NOT_FOUND when the table or the field is not there, EXISTS when
+ * another one has the name. Not while the table is open, and not inside a transaction. It lasts once `commit` has returned OK.
+ */
+export function renameField(e: Engine, table: Uint8Array, from: Uint8Array, to: Uint8Array): i32 {
+  if (e.status !== OK) return e.status
+  if (e.inside || table.length === 0 || table.length > 255 || to.length === 0 || to.length > 255) return BAD_ARGUMENT
+  using key = alloc(u8, table.length + 1)
+  using d = alloc(u8, ROOM + 256)
+  key[0] = TABLE
+  key.set(table, 1)
+  const size = readDefinition(e, key, d)
+  if (size === 0) return e.status === OK ? NOT_FOUND : e.status
+  const at = fieldNamed(d, from)
+  if (at === 0) return NOT_FOUND
+  const other = fieldNamed(d, to)
+  if (other === at) return OK
+  if (other !== 0) return EXISTS
+  const now: u32 = size - from.length + to.length
+  if (now > ROOM) return TOO_LARGE
+  d.copyWithin(at + 3 + to.length, at + 3 + from.length, size)
+  d[at + 2] = to.length
+  d.set(to, at + 3)
+  return put(e, CATALOG, key, key.length, d, now, 0n)
+}
+
+/**
+ * Takes a field out of a table, and with it the indexes it is in. Rows keep what they have in it until they change, but nobody
+ * sees it, and its name is free. NOT_FOUND when the table or the field is not there. The id cannot go. As for `renameField`.
+ */
+export function dropField(e: Engine, table: Uint8Array, name: Uint8Array): i32 {
+  if (e.status !== OK) return e.status
+  if (e.inside || table.length === 0 || table.length > 255) return BAD_ARGUMENT
+  using key = alloc(u8, table.length + 1)
+  using d = alloc(u8, ROOM)
+  key[0] = TABLE
+  key.set(table, 1)
+  const size = readDefinition(e, key, d)
+  if (size === 0) return e.status === OK ? NOT_FOUND : e.status
+  const at = fieldNamed(d, name)
+  if (at === 0) return NOT_FOUND
+  if (at === fieldsAt(d)) return BAD_ARGUMENT
+  let number: u32 = 0
+  for (let x: u32 = fieldsAt(d); x !== at; x += fieldSize(d, x)) number++
+  let x: u32 = indexesAt(d)
+  for (let i: u32 = 0; i < d[1]; i++) {
+    for (let p: u32 = 0; p < d[x + 6]; p++) if (d[x + 8 + 2 * p] === number) d[x + 4] = GOING
+    x += indexSize(d, x)
+  }
+  const n = fieldSize(d, at)
+  d[at + 1] = DROPPED
+  d[at + 2] = 0
+  d.copyWithin(at + 3, at + n, size)
+  return put(e, CATALOG, key, key.length, d, size - n + 3, 0n)
+}
+
+/** Copies the values that fields have for older rows into the layout. */
+function keepValues(l: Layout, d: Uint8Array, size: u32): void {
+  l.values = alloc(u8, size)
+  l.valueAt = alloc(u32, l.count)
+  let at: u32 = fieldsAt(d), to: u32 = 0
+  for (let f: u32 = 0; f < l.count; f++) {
+    const next: u32 = at + fieldSize(d, at)
+    if (d[at + 1] === WITH_VALUE) {
+      const from: u32 = at + 3 + d[at + 2]
+      l.values!.set(d.subarray(from, next), to)
+      l.valueAt![f] = to + 1
+      to += next - from
+    }
+    at = next
+  }
 }
 
 function tableOf(e: Engine, key: Uint8Array, d: Uint8Array, size: u32, indexCount: u32): Table {
   const fields = r16(d, 2), versions = r16(d, 12)
   using kinds = alloc(u8, fields)
   using optional = alloc(u8, fields)
-  let at: u32 = fieldsAt(d)
+  let at: u32 = fieldsAt(d), values: u32 = 0
   for (let f: u32 = 0; f < fields; f++) {
     kinds[f] = d[at]
-    optional[f] = d[at + 1]
+    optional[f] = d[at + 1] & 1
+    if (d[at + 1] === WITH_VALUE) values += 1 + d[at + 3 + d[at + 2]]
     at += fieldSize(d, at)
   }
   const t = newTable(versions, kinds, optional, r32(d, 4), r32(d, 8))
+  if (values !== 0) keepValues(t.layout!, d, values)
   let layout = t.layout!
   for (let v: u32 = versions - 1; v > 0; v--) {
     const then = newLayout(v, kinds.subarray(0, r16(d, HEAD + 2 * (v - 1))))

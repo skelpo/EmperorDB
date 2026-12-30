@@ -6,6 +6,7 @@ import { close, creat, F_FULLFSYNC, fcntl, fdatasync, ftruncate, O_RDONLY, O_RDW
 declare const __platform__: number // of Perry: 0 is macOS, 4 is Linux
 declare function lseek(fd: i32, at: i64, from: i32): i64
 declare function flock(fd: i32, how: i32): i32
+declare function mkdir(path: Uint8Array, mode: u32): i32
 
 /** Opens a file for reading and writing; -1 if that fails. A path ends with a 0 byte. */
 export function diskOpen(path: Uint8Array): i32 {
@@ -27,6 +28,9 @@ export function diskCreate(path: Uint8Array): i32 {
   if (fd < 0 || close(fd) !== 0) return -1
   return diskOpen(path)
 }
+
+/** Makes a folder, if it is not there. Whether that worked shows when a file is made in it. */
+export function diskMakeFolder(path: Uint8Array): void { mkdir(path, 0o755) }
 
 /** Leaves nothing in a file. */
 export function diskEmpty(fd: i32): boolean { return ftruncate(fd, 0n) === 0 }

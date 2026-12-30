@@ -21,6 +21,8 @@ export class Layout {
   texts: Uint8Array | null = null // field -> 1 for a text
   kinds: Uint8Array | null = null
   fixed: u32 = 0 // where the texts start
+  values: Uint8Array | null = null // what fields have in rows that are older than them, if that is not null
+  valueAt: Uint32Array | null = null // field -> 1 more than where its value starts there: its length, then its bytes
 }
 
 export function newLayout(version: u32, kinds: Uint8Array): Layout {
@@ -52,8 +54,15 @@ export function freeLayout(l: Layout): void {
   free(l.before!)
   free(l.texts!)
   free(l.kinds!)
+  if (l.values !== null) {
+    free(l.values!)
+    free(l.valueAt!)
+  }
   free(l)
 }
+
+/** Where the value of a field for older rows starts in `values`, behind its length; 0 when it is null. */
+export function valueOf(l: Layout, f: u32): u32 { return l.values === null ? 0 : l.valueAt![f] }
 
 /** The layout of a row's version, null when the table never had it. */
 export function layoutOf(l: Layout, version: u32): Layout | null {
@@ -127,11 +136,12 @@ export function isOutside(l: Layout, b: Uint8Array, r: u32, f: u32): boolean { r
 
 /**
  * Writes the row of an older version, `n` bytes at `r`, to `out` as today's version has it, and returns how many bytes that are.
- * Today's version has the fields of the older one first; those behind them become null. The row can grow by 8 bytes for each
- * of them and 1 for each eight.
+ * Today's version has the fields of the older one first; those behind them get their value, or become null. The row can grow by 8 bytes for each
+ * of them, 1 for each eight, and the values of texts.
  */
 export function upgradeRow(from: Layout, to: Layout, b: Uint8Array, r: u32, n: u32, out: Uint8Array): u32 {
-  const more: u32 = to.fixed - from.fixed, size: u32 = n + more
+  const more: u32 = to.fixed - from.fixed
+  let size: u32 = n + more
   out.fill(0, 0, to.fixed)
   w16(out, 0, to.version)
   out.set(b.subarray(r + 4, r + 12), 4)
@@ -144,8 +154,15 @@ export function upgradeRow(from: Layout, to: Layout, b: Uint8Array, r: u32, n: u
       if (to.texts![f] === 1) w32(out, at, r32(out, at) + more) // the bit of a text outside stays
       continue
     }
-    const i: u32 = HEADER + (f >>> 3)
-    out[i] = out[i] | (1 << (f & 7))
+    const value = valueOf(to, f)
+    if (value === 0) {
+      const i: u32 = HEADER + (f >>> 3)
+      out[i] = out[i] | (1 << (f & 7))
+    } else {
+      const v = to.values!, length: u32 = v[value - 1]
+      out.set(v.subarray(value, value + length), to.texts![f] === 1 ? size : at)
+      if (to.texts![f] === 1) size += length
+    }
     if (to.texts![f] === 1) w32(out, at, size)
   }
   return size

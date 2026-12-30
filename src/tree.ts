@@ -208,7 +208,7 @@ function plant(e: Engine, t: u32): boolean {
 /** Puts a key, or replaces its value. The arguments are valid and `seq` is the number of this change. `freeOld` comes after it. */
 export function insert(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
   if (vn <= MAX_INLINE) return putCell(e, t, k, kn, v, vn)
-  return writeLong(e, v, vn) ? putCell(e, t, k, kn, e.long!, LONG + longCell(vn)) : e.status
+  return writeLong(e, v, vn) ? putCell(e, t, k, kn, e.longOne!, LONG + longCell(vn)) : e.status
 }
 
 /** The same with what the cell gets: a value, or with LONG in `vn` where it is. */

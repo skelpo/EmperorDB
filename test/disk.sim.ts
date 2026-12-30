@@ -72,6 +72,8 @@ function random(n: u32): u32 {
   return x % n
 }
 
+export function diskMakeFolder(path: Uint8Array): void { /* it is there */ }
+
 /** An empty disk. */
 export function simReset(seed: u32): void {
   if (disk === null) {

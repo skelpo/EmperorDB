@@ -13,15 +13,16 @@ const clean: Plant[] = [...new Set(chosen.map(p => p[0]))].map(test => [test, "s
 const wanted = [...clean, ...chosen]
 let missed = 0, next = 0, endless = 0
 const limit = new Map<string, number>() // ten times what a test needs without a mistake
-const ARGS: Record<string, string[]> = { crash: ["1", "24"], backup: ["1", "24"], tree: ["1", "12", "3000"], tables: ["1", "4"], catalog: ["1", "12"], steps: ["1", "6", "97"], "long-sim": ["d", "3", "15", "3000", "90", "512"] }
+const ARGS: Record<string, string[]> = { crash: ["1", "24"], backup: ["1", "24"], tree: ["1", "12", "3000"], tables: ["1", "4"], catalog: ["1", "12"], alter: ["1", "4"], lib: ["1", "6"], steps: ["1", "6", "97"], "long-sim": ["d", "3", "15", "3000", "90", "512"] }
 
 function run(i: number): Promise<void> {
   const [test, file, from, to] = wanted[i], dir = join(root, String(i))
   cpSync("src", join(dir, "src"), { recursive: true })
   cpSync("test", join(dir, "test"), { recursive: true })
+  cpSync("lib", join(dir, "lib"), { recursive: true })
   cpSync("package.json", join(dir, "package.json"))
   symlinkSync(resolve("node_modules"), join(dir, "node_modules"))
-  const onDisk = test === "crash" || test === "damage" || test === "transactions" || test === "tables" || test === "shared" || test === "errors" || test === "catalog" || test === "steps" || test === "long-sim" || test === "backup"
+  const onDisk = test === "crash" || test === "damage" || test === "transactions" || test === "tables" || test === "shared" || test === "errors" || test === "catalog" || test === "alter" || test === "lib" || test === "steps" || test === "long-sim" || test === "backup"
   if (onDisk) for (const f of ["disk", "sync"]) cpSync(`test/${f}.sim.ts`, join(dir, `src/${f}.ts`))
   const text = readFileSync(file, "utf8")
   if (text.split(from).length !== 2) throw new Error(`${file} has not exactly one: ${from}`)

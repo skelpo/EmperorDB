@@ -80,7 +80,7 @@ export class Engine {
   upper: Uint8Array | null = null // key that a split sends to the parent
   lower: Uint8Array | null = null // the one before it
   child: Uint8Array | null = null // 4 bytes: the page number beside that key
-  long: Uint8Array | null = null // what the cell of a long value gets
+  longOne: Uint8Array | null = null // what the cell of a long value gets
   old: Uint32Array | null = null // first and last page and two pieces of each long value that this record replaced or removed
   oldCount: u32 = 0
   oldPages: u32 = 0 // at most so many pages change when they are freed
@@ -161,7 +161,7 @@ export function newEngine(frames: u32): Engine {
   e.upper = alloc(u8, 1024)
   e.lower = alloc(u8, 1024)
   e.child = alloc(u8, 4)
-  e.long = alloc(u8, LONG_CELL + 8)
+  e.longOne = alloc(u8, LONG_CELL + 8)
   e.old = alloc(u32, 4 * MOST_OLD)
   e.withRoom = alloc(u32, 3)
   e.group = alloc(u8, GROUP_ROOM)
@@ -189,7 +189,7 @@ export function freeEngine(e: Engine): void {
   if (e.upper !== null) free(e.upper)
   if (e.lower !== null) free(e.lower)
   if (e.child !== null) free(e.child)
-  if (e.long !== null) free(e.long)
+  if (e.longOne !== null) free(e.longOne)
   if (e.old !== null) free(e.old)
   if (e.withRoom !== null) free(e.withRoom)
   if (e.group !== null) free(e.group)

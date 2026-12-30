@@ -96,7 +96,7 @@ Field 0 of a row is its id, an i64. A table has one tree for its rows, one for i
 
 In a unique index no two rows have the same fields, except when one of them is null.
 
-A row can have an older version than the table. Then it has the first fields only, as many as that version has, and the others are null.
+A row can have an older version than the table. Then it has the first fields only, as many as that version has. The others have the value that the catalog has for them, or are null.
 
 ## The catalog
 Tree 0. A key that starts with 1 has the name of a table behind it, 1 to 255 bytes. The value is its definition:
@@ -111,10 +111,16 @@ Tree 0. A key that starts with 1 has the name of a table behind it, 1 to 255 byt
 | 12-13 | the version of the table |
 | 14-15 | 0 |
 | 16- | for each version, the first one first: how many fields it has (2) |
-| then | for each field: kind (1 bool, 2 i32, 3 i64, 4 text), 1 when it may be null, length of the name (1), name |
+| then | for each field: kind (1 bool, 2 i32, 3 i64, 4 text), how (1), length of the name (1), name, and when how is 4 the length of its value (1) and the value |
 | then | for each index: tree (4), state (1), 1 when it is unique, number of its fields (1), length of the name (1), then for each field its number and 1 when it sorts down, then the name |
 
+How a field is: 0 it has a value in every row, 1 it may be null, 3 it was dropped, 4 it has a value in every row, and those that are older than the field have the one that is given here. A value is as in a row: bool 1 byte, i32 4, i64 8, or the bytes of a text. A dropped field has no name. It keeps its number and its place in the rows, where it may be null; what a row still has in it goes with the next change of that row.
+
+Two definitions of an index are for the same one when the fields and whether it is unique are the same. The name has no meaning.
+
 The state of an index is 0 when it has all rows, 1 while it is being built, and 2 when nobody uses it any more and its entries are taken out. While it is being built it has the rows whose id is below a certain one. That id is in the catalog too, as a key of fields has it: the key is 2, then the tree of the index (4). Without it the index has no rows yet.
+
+A key that starts with 3 has the name of a bucket behind it, 1 to 255 bytes. The value is its tree (4), which has keys and values of the program.
 
 A definition has at most 131,072 bytes.
 

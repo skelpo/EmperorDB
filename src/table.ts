@@ -9,7 +9,7 @@ import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, NOT_FOUND, OK, TOO_LARGE } from 
 import { idAt, keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "./key.ts"
 import { readValue, valueSize } from "./long.ts"
 import { MAX_INLINE, MAX_KEY, MAX_VALUE, RECORD_HEADER } from "./record.ts"
-import { BOOL, freeLayout, freeWriter, getBool, getI32, getI64, I32, I64, isNull, isOutside, Layout, layoutOf, newLayout, newWriter, putNull, putOutside, putText, rowEnd, textLength, textStart, upgradeRow, Writer } from "./row.ts"
+import { BOOL, freeLayout, freeWriter, getBool, getI32, getI64, I32, I64, isNull, isOutside, Layout, layoutOf, newLayout, newWriter, putNull, putOutside, putText, rowEnd, textLength, textStart, upgradeRow, valueOf, Writer } from "./row.ts"
 import { begin, del, end, put } from "./store.ts"
 import { compare, find } from "./tree.ts"
 
@@ -36,6 +36,7 @@ export class Table {
   partCount: u32 = 0
   clash: u32 = 0
   status: i32 = OK // of `openTable`
+  fields: Uint8Array | null = null // of the program -> their numbers here: dropped ones lie between them
   building: Uint8Array | null = null // index -> 1 as long as it does not have all rows, 2 when it was given up
   from: BigInt64Array | null = null // then only those with an id below this one
   wide: Uint8Array | null = null // a row with texts brought in
@@ -83,6 +84,7 @@ export function newTable(version: u32, kinds: Uint8Array, optional: Uint8Array, 
 export function freeTable(t: Table): void {
   if (t.definition !== null) free(t.definition!)
   if (t.name !== null) free(t.name!)
+  if (t.fields !== null) free(t.fields!)
   if (t.layout === null) { // it could not be opened
     free(t)
     return
@@ -224,7 +226,13 @@ export function copyText(e: Engine, t: Table, id: i64, f: u32, out: Uint8Array):
     return false
   }
   const l = x!
-  if (f >= l.count || isNull(m, r, f)) return false
+  if (f >= l.count) { // the row is older than the field
+    const now = t.layout!, value = f < now.count ? valueOf(now, f) : 0
+    if (value === 0) return false
+    out.set(now.values!.subarray(value, value + now.values![value - 1]))
+    return true
+  }
+  if (isNull(m, r, f)) return false
   if (isOutside(l, m, r, f)) {
     const at = find(e, t.outside, t.id!, textKey(t.id!, id, f))
     return at !== 0 && readValue(e, at, out)

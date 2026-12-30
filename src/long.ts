@@ -137,9 +137,9 @@ function freePiece(e: Engine, piece: u32): boolean {
   return was !== allSlots(kind) || putIntoList(e, g, kind)
 }
 
-/** Writes a value to its pages, and to `e.long` what its cell gets. False after an error. */
+/** Writes a value to its pages, and to `e.longOne` what its cell gets. False after an error. */
 export function writeLong(e: Engine, v: Uint8Array, vn: u32): boolean {
-  const m = e.mem!, long = e.long!, pieces = piecesOf(vn)
+  const m = e.mem!, long = e.longOne!, pieces = piecesOf(vn)
   let last: u32 = 0, at: u32 = 0
   w32(long, 0, vn)
   w32(long, 4, NO_PAGE)
