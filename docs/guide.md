@@ -13,7 +13,7 @@ The examples in this guide are JavaScript. In other languages you call the C lib
 
 ### JavaScript: Node.js, Bun, Deno
 
-    npm install https://github.com/skelpo/EmperorDB/releases/download/v0.1.0/emperordb-0.1.0.tgz
+    npm install emperordb
 
 Then run your program like this:
 

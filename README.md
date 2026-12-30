@@ -14,7 +14,7 @@ For macOS 15 or later and for Linux with glibc 2.34 or later (Ubuntu 22.04, Debi
 
 For Node.js, Bun and Deno:
 
-    npm install https://github.com/skelpo/EmperorDB/releases/download/v0.1.0/emperordb-0.1.0.tgz
+    npm install emperordb
 
 For all other languages, download the C library from the [release page](https://github.com/skelpo/EmperorDB/releases). It is ready to use; you do not need a compiler for it.
 
