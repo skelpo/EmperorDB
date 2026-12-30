@@ -1,6 +1,6 @@
 #!/bin/bash
 # all.sh [long]: all tests as compiled programs, side by side: formats, tree, transactions, damage and crashes on the
-# simulated disk, both engines on real files, and real kills. `long` adds 20,000 kills and over 10,000 simulated crashes.
+# simulated disk, both engines on real files, and real kills. `long` adds 30,000 kills and over 10,000 simulated crashes.
 # With BLOOD, that compiler, the Blood twin takes part too.
 # PERRY is the compiler, DATA an empty folder for database files (a folder in memory is fine: a kill shows the same there).
 set -u
@@ -13,7 +13,7 @@ rust_tests() ( cd rust && cargo test --release 2>&1 | grep -E "^test |error|pani
 sim() ( cd out/sim && "../$1" "${@:2}" )
 all() { local p; for p in "$@"; do wait "$p" || bad=1; done; }
 blood() { blood/build.sh blood "$E/out/blood" > out/blood.log 2>&1 || { echo "NOT COMPILED blood"; head -30 out/blood.log; }; }
-P="blood formats rows tree store damage crash transactions tables shared errors catalog kill-child kill-slow kill-tables tables-slow"
+P="blood formats rows tree store damage crash transactions tables shared errors catalog kill-child kill-slow kill-tables tables-slow kill-catalog catalog-slow"
 for p in $P; do rm -f "out/$p"; done # an old program must not pass for a new one
 test/sim.sh out/sim; test/slow.sh out/slow; t=$SECONDS
 [ -n "${BLOOD:-}" ] && blood &
@@ -21,6 +21,7 @@ rust & compile . test/formats.ts formats & compile . test/rows.ts rows & compile
 compile out/sim test/damage.ts damage & compile out/sim test/transactions.ts transactions & compile out/sim test/tables.ts tables & compile out/sim test/shared.ts shared & compile out/sim test/crash.ts crash & wait
 compile . test/kill-child.ts kill-child & compile out/slow test/kill-child.ts kill-slow & rust_tests > out/rust.out & wait
 compile out/sim test/errors.ts errors & compile out/sim test/catalog.ts catalog & compile . test/kill-tables.ts kill-tables & compile out/slow test/kill-tables.ts tables-slow & wait
+compile . test/kill-catalog.ts kill-catalog & compile out/slow test/kill-catalog.ts catalog-slow & wait
 cat out/rust.out; grep -q "ok$" out/rust.out && ! grep -qE "FAILED|error" out/rust.out || bad=1
 echo "== compiled in $((SECONDS - t)) s"
 a=()
@@ -35,6 +36,8 @@ part kill node test/kill.ts out/kill-child "$DATA/kill" $n $((n > 200 ? 4 : 2)) 
 part kill-slow node test/kill.ts out/kill-slow "$DATA/slow" $n $((n > 200 ? 4 : 2)) & a+=($!)
 part kill-tables node test/kill.ts out/kill-tables "$DATA/rows" $n $((n > 200 ? 4 : 2)) & a+=($!)
 part tables-slow node test/kill.ts out/tables-slow "$DATA/rows-slow" $n $((n > 200 ? 4 : 2)) & a+=($!)
+part kill-catalog node test/kill.ts out/kill-catalog "$DATA/changes" $n $((n > 200 ? 4 : 2)) & a+=($!)
+part catalog-slow node test/kill.ts out/catalog-slow "$DATA/changes-slow" $n $((n > 200 ? 4 : 2)) & a+=($!)
 if [ "${1:-}" = long ]; then
   part crash3 sim crash 1000 420 & a+=($!); part crash4 sim crash 2000 420 & a+=($!); part tables2 sim tables 1000 600 & a+=($!); part catalog2 sim catalog 1000 600 & a+=($!)
 fi
