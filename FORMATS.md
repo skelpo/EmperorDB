@@ -1,4 +1,4 @@
-# File formats, version 1
+# File formats
 
 All numbers are little-endian. A page is 16,384 bytes, a block 4,096. `crc` is CRC-32C as `crc32c` of `@perryts/native` gives it.
 
