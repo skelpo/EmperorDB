@@ -1,12 +1,12 @@
 // errors.ts: what the disk or another program does wrong, on the simulated disk: a database that is open already, a read
 // that fails, and a full disk. An error is never told as "there is nothing", and what was confirmed is there afterwards.
 import { DAMAGED, type Engine, IN_USE, IO_ERROR, NOT_FOUND, OK } from "../src/engine.ts"
-import { closeStore, commit, create, del, openStore, put } from "../src/store.ts"
+import { checkpoint, closeStore, commit, create, del, openForReading, openStore, put } from "../src/store.ts"
 import { cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
 import { copyValueOut, durableSeq, lastSeq, rowCount, storeStatus } from "../src/access.ts"
 import { find } from "../src/tree.ts"
-import { simCrash, simFull, simPlan, simPlanReads, simReset, simRoom } from "../src/disk.ts"
+import { simCrash, simFull, simPlan, simPlanReads, simReset, simRoom, simSize } from "../src/disk.ts"
 
 let checks = 0, failed = 0
 function check(ok: boolean, what: string): void {
@@ -97,6 +97,25 @@ let readErrors = 0, openErrors = 0
   check(openErrors >= 5 && readErrors >= 100, `the errors are missing: ${openErrors}, ${readErrors}`)
 }
 
+let lookErrors = 0
+{ // opened for reading only, with a journal and a log, and each read fails once: it says so, or has everything
+  simReset(5)
+  check(create(folder, 4096 * 512) === OK, "create")
+  let e = openStore(folder, 400)
+  for (let n = 0; n < 900; n++) { add(e, n); if (n % 10 === 9) check(commit(e) === OK, "commit"); if (n === 700) check(checkpoint(e) === OK && simSize(1) > 20 * 16384, "pages in the journal") }
+  simPlan(0, 1); closeStore(e); simPlan(0, 0) // the journal stays
+  for (let fail = 1; failed === 0; fail++) {
+    simPlanReads(fail)
+    e = openForReading(folder, 1000)
+    const status = storeStatus(e), all = status === OK && has(e, 900), after = storeStatus(e)
+    closeStore(e); simPlanReads(0)
+    if (all && after === OK) break // no read is left that could fail
+    lookErrors++
+    check((status === OK ? after : status) === IO_ERROR, `read ${fail} fails: ${status}, then ${after}`)
+  }
+  check(lookErrors > 20, `only ${lookErrors} reads failed`)
+}
+
 let writeErrors = 0
 for (let fail = 1; ; fail++) { // each write and each sync of some work fails once, the next ones work again
   simReset(fail)
@@ -121,7 +140,7 @@ for (let fail = 1; ; fail++) { // each write and each sync of some work fails on
 }
 check(writeErrors >= 100, `only ${writeErrors} calls failed`)
 
-let full = 0, fullOpens = 0
+let full = 0, fullOpens = 0, fullLooks = 0
 for (let room = 0; room < 1_500_000; room += 7_919) { // the disk is full after some bytes more, and stays full
   simReset(room)
   check(create(folder, 4096 * 64) === OK, "create")
@@ -139,6 +158,11 @@ for (let room = 0; room < 1_500_000; room += 7_919) { // the disk is full after 
   const safe = Number(durableSeq(e))
   closeStore(e)
   if (room % 2 === 0) simCrash()
+  e = openForReading(folder, 1000) // for that a full disk is enough
+  const there = Number(lastSeq(e))
+  check(storeStatus(e) === OK && there >= safe && has(e, there), `for reading on the full disk: status ${storeStatus(e)}, ${there} rows, ${safe} confirmed`)
+  if (storeStatus(e) === OK) fullLooks++
+  closeStore(e)
   e = openStore(folder, 60) // still full
   if (storeStatus(e) === OK) fullOpens++
   check(storeStatus(e) === OK || storeStatus(e) === IO_ERROR, `an open on the full disk gives ${storeStatus(e)}`)
@@ -154,5 +178,5 @@ for (let room = 0; room < 1_500_000; room += 7_919) { // the disk is full after 
   if (failed > 5) break
 }
 simPlan(0, 0)
-console.log(`errors: ${checks} checks, ${failed} failed; ${openErrors} opens and ${readErrors} times of work with a failed read, ${writeErrors} failed writes and syncs, ${full} times a full disk (${fullOpens} could be opened)`)
+console.log(`errors: ${checks} checks, ${failed} failed; ${openErrors} opens and ${readErrors} times of work with a failed read, ${writeErrors} failed writes and syncs, ${full} times a full disk (${fullOpens} could be opened, ${fullLooks} for reading only), ${lookErrors} failed reads while opening for reading only`)
 if (failed > 0) process.exit(1)

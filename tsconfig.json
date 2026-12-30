@@ -16,10 +16,11 @@
   "include": [
     "src",
     "app",
+    "tools",
     "test"
   ],
   "exclude": [
-    "test/crash.ts",
+    "test/crash.ts", "test/backup.ts",
     "test/damage.ts",
     "test/transactions.ts",
     "test/tables.ts",

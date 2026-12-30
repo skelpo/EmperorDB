@@ -1,6 +1,6 @@
 // Fixed cases on the simulated disk: damage is reported, never passed over, and `create` destroys nothing.
-import { BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, IO_ERROR, NOT_FOUND, OK, TOO_SMALL } from "../src/engine.ts"
-import { checkpoint, closeStore, commit, create, del, openStore, put } from "../src/store.ts"
+import { BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, IN_USE, IO_ERROR, NOT_FOUND, OK, READ_ONLY, TOO_SMALL } from "../src/engine.ts"
+import { checkpoint, closeStore, commit, create, del, openForReading, openStore, put, begin } from "../src/store.ts"
 import { find } from "../src/tree.ts"
 import { beginOperation, fix } from "../src/pool.ts"
 import { copyValueOut, valueLength, durableSeq, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
@@ -74,6 +74,36 @@ const LOG = 2
   closeStore(e)
   simDamage(LOG, 5 * BLOCK + 70, 1) // number 5 is gone, 6 is whole, but must not be proof: take its flag
   check(reopened() === DAMAGED, "number 6 proves that 5 was safe")
+}
+{ // for reading only: many at once, but not beside one that writes; nothing changes, and a full disk is enough
+  closeStore(start(400, 7))
+  simPlan(0, 0)
+  const a = openForReading(folder, 100), b = openForReading(folder, 100)
+  check(storeStatus(a) === OK && storeStatus(b) === OK && Number(rowCount(b, 0)) === 400, "two readers")
+  check(put(a, 0, keyOf(1), 3, value, 1, 0n) === READ_ONLY && del(a, 0, keyOf(1), 3, 0n) === READ_ONLY && begin(a, 0n) === READ_ONLY && checkpoint(a) === READ_ONLY, "no changes")
+  check(put(a, 0, keyOf(1), 0, value, 1, 0n) === BAD_ARGUMENT && commit(a) === OK && storeStatus(a) === OK, "a refused change is no damage")
+  check(find(a, 0, keyOf(1), 3) !== 0 && Number(rowCount(a, 0)) === 400 && Number(durableSeq(a)) === 400, "all is as before")
+  check(reopened() === IN_USE, "no writer beside readers")
+  closeStore(a)
+  check(reopened() === IN_USE, "nor beside the other one")
+  closeStore(b)
+  check(simCalls() === 0, "nothing was written")
+  const w = openStore(folder, 100), r = openForReading(folder, 100)
+  check(storeStatus(w) === OK && storeStatus(r) === IN_USE, "no reader beside a writer")
+  closeStore(r)
+  put(w, 0, keyOf(1), 3, value, 60, 0n)
+  closeWithJournal(w)
+  const j = openForReading(folder, 100)
+  check(storeStatus(j) === OK && Number(rowCount(j, 0)) === 400, "with a journal")
+  closeStore(j)
+  check(simSize(JOURNAL) > PAGE, "the journal stays")
+  simDamage(PAGES, 40, 1)
+  const repaired = openForReading(folder, 100)
+  check(storeStatus(repaired) === OK && Number(rowCount(repaired, 0)) === 400, "the meta page comes from the journal")
+  closeStore(repaired)
+  const few = openForReading(folder, 55)
+  check(storeStatus(few) === BAD_ARGUMENT, "55 frames")
+  closeStore(few)
 }
 { // damaged pages
   const e = start(400, 50)

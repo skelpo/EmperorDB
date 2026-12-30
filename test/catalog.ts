@@ -1,13 +1,15 @@
 // catalog.ts [first seed] [seeds]: tables that change, on the simulated disk: fixed cases, then random fields and indexes that
 // come and go between random changes of rows and steps of `tidyTable`, with power failures anywhere.
-import { BAD_ARGUMENT, type Engine, EXISTS, MORE, OK, OTHER_TABLE, TOO_LARGE } from "../src/engine.ts"
-import { begin, checkpoint, closeStore, commit, create, end, openStore, undo } from "../src/store.ts"
-import { durableSeq, lastSeq, rowCount, storeStatus } from "../src/access.ts"
+import { BAD_ARGUMENT, type Engine, EXISTS, MORE, OK, OTHER_TABLE, READ_ONLY, TOO_LARGE } from "../src/engine.ts"
+import { begin, checkpoint, closeStore, commit, create, del, end, openForReading, openStore, put, undo } from "../src/store.ts"
+import { copyCellOut, copyValueOut, durableSeq, lastSeq, rowCount, storeStatus, valueLength } from "../src/access.ts"
+import { freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { tableProblem, treeProblem } from "../src/check.ts"
+import { check as wholeProblem } from "../src/verify.ts"
 import { BOOL, getBool, getI32, getI64, I32, I64, isNull, isOutside, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, startRow, TEXT, textLength, textStart } from "../src/row.ts"
 import { clashOf, COPY_ROOM, copyRow, copyText, covers, deleteRow, freeTable, insertRow, type Table, updateRow } from "../src/table.ts"
 import { indexIsReady, layoutOfTable, openTable, tableStatus, tidyTable, treeOfIndex, treeOfRows, treeOfTexts } from "../src/catalog.ts"
-import { simCrash, simPlan, simReset } from "../src/disk.ts"
+import { simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
 
 let checks = 0, failed = 0, rng = 1, place = "fixed"
 function check(ok: boolean, what: string): void { checks++; if (!ok) { failed++; if (failed < 20) console.log(`FAILED ${place}: ${what}`) } }
@@ -58,6 +60,7 @@ function isRow(e: Engine, t: Table, fields: Field[], r: Row): boolean {
 function compare(e: Engine, t: Table, fields: Field[], rows: Rows): void {
   const tree = treeProblem(e), wrong = tableProblem(e, t)
   check(tree === 0, "tree problem " + tree)
+  if (checks % 3 === 0) { const all = wholeProblem(e); check(all === "", "the check of everything says: " + all) }
   check(wrong === 0, "table problem " + wrong)
   check(Number(rowCount(e, treeOfRows(t))) === rows.size, `${rowCount(e, treeOfRows(t))} rows, not ${rows.size}`)
   for (const r of rows.values()) check(isRow(e, t, fields, r), `row ${r[0]} is another`)
@@ -77,6 +80,59 @@ function finish(e: Engine, t: Table, most: number): number { let s = MORE, n = 0
 const mapOf = (...rows: Row[]): Rows => new Map(rows.map(r => [r[0] as bigint, r]))
 const F: Field[] = [["id", I64, false], ["slug", TEXT, false], ["n", I32, true], ["body", TEXT, true]]
 
+{ // the check of everything knows all tables by itself, whatever state their indexes are in, and finds what is missing
+  simReset(8); create(folder, 4096 * 64)
+  const fields: Field[] = [["id", I64, false], ["n", I32, false], ["t", TEXT, true]], byN = on("byN", false, 1), other = on("other", false, 1, 0)
+  const names = ["a", "a\0", "ab", "b".repeat(255), "z"]
+  const e = openStore(folder, 400), tables: Table[] = []
+  check(wholeProblem(e) === "", "no table yet")
+  for (const name of names) {
+    const t = open(e, name, fields, [byN]); tables.push(t)
+    for (let i = 0; i < 40; i++) check(insert(e, t, [BigInt(i), i % 7, fill(i % 9 === 0 ? 6000 : 20, i)]) === OK, "insert")
+  }
+  freeTable(tables[1]); tables[1] = open(e, names[1], fields, [other]) // one index goes, and one is not built yet
+  freeTable(tables[2]); tables[2] = open(e, names[2], fields, [other]); while (rowCount(e, treeOfIndex(tables[2], 0)) === 0n) check(tidyTable(e, tables[2], 5) === MORE, "a part of the work")
+  check(Number(rowCount(e, treeOfIndex(tables[2], 0))) < 40, "not all of it")
+  check(wholeProblem(e) === "", "all are whole: " + wholeProblem(e))
+  const key = new Uint8Array(1024), row = new Uint8Array(8192), c = newCursor()
+  names.forEach((name, i) => {
+    const t = tables[i]
+    for (const [tree, says] of [[treeOfRows(t), /an index has|texts without|row is not|text is missing/], ...(i === 1 ? [] : [[treeOfIndex(t, 0), /row is not in an index/]]), [treeOfTexts(t), /text is missing/]] as [number, RegExp][]) {
+      seek(e, c, tree, key, 0)
+      const at = next(e, c); check(at !== 0, "an entry")
+      copyCellOut(e, at, row)
+      const kn = row[0] | row[1] << 8, vn = valueLength(e, at), k = row.slice(4, 4 + kn), v = new Uint8Array(vn)
+      check(copyValueOut(e, at, v) && del(e, tree, k, kn, 0n) === OK, "taken out")
+      const found = wholeProblem(e)
+      check(says.test(found) && found.startsWith(`table ${name}: `), `without an entry of tree ${tree} of ${name}: ${found}`)
+      check(put(e, tree, k, kn, v, vn, 0n) === OK && wholeProblem(e) === "", "and with it again")
+    }
+  })
+  freeCursor(c); tables.forEach(freeTable); closeStore(e)
+}
+{ // for reading only: a table as it is, no other one, and none of the work that is left
+  simReset(9); create(folder, 4096 * 64)
+  const fields: Field[] = [["id", I64, false], ["n", I32, false], ["t", TEXT, true]], more: Field[] = [...fields, ["x", I32, true]], byN = on("byN", false, 1), rows: Rows = new Map()
+  let e = openStore(folder, 400), t = open(e, "t", fields, [])
+  for (let i = 0; i < 50; i++) { const r: Row = [BigInt(i), i % 7, fill(i * 90, i)]; rows.set(r[0] as bigint, r); check(insert(e, t, r) === OK, "insert") }
+  freeTable(t); t = open(e, "t", fields, [byN]) // the index is not built yet
+  check(tableStatus(t) === OK && !indexIsReady(t, 0), "a new index")
+  freeTable(t); closeStore(e)
+  simPlan(0, 0)
+  e = openForReading(folder, 400); t = open(e, "t", fields, [byN])
+  check(tableStatus(t) === OK && !indexIsReady(t, 0), "the table as it is")
+  compare(e, t, fields, rows)
+  check(tidyTable(e, t, 10) === READ_ONLY, "no work on an index")
+  check(insert(e, t, [99n, 1, null]) === READ_ONLY && update(e, t, [1n, 1, null]) === READ_ONLY && deleteRow(e, t, 1n, 0n) === READ_ONLY, "no changes")
+  for (const [name, f, x] of [["t", more, [byN]], ["t", fields, []], ["new", fields, []]] as [string, Field[], Index[]][]) {
+    const other = open(e, name, f, x)
+    check(tableStatus(other) === READ_ONLY, `${name}, ${f.length} fields, ${x.length} indexes: ${tableStatus(other)}`)
+    freeTable(other)
+  }
+  compare(e, t, fields, rows)
+  freeTable(t)
+  check(storeStatus(e) === OK && closeStore(e) === OK && simCalls() === 0, "nothing was written")
+}
 { // what fits and what does not; what does not changes nothing
   let e = start(), t = open(e, "pages", F, [on("slug", true, 1)])
   check(tableStatus(t) === OK && indexIsReady(t, 0) && tidyTable(e, t, 10) === OK, "a new table")

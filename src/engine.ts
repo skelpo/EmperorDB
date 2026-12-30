@@ -18,6 +18,7 @@ export const TOO_LARGE = 8 // a transaction with more than the memory or the log
 export const IN_USE = 9 // the database is open already, here or in another program
 export const OTHER_TABLE = 10 // the table in the database is not the one that the program describes
 export const MORE = 11 // there is more to do
+export const READ_ONLY = 12 // the database was opened for reading only
 
 // One operation changes up to 20 pages, and up to 17 more for a long value.
 export const LEAST_FRAMES = 56
@@ -27,6 +28,26 @@ export const GROUP = 1 << 20 // most bytes of a group; also the buffer that page
 export const MAX_DEPTH = 16
 const MOST_OLD = MAX_TRANSACTION / 8 // more changes than a transaction can have: each takes CHANGE_HEADER bytes and a key
 export const NO_PAGE = 0 // page 0 is the meta page, so no list or tree refers to it
+
+/** The copy that is being made, see backup.ts */
+export class Backup {
+  next: u32 = 0 // what its next step does
+  status: i32 = OK
+  wanted: u64 = 0n // it has this change and all before it
+  folder: Uint8Array | null = null
+  pagesFile: i32 = -1
+  journalFile: i32 = -1
+  logFile0: i32 = -1
+  logFile1: i32 = -1
+  syncing: SyncJob | null = null
+  buffer: Uint8Array | null = null
+  meta: Uint8Array | null = null
+  kept: Uint8Array | null = null // 1 for a page that was copied before its turn
+  pages: u32 = 0
+  page: u32 = 0 // the next one
+  logSize: u32 = 0
+  logAt: u32 = 0
+}
 
 export class Engine {
   // Pool: frame f holds PAGE bytes at f * PAGE of `mem`. Frame 0 is never used.
@@ -105,6 +126,10 @@ export class Engine {
   owed: u32 = 0 // pages to be written before the next changes, so that it ends in time
   headIsSafe: boolean = false // the header of the current log is on the disk
   syncing: SyncJob | null = null
+  readOnly: boolean = false
+  backup: Backup | null = null // the copy that is being made
+  inJournal: Uint32Array | null = null // for reading only: page number -> its place in the journal, from 1, or 0
+  inJournalAt: i64 = 0n // where the pages of the journal begin
   waits: boolean = false // a checkpoint waits for a sync that is under way: for tests, where each step must have its fixed place
   savedEarly: u32 = 0 // pages that went to the journal because they were about to change
 }
@@ -168,5 +193,6 @@ export function freeEngine(e: Engine): void {
   if (e.group !== null) free(e.group)
   if (e.undo !== null) free(e.undo)
   if (e.list !== null) free(e.list)
+  if (e.inJournal !== null) free(e.inJournal)
   free(e)
 }

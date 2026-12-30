@@ -2,12 +2,14 @@
 // Changes that last: the log, checkpoints and recovery. FORMATS.md has the
 // files. Between two checkpoints `pages` is not written, so it always has the
 // state of the last one, or the journal has it whole.
-import { alloc, free, type i32, type i64, type u32, type u64, u8 } from "@perryts/native"
+import { alloc, free, type i32, type i64, u32, type u64, u8 } from "@perryts/native"
 import { r16, r32, r64 } from "./bytes.ts"
-import { diskClose, diskCreate, diskEmpty, diskLock, diskOpen, diskRead, diskSize, diskSync, diskSyncEnd, diskSyncFolder, diskWrite } from "./disk.ts"
-import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, IN_USE, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "./engine.ts"
+import { diskClose, diskEmpty, diskLock, diskRead, diskSize, diskSync, diskSyncEnd, diskWrite } from "./disk.ts"
+import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, IN_USE, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, READ_ONLY, TOO_LARGE } from "./engine.ts"
 import { claimedCount, entryCrc, entryPage, journalHeaderIsWhole, journalHeaderSize } from "./journal.ts"
 import { beginCheckpoint, finishCheckpoint, logOf, oweForLog, startLog, STEP, stepCheckpoint } from "./checkpoint.ts"
+import { stopBackup } from "./backup.ts"
+import { isUsed, JOURNAL, LOG_0, LOG_1, openFile, openOld, PAGES, syncFolder } from "./folder.ts"
 import { freeOld, pagesOf } from "./long.ts"
 import { metaIsWhole, PAGE, pageIsWhole, sealPage, TREE_LIST, TREES, WITH_ROOM, writeMeta } from "./page.ts"
 import { growTable } from "./pool.ts"
@@ -15,61 +17,13 @@ import { addChange, BLOCK, CHANGE_HEADER, changeEnd, claimedLength, DELETE, fini
 import { insert, remove } from "./tree.ts"
 import { takeBack, undoHasRoom } from "./undo.ts"
 
-const PAGES = 0
-const JOURNAL = 1
-const LOG_0 = 2
-const LOG_1 = 3
 const MOST_PAGES = 1 << 22 // of a journal; a larger count is no count
-
-/** `folder` and the name of a file, with a 0 byte. */
-function pathOf(folder: Uint8Array, file: u32): Uint8Array {
-  const n = folder.length, p = alloc(u8, n + 9)
-  p.set(folder)
-  p[n] = 47
-  if (file === PAGES) { p[n + 1] = 112; p[n + 2] = 97; p[n + 3] = 103; p[n + 4] = 101; p[n + 5] = 115 }
-  else if (file === JOURNAL) { p[n + 1] = 106; p[n + 2] = 111; p[n + 3] = 117; p[n + 4] = 114; p[n + 5] = 110; p[n + 6] = 97; p[n + 7] = 108 }
-  else { p[n + 1] = 108; p[n + 2] = 111; p[n + 3] = 103; p[n + 4] = 45; p[n + 5] = 46 + file } // log-0, log-1
-  return p
-}
-function openFile(folder: Uint8Array, file: u32, create: boolean): i32 {
-  const path = pathOf(folder, file), fd = create ? diskCreate(path) : diskOpen(path)
-  free(path)
-  return fd
-}
-function syncFolder(folder: Uint8Array): boolean {
-  const path = alloc(u8, folder.length + 1)
-  path.set(folder)
-  const ok = diskSyncFolder(path)
-  free(path)
-  return ok
-}
 
 /** Makes an empty database in a folder that is there. `logSize` is the size of each log file, in blocks of 4 KB. */
 export function create(folder: Uint8Array, logSize: u32): i32 {
   if (logSize < 2 * BLOCK || logSize % BLOCK !== 0) return BAD_ARGUMENT
   using b = alloc(u8, GROUP)
-  const old = openFile(folder, PAGES, false)
-  if (old >= 0) {
-    const whole = diskRead(old, b, 0, PAGE, 0n) === PAGE && metaIsWhole(b, 0)
-    diskClose(old)
-    if (whole) return EXISTS
-  }
-  // A crash in a checkpoint can tear the meta page; then the journal has it. Only an open writes a journal.
-  const journalThere = openFile(folder, JOURNAL, false)
-  if (journalThere >= 0) {
-    const used = diskRead(journalThere, b, 0, PAGE, 0n) !== 0
-    diskClose(journalThere)
-    if (used) return EXISTS
-  }
-  // A close empties the journal. If the meta page is damaged after that, a log still says that there was a database:
-  // `create` makes generation 1, and every open a higher one.
-  for (let file: u32 = LOG_0; file <= LOG_1; file++) {
-    const log = openFile(folder, file, false)
-    if (log < 0) continue
-    const opened = diskRead(log, b, 0, BLOCK, 0n) === BLOCK && logHeaderIsWhole(b) && r64(b, 16) > 1n
-    diskClose(log)
-    if (opened) return EXISTS
-  }
+  if (isUsed(folder)) return EXISTS
   b.fill(0, 0, PAGE)
   for (let file: u32 = LOG_0; file <= LOG_1; file++) {
     const fd = openFile(folder, file, true)
@@ -96,24 +50,42 @@ export function create(folder: Uint8Array, logSize: u32): i32 {
 }
 
 /** Opens a database and brings it to its last durable change. Look at `status` before using it. */
-export function openStore(folder: Uint8Array, frames: u32): Engine {
+export function openStore(folder: Uint8Array, frames: u32): Engine { return openAs(folder, frames, false) }
+
+/**
+ * Opens a database for reading only. Nothing is written, so a full disk or files without the right to write are no trouble,
+ * and many can have it open like this at once, but not while one has it open for changes. What a crash left is brought in order
+ * in memory only: `frames` must have room for the pages that the log changes, or `status` is TOO_SMALL.
+ */
+export function openForReading(folder: Uint8Array, frames: u32): Engine { return openAs(folder, frames, true) }
+
+function openAs(folder: Uint8Array, frames: u32, readOnly: boolean): Engine {
   const e = newEngine(frames)
+  e.readOnly = readOnly
   if (frames < LEAST_FRAMES) {
     e.status = BAD_ARGUMENT
     return e
   }
-  e.pagesFile = openFile(folder, PAGES, false)
-  e.journalFile = openFile(folder, JOURNAL, false)
-  e.logFile0 = openFile(folder, LOG_0, false)
-  e.logFile1 = openFile(folder, LOG_1, false)
+  e.pagesFile = openOld(folder, PAGES, readOnly)
+  e.journalFile = openOld(folder, JOURNAL, readOnly)
+  e.logFile0 = openOld(folder, LOG_0, readOnly)
+  e.logFile1 = openOld(folder, LOG_1, readOnly)
   if (e.pagesFile < 0 || e.journalFile < 0 || e.logFile0 < 0 || e.logFile1 < 0) e.status = IO_ERROR
-  else if (!diskLock(e.pagesFile)) e.status = IN_USE
+  else if (!diskLock(e.pagesFile, readOnly)) e.status = IN_USE
   if (e.status === OK) e.status = applyJournal(e)
   if (e.status === OK) e.status = readMeta(e)
   if (e.status === OK) e.status = replay(e)
-  // A checkpoint was open, and its changes go on in the other log. It is ended first, because this log must stay until
-  // `pages` has all of it.
-  if (e.status === OK && otherLogGoesOn(e) && beginCheckpoint(e, false) === OK && finishCheckpoint(e) === OK) e.status = replay(e)
+  if (e.status === OK && otherLogGoesOn(e)) {
+    // A checkpoint was open, and its changes go on in the other log. It is ended first, because this log must stay until
+    // `pages` has all of it.
+    if (readOnly) startLog(e, e.generation + 1n)
+    else if (beginCheckpoint(e, false) === OK) finishCheckpoint(e)
+    if (e.status === OK) e.status = replay(e)
+  }
+  if (readOnly) {
+    e.durable = e.seq // nobody waits for a sync here
+    return e
+  }
   // What a crash left after the last whole record must not be continued by new
   // records, so writing starts in a new generation. The other log may have records of the next one that never counted, because
   // its header was lost: two generations are left out, so that none is used twice and the log is still the other one.
@@ -124,13 +96,13 @@ export function openStore(folder: Uint8Array, frames: u32): Engine {
   return e
 }
 
-/** Commits, and closes the files. Returns whether the last changes are safe. A transaction without its `end` is taken back. */
 export function closeStore(e: Engine): i32 {
   if (e.inside) undo(e)
+  stopBackup(e)
   const status = commit(e)
   if (e.syncing !== null) diskSyncEnd(e.syncing!) // the next open ends the checkpoint
   // `pages` has all that a finished checkpoint wrote to the journal. If this fails, the file only stays as large as it is.
-  if (status === OK && e.phase === 0) diskEmpty(e.journalFile)
+  if (status === OK && e.phase === 0 && !e.readOnly) diskEmpty(e.journalFile)
   if (e.pagesFile >= 0) diskClose(e.pagesFile)
   if (e.journalFile >= 0) diskClose(e.journalFile)
   if (e.logFile0 >= 0) diskClose(e.logFile0)
@@ -160,6 +132,7 @@ function memoryIsFull(e: Engine): boolean { return e.dirtyCount >= e.mostDirty }
 /** Room for one more record and the pages that a change may need. */
 function prepare(e: Engine, size: u32, vn: u32): i32 {
   if (e.status !== OK) return e.status
+  if (e.readOnly) return READ_ONLY
   if (e.phase !== 0) {
     if (e.owed >= STEP) stepCheckpoint(e)
     if (e.phase !== 0 && (memoryIsFull(e) || memoryIsShort(e, vn))) finishCheckpoint(e) // the changes were faster
@@ -324,6 +297,7 @@ export function synced(e: Engine, seq: u64, ok: boolean): i32 {
 /** Brings `pages` to the state of now, whatever it takes: ends the checkpoint that is open, then makes one at once. */
 export function checkpoint(e: Engine): i32 {
   if (e.status !== OK) return e.status
+  if (e.readOnly) return READ_ONLY
   if (e.inside) return BAD_ARGUMENT
   if (e.phase !== 0 && finishCheckpoint(e) !== OK) return e.status
   // The changes that are not in the log yet are in the pages, so the log does not need them.
@@ -344,7 +318,7 @@ function applyJournal(e: Engine): i32 {
   if (all < 0) return IO_ERROR
   if (all < header || !journalHeaderIsWhole(list, count)) return OK
   // First whether all pages are there, then the writing.
-  for (let writing: u32 = 0; writing < 2; writing++) {
+  for (let writing: u32 = 0; writing < (e.readOnly ? 1 : 2); writing++) {
     for (let i: u32 = 0; i < count; i++) {
       const p = entryPage(list, i), n = diskRead(e.journalFile, b, 0, PAGE, BigInt(header) + BigInt(i) * 16384n)
       if (n < 0) return IO_ERROR
@@ -352,11 +326,20 @@ function applyJournal(e: Engine): i32 {
       if (writing === 1 && !diskWrite(e.pagesFile, b, 0, PAGE, BigInt(p) * 16384n)) return IO_ERROR
     }
   }
-  return diskSync(e.pagesFile) ? OK : IO_ERROR
+  if (!e.readOnly) return diskSync(e.pagesFile) ? OK : IO_ERROR
+  // The pages stay where they are, and are read from there.
+  let last: u32 = 0
+  for (let i: u32 = 0; i < count; i++) if (entryPage(list, i) > last) last = entryPage(list, i)
+  const places = alloc(u32, last + 1)
+  for (let i: u32 = 0; i < count; i++) places[entryPage(list, i)] = i + 1
+  e.inJournal = places
+  e.inJournalAt = BigInt(header)
+  return OK
 }
 
 function readMeta(e: Engine): i32 {
-  const b = e.tmp!, got = diskRead(e.pagesFile, b, 0, PAGE, 0n)
+  // The meta page is the first one of a journal.
+  const b = e.tmp!, got = e.inJournal !== null ? diskRead(e.journalFile, b, 0, PAGE, e.inJournalAt) : diskRead(e.pagesFile, b, 0, PAGE, 0n)
   if (got < 0) return IO_ERROR
   if (got < PAGE || !metaIsWhole(b, 0)) return DAMAGED
   e.seq = r64(b, 40)

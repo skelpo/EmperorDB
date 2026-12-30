@@ -5,13 +5,14 @@
 // each 512-byte sector of each write since then is kept or lost on its own, in any
 // order, and sometimes torn at any byte. Rarely a write that was under way ruins the whole 4 KB
 // blocks it touches. A new name lasts after a sync of the folder.
-import { alloc, free, type i32, type i64, u32, u8 } from "@perryts/native"
+import { alloc, free, i32, type i64, u32, u8 } from "@perryts/native"
 
 const ROOM = 12 << 20 // bytes a file can have
 const HEAP = 48 << 20 // bytes of writes that no sync has covered
 const SECTOR = 512
 const BLOCK = 4096
 const MOST_WRITES = 1 << 14
+const DONE = 8
 
 class File {
   now: Uint8Array | null = null // what a read gives
@@ -22,15 +23,20 @@ class File {
   named: boolean = false // the name lasts
   emptied: boolean = false // since the last sync
   lock: i32 = 0 // who has it open and locked
+  readers: Int32Array | null = null // who has it locked together with others
 }
 class Disk {
   f0: File | null = null
   f1: File | null = null
   f2: File | null = null
   f3: File | null = null
+  f4: File | null = null // and those of a second folder, whose name begins with b
+  f5: File | null = null
+  f6: File | null = null
+  f7: File | null = null
   heap: Uint8Array | null = null // the bytes of the writes
   heapEnd: u32 = 0
-  file: Uint32Array | null = null // of each write; 4 when it is done
+  file: Uint32Array | null = null // of each write; DONE when a sync has covered it
   at: Uint32Array | null = null
   length: Uint32Array | null = null
   from: Uint32Array | null = null // in `heap`
@@ -48,11 +54,12 @@ class Disk {
 }
 let disk: Disk | null = null
 
-function theFile(i: u32): File { return i === 0 ? disk!.f0! : i === 1 ? disk!.f1! : i === 2 ? disk!.f2! : disk!.f3! }
+function theFile(i: u32): File { return i === 0 ? disk!.f0! : i === 1 ? disk!.f1! : i === 2 ? disk!.f2! : i === 3 ? disk!.f3! : i === 4 ? disk!.f4! : i === 5 ? disk!.f5! : i === 6 ? disk!.f6! : disk!.f7! }
 function newFile(): File {
   const f = new File()
   f.now = alloc(u8, ROOM)
   f.safe = alloc(u8, ROOM)
+  f.readers = alloc(i32, 4)
   return f
 }
 function random(n: u32): u32 {
@@ -73,6 +80,10 @@ export function simReset(seed: u32): void {
     d.f1 = newFile()
     d.f2 = newFile()
     d.f3 = newFile()
+    d.f4 = newFile()
+    d.f5 = newFile()
+    d.f6 = newFile()
+    d.f7 = newFile()
     d.heap = alloc(u8, HEAP)
     d.file = alloc(u32, MOST_WRITES)
     d.at = alloc(u32, MOST_WRITES)
@@ -81,7 +92,7 @@ export function simReset(seed: u32): void {
     disk = d
   }
   const d = disk!
-  for (let i: u32 = 0; i < 4; i++) {
+  for (let i: u32 = 0; i < 8; i++) {
     const f = theFile(i)
     f.size = 0
     f.safeSize = 0
@@ -89,6 +100,7 @@ export function simReset(seed: u32): void {
     f.named = false
     f.emptied = false
     f.lock = 0
+    f.readers!.fill(0)
   }
   d.writes = 0
   d.heapEnd = 0
@@ -131,6 +143,16 @@ export function simDamage(file: u32, at: u32, mask: u32): void {
   f.now![at] = f.now![at] ^ mask
   f.safe![at] = f.safe![at] ^ mask
 }
+/** A file that somebody has removed for good. */
+export function simForget(file: u32): void {
+  const f = theFile(file), d = disk!
+  f.exists = false
+  f.named = false
+  f.emptied = false
+  f.size = 0
+  f.safeSize = 0
+  for (let w: u32 = 0; w < d.writes; w++) if (d.file![w] === file) d.file![w] = DONE
+}
 export function simSize(file: u32): u32 { return theFile(file).size }
 export function simByte(file: u32, at: u32): u32 { return theFile(file).now![at] }
 
@@ -145,7 +167,7 @@ export function simCrash(): void {
   const d = disk!, heap = d.heap!, writes = d.writes
   // How much is kept differs from crash to crash: nothing, most, or anything in between.
   const mood = random(4), keep: u32 = mood === 0 ? 0 : mood === 1 ? 15 : 1 + random(15)
-  for (let i: u32 = 0; i < 4; i++) {
+  for (let i: u32 = 0; i < 8; i++) {
     const f = theFile(i)
     if (f.emptied && random(2) === 0) f.safeSize = 0
     f.emptied = false
@@ -160,7 +182,7 @@ export function simCrash(): void {
   }
   for (let i: u32 = 0; i < writes; i++) {
     const at = d.at![i], n = d.length![i], from = d.from![i]
-    if (d.file![i] > 3) continue
+    if (d.file![i] === DONE) continue
     const f = theFile(d.file![i]), safe = f.safe!
     if (random(12) === 0) { // it was under way, and its blocks are ruined
       const a: u32 = at & -BLOCK, z: u32 = (at + n + BLOCK - 1) & -BLOCK
@@ -176,7 +198,7 @@ export function simCrash(): void {
       k += part
     }
   }
-  for (let i: u32 = 0; i < 4; i++) {
+  for (let i: u32 = 0; i < 8; i++) {
     const f = theFile(i)
     if (f.exists && !f.named && random(2) === 0) {
       f.exists = false
@@ -184,6 +206,7 @@ export function simCrash(): void {
     }
     f.named = f.exists
     f.lock = 0
+    f.readers!.fill(0)
     f.size = f.safeSize
     f.now!.set(f.safe!.subarray(0, f.size))
   }
@@ -217,7 +240,7 @@ function fileOf(path: Uint8Array): u32 {
   let n: u32 = 0
   while (n < path.length && path[n] !== 0) n++
   const last = path[n - 1]
-  return last === 115 ? 0 : last === 108 ? 1 : last === 48 ? 2 : 3
+  return (path[0] === 98 ? 4 : 0) + (last === 115 ? 0 : last === 108 ? 1 : last === 48 ? 2 : 3)
 }
 
 function newNumber(file: u32): i32 {
@@ -235,7 +258,7 @@ export function diskCreate(path: Uint8Array): i32 {
   f.exists = true
   f.size = 0
   const d = disk!
-  for (let w: u32 = 0; w < d.writes; w++) if (d.file![w] === i) d.file![w] = 4
+  for (let w: u32 = 0; w < d.writes; w++) if (d.file![w] === i) d.file![w] = DONE
   return newNumber(i)
 }
 /** Leaves nothing in a file. Whether that lasts is certain after a sync. */
@@ -244,16 +267,27 @@ export function diskEmpty(fd: i32): boolean {
   if (called() !== 0) return false
   f.emptied = true
   f.size = 0
-  for (let w: u32 = 0; w < d.writes; w++) if (d.file![w] === i) d.file![w] = 4
+  for (let w: u32 = 0; w < d.writes; w++) if (d.file![w] === i) d.file![w] = DONE
   return true
 }
 export function diskClose(fd: i32): void {
   const f = theFile(fd & 7)
   if (f.lock === fd) f.lock = 0
+  for (let i: u32 = 0; i < 4; i++) if (f.readers![i] === fd) f.readers![i] = 0
 }
-export function diskLock(fd: i32): boolean {
-  const f = theFile(fd & 7)
+/** As `diskOpen`: that nothing is written through it is seen in `simCalls`. */
+export function diskOpenForReading(path: Uint8Array): i32 { return diskOpen(path) }
+export function diskLock(fd: i32, shared: boolean): boolean {
+  const f = theFile(fd & 7), readers = f.readers!
   if (f.lock !== 0) return false
+  for (let i: u32 = 0; i < 4; i++) {
+    if (readers[i] === 0 && !shared) continue
+    if (!shared) return false
+    if (readers[i] !== 0) continue
+    readers[i] = fd
+    return true
+  }
+  if (shared) return false
   f.lock = fd
   return true
 }
@@ -305,14 +339,14 @@ export function diskSync(fd: i32): boolean {
     f.emptied = false
   }
   for (let i: u32 = 0; i < d.writes; i++) {
-    if (d.file![i] === 4) continue
+    if (d.file![i] === DONE) continue
     if (d.file![i] !== (fd & 7)) {
       left++
       continue
     }
     // After a sync that failed, the system forgets what it did not write.
     if (how === 0 || random(2) === 0) f.safeSize = store(f.safe!, f.safeSize, d.heap!, d.from![i], d.length![i], d.at![i])
-    d.file![i] = 4
+    d.file![i] = DONE
   }
   if (left === 0) {
     d.writes = 0
@@ -338,6 +372,7 @@ export function diskSyncEnd(job: SyncJob): boolean {
 }
 export function diskSyncFolder(path: Uint8Array): boolean {
   if (called() !== 0) return false
-  for (let i: u32 = 0; i < 4; i++) theFile(i).named = theFile(i).exists
+  const first: u32 = path[0] === 98 ? 4 : 0
+  for (let i: u32 = first; i < first + 4; i++) theFile(i).named = theFile(i).exists
   return true
 }

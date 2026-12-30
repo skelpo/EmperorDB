@@ -1,6 +1,7 @@
 // Many requests that share one sync. Regular TypeScript: it runs between the requests of a server.
 import { currentLog, durableSeq, isUnsynced, lastSeq, seenSeq, startSeeing, storeStatus } from "./access.ts"
-import { BAD_ARGUMENT, type Engine } from "./engine.ts"
+import { beginBackup, stepBackup } from "./backup.ts"
+import { BAD_ARGUMENT, type Engine, MORE, OK } from "./engine.ts"
 import { closeStore, commit, synced, writeGroup } from "./store.ts"
 import { LogSync } from "./sync.ts"
 
@@ -73,6 +74,22 @@ export class Shared {
         if (this.flight === null) this.plan()
       }
     })
+  }
+
+  /**
+   * Copies the database into another folder, which must be there and have no database, while requests go on. Resolves with OK
+   * when the copy is whole and safe; it has everything from before this call. Anything else: there is no copy.
+   */
+  async backup(folder: Uint8Array): Promise<number> {
+    if (this.closed) return BAD_ARGUMENT
+    let status = beginBackup(this.e, folder)
+    if (status !== OK) return status
+    do {
+      await new Promise(done => setTimeout(done, 1)) // requests first; without a pause it would only ask whether the disk is done
+      if (this.closed) return BAD_ARGUMENT
+      status = stepBackup(this.e, false)
+    } while (status === MORE)
+    return status
   }
 
   /** Tells all who wait, and closes the database. */

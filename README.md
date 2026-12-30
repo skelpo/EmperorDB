@@ -8,9 +8,19 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
 - `Shared` (`src/shared.ts`) lets the requests of a server share syncs, and the server goes on while the disk works. Each request has its `request()`: it uses the engine through `run`, and answers after `saved()`, also if it only reads. That waits only if something the request has seen or changed is not on the disk yet.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
 - A checkpoint goes on in small steps between the changes (`src/checkpoint.ts`), and its syncs run on a thread of their own, so no save has to wait for all of it.
-- One process at a time: a second open of the same database gives `IN_USE`. One thread for everything but the syncs of `Shared`. macOS and Linux.
+- `openForReading` writes nothing at all: it works on a full disk, and brings what a crash left in order in memory only. Many processes can have a database open like this at once.
+- `beginBackup` and `stepBackup` (`src/backup.ts`) copy a database into another folder in small steps while it goes on changing. The copy is the database after one change, and every page is checked on its way.
+- One process at a time can change a database: a second open gives `IN_USE`. One thread for everything but the syncs of `Shared`. macOS and Linux.
 
 `FORMATS.md` describes the files. `rust/` and `blood/` have the same engine in Rust and in Blood. They are there to compare speed and files, not to be used.
+
+## The tool
+
+    perry compile tools/emperor.ts -o emperor
+    ./emperor check <folder>          # reads everything and says whether it is whole; writes nothing
+    ./emperor backup <folder> <to>    # a copy in an empty folder, checked at the end
+
+Both need a database that no program has open for changes. A program that has it open makes a copy itself with `beginBackup`.
 
 ## Tests
 
@@ -21,6 +31,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     node test/tree.ts                                                # random changes against a model
     test/sim.sh out/sim && (cd out/sim && node test/crash.ts)        # power failures on a simulated disk
     test/sim.sh out/sim && (cd out/sim && node test/damage.ts)       # damaged files
+    test/sim.sh out/sim && (cd out/sim && node test/backup.ts)       # copies of a database that changes meanwhile
     test/sim.sh out/sim && (cd out/sim && node test/transactions.ts) # several changes as one
     test/sim.sh out/sim && (cd out/sim && node test/tables.ts)       # rows with their indexes and long texts
     test/sim.sh out/sim && (cd out/sim && node test/catalog.ts)      # tables whose fields and indexes change

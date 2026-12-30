@@ -11,7 +11,7 @@ import { readValue, valueSize } from "./long.ts"
 import { TREES } from "./page.ts"
 import { I64, Layout, newLayout, TEXT } from "./row.ts"
 import { begin, del, end, put, undo } from "./store.ts"
-import { addIndex, anyNull, bringIn, copyRow, entryId, findEntry, giveUp, indexKey, keepsIndexed, newTable, rewriteRow, Table } from "./table.ts"
+import { addIndex, anyNull, bringIn, copyRow, entryId, findEntry, freeTable, giveUp, indexKey, keepsIndexed, newTable, rewriteRow, Table } from "./table.ts"
 import { find } from "./tree.ts"
 
 const CATALOG = 0 // the tree of the definitions
@@ -393,6 +393,62 @@ function clear(e: Engine, t: Table, at: u32, most: u32): i32 {
   if (status === OK && had) status = del(e, CATALOG, k, progressKey(k, tree), 0n)
   if (status === OK) status = saveDefinition(e, t)
   return status === OK ? end(e) : status
+}
+
+/** The tables of a database one after the other, for whoever does not know them: `t` is null at the end or after an error. */
+export class Tables {
+  t: Table | null = null
+  name: Uint8Array | null = null // of the last one
+  size: u32 = 0
+}
+export function nextTable(e: Engine, all: Tables): boolean {
+  if (all.t !== null) freeTable(all.t!)
+  all.t = null
+  if (all.name === null) {
+    all.name = alloc(u8, 257)
+    all.name![0] = TABLE
+    all.size = 1
+  } else all.name![all.size++] = 0 // the smallest key behind the last one
+  const c = newCursor(), m = e.mem!
+  seek(e, c, CATALOG, all.name!, all.size)
+  const at = next(e, c)
+  freeCursor(c)
+  if (at === 0 || e.status !== OK) return false
+  const kn = r16(m, at)
+  if (m[at + 4] !== TABLE || kn > 256) return false
+  all.name!.set(m.subarray(at + 4, at + 4 + kn))
+  all.size = kn
+  using d = alloc(u8, ROOM)
+  const size = valueSize(m, at)
+  if (size > ROOM || !readValue(e, at, d) || d[0] !== VERSION) {
+    if (e.status === OK) e.status = DAMAGED
+    return false
+  }
+  // Without the indexes that go: one that was given up is still between the others.
+  const count: u32 = d[1]
+  let used: u32 = 0, x: u32 = indexesAt(d), to = x
+  for (let i: u32 = 0; i < count; i++) {
+    const n = indexSize(d, x)
+    if (d[x + 4] !== GOING) {
+      d.copyWithin(to, x, x + n)
+      to += n
+      used++
+    }
+    x += n
+  }
+  d[1] = used
+  all.t = tableOf(e, all.name!.subarray(0, kn), d, to, used)
+  return e.status === OK
+}
+// `Tables` and its fields are native: other code gets at them through these.
+export function newTables(): Tables { return new Tables() }
+export function tableAt(all: Tables): Table { return all.t! }
+export function tableNameLength(all: Tables): u32 { return all.size - 1 }
+export function copyTableName(all: Tables, out: Uint8Array): void { out.set(all.name!.subarray(1, all.size)) }
+export function freeTables(all: Tables): void {
+  if (all.t !== null) freeTable(all.t!)
+  if (all.name !== null) free(all.name)
+  free(all)
 }
 
 /**

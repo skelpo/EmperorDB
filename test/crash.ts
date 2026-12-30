@@ -2,11 +2,11 @@
 // at a random call, also in the middle of a recovery. After each, the database must have a state that it
 // went through, not older than the last one that was confirmed. Then it goes on from there.
 import { type Engine, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
-import { begin, closeStore, commit, create, del, end, openStore, put, undo } from "../src/store.ts"
+import { begin, closeStore, commit, create, del, end, openForReading, openStore, put, undo } from "../src/store.ts"
 import { cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
 import { checkpointCount, copyCellOut, copyValueOut, valueLength, durableSeq, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
-import { simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
+import { simCalls, simCrash, simPlan, simReset, simSize } from "../src/disk.ts"
 
 const first = Number(process.argv[2] ?? 1), seeds = Number(process.argv[3] ?? 60)
 const CRASHES = 12
@@ -40,7 +40,7 @@ function before(a: number, b: number): boolean {
 }
 const order: number[] = Array.from({ length: MOST_KEYS }, (_, i) => i).sort((a, b) => a === b ? 0 : before(a, b) ? -1 : 1)
 
-let crashes = 0, inRecovery = 0, failures = 0, checkpoints = 0, lostTail = 0, kept = 0, outgrown = 0, together = 0, undone = 0, refused = 0, longOnes = 0
+let crashes = 0, looks = 0, looksInJournal = 0, inRecovery = 0, failures = 0, checkpoints = 0, lostTail = 0, kept = 0, outgrown = 0, together = 0, undone = 0, refused = 0, longOnes = 0
 /** `history[i]` are the changes of number i + 1. */
 function compare(e: Engine, history: Change[][], seq: number): void {
   const last: (Change | null)[] = new Array(3 * MOST_KEYS).fill(null) // for each tree and key the change it has its value from
@@ -151,10 +151,14 @@ for (let seed = first; seed < first + seeds; seed++) {
     if (broken) failures++
     simCrash()
     for (let again = 0; ; again++) {
+      const look = (seed + crash + again) % 2 === 0 ? lookAt(history, confirmed) : -1
       const cut = again < 3 && random(3) === 0
       simPlan(cut ? 1 + random(10) : 0, 0)
       e = openStore(folder, frames)
-      if (storeStatus(e) === OK) break
+      if (storeStatus(e) === OK) {
+        if (look >= 0 && Number(lastSeq(e)) !== look) fail(`${lastSeq(e)} changes, but opened for reading there were ${look}`)
+        break
+      }
       if (!cut) fail("open gives " + storeStatus(e))
       inRecovery++
       closeStore(e)
@@ -172,13 +176,26 @@ for (let seed = first; seed < first + seeds; seed++) {
   }
   if (closeStore(e) !== OK) fail("the last close")
 }
+/** Opens for reading only, before anything is repaired: all must be there, and nothing may be written. Gives the last change. */
+function lookAt(history: Change[][], confirmed: number): number {
+  looks++
+  simPlan(0, 0)
+  if (simSize(1) > 0) looksInJournal++
+  const e = openForReading(folder, 1500), seq = Number(lastSeq(e))
+  if (storeStatus(e) !== OK) fail("open for reading gives " + storeStatus(e))
+  if (seq < confirmed || seq > history.length) fail(`confirmed up to ${confirmed}, but for reading only ${seq} is there`)
+  compare(e, history, seq)
+  if (closeStore(e) !== OK) fail("close after reading")
+  if (simCalls() !== 0) fail(`reading made ${simCalls()} writes`)
+  return seq
+}
 function storeStatusAfter(): number {
   const e = openStore(folder, 64), s = storeStatus(e)
   closeStore(e)
   return s
 }
-console.log(`crash: ${seeds} seeds, ${crashes} crashes (${failures} after a failed call, ${inRecovery} more in recovery), ` +
+console.log(`crash: ${seeds} seeds, ${crashes} crashes (${failures} after a failed call, ${inRecovery} more in recovery), ${looks} looks for reading only, ` +
   `${checkpoints} checkpoints, ${kept} times all changes were there and ${lostTail} times some unconfirmed were gone, ${outgrown} times the memory was too small for all pages, ` +
   `${together} transactions of several changes, ${undone} taken back, ${refused} too large, ${longOnes} long values`)
 // A test that never reaches the hard cases proves nothing.
-if (seeds >= 40 && (inRecovery < 20 || checkpoints < seeds || lostTail < 20 || kept < 20 || outgrown < 20 || together < 1000 || undone < 200 || longOnes < 500)) fail("the hard cases are missing")
+if (seeds >= 40 && (inRecovery < 20 || looksInJournal < 200 || checkpoints < seeds || lostTail < 20 || kept < 20 || outgrown < 20 || together < 1000 || undone < 200 || longOnes < 500)) fail("the hard cases are missing")

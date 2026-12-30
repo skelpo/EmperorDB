@@ -2,7 +2,7 @@
 import { BAD_ARGUMENT, type Engine, IO_ERROR, OK } from "../src/engine.ts"
 import { newCursor, next, seek } from "../src/cursor.ts"
 import { begin, checkpoint, closeStore, commit, create, del, end, openStore, put, synced, undo, writeGroup } from "../src/store.ts"
-import { copyCellOut, durableSeq, lastSeq, seenSeq, startSeeing, storeStatus } from "../src/access.ts"
+import { copyCellOut, durableSeq, lastSeq, rowCount, seenSeq, startSeeing, storeStatus } from "../src/access.ts"
 import { Shared } from "../src/shared.ts"
 import { find } from "../src/tree.ts"
 import { simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
@@ -13,7 +13,7 @@ function check(ok: boolean, what: string): void {
   checks++
   if (!ok) { failed++; if (failed < 20) console.log("FAILED " + what) }
 }
-const folder = new Uint8Array([100]), value = new Uint8Array(100)
+const folder = new Uint8Array([100]), other = new Uint8Array([98]), value = new Uint8Array(100)
 const keyOf = (i: number): Uint8Array => new Uint8Array([107, i >> 8, i & 255])
 function start(): Engine {
   simReset(3)
@@ -388,6 +388,54 @@ for (let seed = 1; seed <= 500; seed++) {
   s.close()
   check(LogSync.open === first - 1 && LogSync.busy === 0, "closed")
 }
+// A copy between the requests: they go on being saved, and when the promise says OK the copy has all from before it, and nothing
+// without what came before. In half of the seeds the power goes meanwhile.
+let copies = 0, noCopies = 0, during = 0
+for (let seed = 1; seed <= 120; seed++) {
+  let x = (Math.imul(seed, 0x9e3779b1) | 1) >>> 0
+  const random = (n: number): number => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
+  simReset(seed); simPlan(0, 0)
+  check(create(folder, 256 * 4096) === OK, "create")
+  const e = openStore(folder, 200), s = new Shared(e, "d"), big = new Uint8Array(1500)
+  let confirmed = 0, made = 0, result = -1
+  const save = (): void => {
+    const i = made
+    if (put(e, 0, keyOf(i), 3, big, 1 + random(1500), 0n) !== OK) return
+    made++
+    void s.saved().then(status => { if (status === OK && i + 1 > confirmed) confirmed = i + 1 })
+  }
+  for (let i = random(600); i > 0; i--) save()
+  await s.saved()
+  const wanted = made
+  if (seed % 2 === 0) simPlan(1 + random(60), 0)
+  void s.backup(other).then(status => { result = status })
+  if (seed % 2 === 1) check(await s.backup(other) === BAD_ARGUMENT, "a second one meanwhile")
+  for (let i = 0; i < 3000 && result < 0; i++) { simTurns(random(5)); if (seed % 5 !== 0) for (let n = random(6); n > 0; n--) save(); await new Promise(done => setTimeout(done, 0)) }
+  check(result >= 0, `seed ${seed}: it has no end`)
+  if (seed % 2 === 1) check(result === OK && storeStatus(e) === OK, `seed ${seed}: the copy gives ${result}`)
+  for (let i = 0; i < 8; i++) await turn()
+  if (made > wanted) during++
+  const told = confirmed
+  simCrash()
+  const f = openStore(folder, 400), c = openStore(other, 400)
+  let there = 0, copied = 0
+  while (there <= made && has(f, there)) there++
+  check(storeStatus(f) === OK && there >= told, `seed ${seed}: told of ${told} changes, ${there} are there`)
+  if (storeStatus(c) === OK) {
+    copies++
+    while (copied <= made && has(c, copied)) copied++
+    check(copied >= wanted && Number(rowCount(c, 0)) === copied, `seed ${seed}: the copy has ${copied} of ${wanted}, and ${rowCount(c, 0)} rows`)
+  } else { noCopies++; check(result !== OK, `seed ${seed}: a copy that is done cannot be opened`) }
+  closeStore(f); closeStore(c); s.close()
+}
+{ // closed while a copy is made
+  simReset(1); simPlan(0, 0)
+  check(create(folder, 256 * 4096) === OK, "create")
+  const e = openStore(folder, 200), s = new Shared(e, "d"), copy = s.backup(other)
+  check(s.close() === OK && await copy === BAD_ARGUMENT && await s.backup(other) === BAD_ARGUMENT, "the close ends it")
+}
+check(copies > 70 && noCopies > 20 && during > 60, `the cases are missing: ${copies}, ${noCopies}, ${during}`)
+console.log(`shared: ${copies} copies between requests, ${noCopies} not done when the power went`)
 check(inFlight > 30, `the power went during a sync only ${inFlight} times`)
 console.log(`shared: ${crashes} power failures, ${inFlight} during a sync, ${lost} with a loss`)
 console.log(`shared: ${checks} checks, ${failed} failed`)

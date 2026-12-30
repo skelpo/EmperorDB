@@ -4,6 +4,7 @@
 // journal, and from there to their places. A frozen page that is about to change goes to the journal first. FORMATS.md has the
 // files and what an open does with them after a crash.
 import { type i32, type i64, type u32, type u64 } from "@perryts/native"
+import { keepForBackup } from "./backup.ts"
 import { r32 } from "./bytes.ts"
 import { diskRead, diskSync, diskSyncEnd, diskSyncIsDone, diskSyncStart, diskWrite } from "./disk.ts"
 import { type Engine, GROUP, IO_ERROR, OK } from "./engine.ts"
@@ -111,6 +112,18 @@ export function stepCheckpoint(e: Engine): i32 {
   }
   return e.status
 }
+/** Whether `pages` has the state of the last checkpoint that has ended, and nothing of a later one. */
+export function pagesAreStill(e: Engine): boolean { return e.phase < TO_PAGES }
+
+/** A step for somebody who waits for the end of the checkpoint, also when nothing changes any more. */
+export function pushCheckpoint(e: Engine, atOnce: boolean): void {
+  if (e.phase === SEAL && !e.headIsSafe) {
+    if (e.unsynced) return // the sync that is due takes the header along
+    if (!diskSync(logOf(e, e.generation))) { fail(e); return }
+    e.headIsSafe = true
+  }
+  step(e, atOnce)
+}
 /** Writes all that is left, and waits for the disk. */
 export function finishCheckpoint(e: Engine): i32 {
   while (e.phase !== 0 && e.status === OK) step(e, true)
@@ -174,6 +187,7 @@ function place(e: Engine): void {
     const first = entryPage(list, e.placed + from)
     let to: u32 = from + 1
     while (to < n && entryPage(list, e.placed + to) === first + to - from) to++
+    if (e.backup !== null) keepForBackup(e, first, to - from)
     if (!diskWrite(e.pagesFile, b, from * PAGE, (to - from) * PAGE, BigInt(first) * 16384n)) { fail(e); return }
     from = to
   }

@@ -71,6 +71,7 @@ export function setTree(b: Uint8Array, g: u32, t: u32, root: u32, height: u32, r
 
 export function setWithRoom(b: Uint8Array, g: u32, kind: u32, page: u32): void { w32(b, g + WITH_ROOM + 4 * kind, page) }
 
+export function pagesOfMeta(b: Uint8Array): u32 { return r32(b, 56) }
 export function metaIsWhole(b: Uint8Array, g: u32): boolean {
   return pageIsWhole(b, g, 0) && b[g + 16] === META && r64(b, g + 32) === MAGIC
 }

@@ -13,8 +13,13 @@ export function diskOpen(path: Uint8Array): i32 {
   return open(path, O_RDWR | (__platform__ === 0 ? 0x1000000 : 0x80000), 0)
 }
 
-/** Keeps every other open of this file from getting the lock, until the close or the end of the process. False when one has it. */
-export function diskLock(fd: i32): boolean { return flock(fd, 6) === 0 } // LOCK_EX | LOCK_NB
+export function diskOpenForReading(path: Uint8Array): i32 {
+  return open(path, O_RDONLY | (__platform__ === 0 ? 0x1000000 : 0x80000), 0)
+}
+
+/** Keeps every other open of this file from getting the lock, until the close or the end of the process; a `shared` one only
+ * those that want it alone. False when another has it. */
+export function diskLock(fd: i32, shared: boolean): boolean { return flock(fd, shared ? 5 : 6) === 0 } // LOCK_NB with LOCK_SH or LOCK_EX
 
 /** Makes a file, or empties it. */
 export function diskCreate(path: Uint8Array): i32 {
