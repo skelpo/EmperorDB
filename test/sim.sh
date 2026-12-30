@@ -7,4 +7,4 @@ cp test/disk.sim.ts "$1/src/disk.ts"
 cp test/sync.sim.ts "$1/src/sync.ts"
 ln -s "$PWD/node_modules" "$1/node_modules"
 # These are only right with the simulated disk, so their types are checked there.
-sed -e 's|"test/crash.ts", *||; s|"test/damage.ts", *||; s|"test/transactions.ts", *||; s|"test/tables.ts", *||; s|"test/shared.ts", *||; s|"test/errors.ts", *||' -e '/"test\/crash.ts",$/d; /"test\/damage.ts",$/d; /"test\/transactions.ts",$/d; /"test\/tables.ts",$/d; /"test\/shared.ts",$/d; /"test\/errors.ts",$/d' tsconfig.json > "$1/tsconfig.json"
+sed -e 's|"test/crash.ts", *||; s|"test/damage.ts", *||; s|"test/transactions.ts", *||; s|"test/tables.ts", *||; s|"test/shared.ts", *||; s|"test/errors.ts", *||; s|"test/catalog.ts", *||' -e '/"test\/crash.ts",$/d; /"test\/damage.ts",$/d; /"test\/transactions.ts",$/d; /"test\/tables.ts",$/d; /"test\/shared.ts",$/d; /"test\/errors.ts",$/d; /"test\/catalog.ts",$/d' tsconfig.json > "$1/tsconfig.json"

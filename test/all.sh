@@ -13,18 +13,18 @@ rust_tests() ( cd rust && cargo test --release 2>&1 | grep -E "^test |error|pani
 sim() ( cd out/sim && "../$1" "${@:2}" )
 all() { local p; for p in "$@"; do wait "$p" || bad=1; done; }
 blood() { blood/build.sh blood "$E/out/blood" > out/blood.log 2>&1 || { echo "NOT COMPILED blood"; head -30 out/blood.log; }; }
-P="blood formats rows tree store damage crash transactions tables shared errors kill-child kill-slow kill-tables tables-slow"
+P="blood formats rows tree store damage crash transactions tables shared errors catalog kill-child kill-slow kill-tables tables-slow"
 for p in $P; do rm -f "out/$p"; done # an old program must not pass for a new one
 test/sim.sh out/sim; test/slow.sh out/slow; t=$SECONDS
 [ -n "${BLOOD:-}" ] && blood &
 rust & compile . test/formats.ts formats & compile . test/rows.ts rows & compile . test/tree.ts tree & compile . bench/store.ts store & wait
 compile out/sim test/damage.ts damage & compile out/sim test/transactions.ts transactions & compile out/sim test/tables.ts tables & compile out/sim test/shared.ts shared & compile out/sim test/crash.ts crash & wait
 compile . test/kill-child.ts kill-child & compile out/slow test/kill-child.ts kill-slow & rust_tests > out/rust.out & wait
-compile out/sim test/errors.ts errors & compile . test/kill-tables.ts kill-tables & compile out/slow test/kill-tables.ts tables-slow & wait
+compile out/sim test/errors.ts errors & compile out/sim test/catalog.ts catalog & compile . test/kill-tables.ts kill-tables & compile out/slow test/kill-tables.ts tables-slow & wait
 cat out/rust.out; grep -q "ok$" out/rust.out && ! grep -qE "FAILED|error" out/rust.out || bad=1
 echo "== compiled in $((SECONDS - t)) s"
 a=()
-part formats out/formats & a+=($!); part rows out/rows & a+=($!); part damage sim damage & a+=($!); part transactions sim transactions & a+=($!); part tables sim tables 1 30 & a+=($!); part shared sim shared & a+=($!); part errors sim errors & a+=($!)
+part formats out/formats & a+=($!); part rows out/rows & a+=($!); part damage sim damage & a+=($!); part transactions sim transactions & a+=($!); part tables sim tables 1 30 & a+=($!); part shared sim shared & a+=($!); part errors sim errors & a+=($!); part catalog sim catalog 1 40 & a+=($!)
 part tree1 out/tree 1 8 6000 & a+=($!); part tree2 out/tree 9 8 6000 & a+=($!)
 part crash1 sim crash 1 40 & a+=($!); part crash2 sim crash 41 40 & a+=($!)
 part twins test/twins.sh "$E/out/store" "$E/rust/target/release/store_tool" "$DATA/twins" & a+=($!)
@@ -36,7 +36,7 @@ part kill-slow node test/kill.ts out/kill-slow "$DATA/slow" $n $((n > 200 ? 4 : 
 part kill-tables node test/kill.ts out/kill-tables "$DATA/rows" $n $((n > 200 ? 4 : 2)) & a+=($!)
 part tables-slow node test/kill.ts out/tables-slow "$DATA/rows-slow" $n $((n > 200 ? 4 : 2)) & a+=($!)
 if [ "${1:-}" = long ]; then
-  part crash3 sim crash 1000 420 & a+=($!); part crash4 sim crash 2000 420 & a+=($!); part tables2 sim tables 1000 600 & a+=($!)
+  part crash3 sim crash 1000 420 & a+=($!); part crash4 sim crash 2000 420 & a+=($!); part tables2 sim tables 1000 600 & a+=($!); part catalog2 sim catalog 1000 600 & a+=($!)
 fi
 all "${a[@]}"
 [ $bad = 0 ] && echo "ALL PASSED" || echo "SOMETHING FAILED"

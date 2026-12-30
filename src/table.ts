@@ -2,19 +2,20 @@
 // Tables: rows, the entries of their indexes, and texts that are too long for a row. One change of a row changes all three
 // in one transaction. Each table, each index and the long texts of a table have a tree of their own; FORMATS.md has the keys.
 // Field 0 is the id, an i64.
-import { alloc, free, type i32, type i64, u32, type u64, u8 } from "@perryts/native"
+import { alloc, free, type i32, i64, u32, type u64, u8 } from "@perryts/native"
 import { r16, w64 } from "./bytes.ts"
 import { Cursor, freeCursor, newCursor, next, seek } from "./cursor.ts"
 import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, NOT_FOUND, OK, TOO_LARGE } from "./engine.ts"
 import { idAt, keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "./key.ts"
-import { readValue } from "./long.ts"
+import { readValue, valueSize } from "./long.ts"
 import { MAX_INLINE, MAX_KEY, MAX_VALUE, RECORD_HEADER } from "./record.ts"
-import { BOOL, freeLayout, freeWriter, getBool, getI32, getI64, I32, I64, isNull, isOutside, Layout, newLayout, newWriter, putNull, putOutside, putText, rowEnd, textLength, textStart, Writer } from "./row.ts"
+import { BOOL, freeLayout, freeWriter, getBool, getI32, getI64, I32, I64, isNull, isOutside, Layout, layoutOf, newLayout, newWriter, putNull, putOutside, putText, rowEnd, textLength, textStart, upgradeRow, Writer } from "./row.ts"
 import { begin, del, end, put } from "./store.ts"
 import { compare, find } from "./tree.ts"
 
 const MOST_INDEXES = 32
 const MOST_PARTS = 256 // fields of all indexes of a table
+export const COPY_ROOM = 8192 // for a row in today's layout: one of an older version can have more than 4,096 bytes there
 export const ROW_AT = 12 // where the row starts in its cell: after the two lengths and the id
 
 // Where a text of the new row goes
@@ -34,6 +35,15 @@ export class Table {
   parts: Uint8Array | null = null // for each: field, 1 when it goes down
   partCount: u32 = 0
   clash: u32 = 0
+  status: i32 = OK // of `openTable`
+  building: Uint8Array | null = null // index -> 1 as long as it does not have all rows, 2 when it was given up
+  from: BigInt64Array | null = null // then only those with an id below this one
+  wide: Uint8Array | null = null // a row with texts brought in
+  wideWriter: Writer | null = null
+  definition: Uint8Array | null = null // as the catalog has it; null for a table that is not in it
+  definitionEnd: u32 = 0
+  name: Uint8Array | null = null // its key in the catalog
+  tidying: boolean = false // `tidyTable` writes a row anew: indexes that do not have it yet get their turn later
   // For the change that is being made
   place: Uint8Array | null = null
   writer: Writer | null = null
@@ -61,7 +71,9 @@ export function newTable(version: u32, kinds: Uint8Array, optional: Uint8Array, 
   t.place = alloc(u8, count)
   t.row = alloc(u8, MAX_INLINE)
   t.writer = newWriter(t.layout!, t.row!)
-  t.old = alloc(u8, MAX_INLINE)
+  t.old = alloc(u8, COPY_ROOM)
+  t.building = alloc(u8, MOST_INDEXES)
+  t.from = alloc(i64, MOST_INDEXES)
   t.key = alloc(u8, MAX_KEY + 9 * MOST_PARTS + 8) // texts stop at its end, and the others have room behind them
   t.oldKey = alloc(u8, MAX_KEY + 9 * MOST_PARTS + 8)
   t.id = alloc(u8, 9)
@@ -69,6 +81,18 @@ export function newTable(version: u32, kinds: Uint8Array, optional: Uint8Array, 
   return t
 }
 export function freeTable(t: Table): void {
+  if (t.definition !== null) free(t.definition!)
+  if (t.name !== null) free(t.name!)
+  if (t.layout === null) { // it could not be opened
+    free(t)
+    return
+  }
+  if (t.wide !== null) {
+    freeWriter(t.wideWriter!)
+    free(t.wide!)
+  }
+  free(t.building!)
+  free(t.from!)
   freeWriter(t.writer!)
   freeLayout(t.layout!)
   freeCursor(t.cursor!)
@@ -100,6 +124,21 @@ export function addIndex(t: Table, tree: u32, unique: boolean, fields: Uint8Arra
   t.partCount += count
   x[at + 3] = t.partCount
   t.indexCount++
+}
+
+/** Whether index `i` has, or must get, the entry of the row with this id. */
+export function covers(t: Table, i: u32, id: i64): boolean { return t.building![i] === 0 || id < t.from![i] }
+
+/** Index `i` cannot be built: from now on the table is as if it did not have it. */
+export function giveUp(t: Table, i: u32): void {
+  t.building![i] = 2
+  t.from![i] = -0x8000000000000000n
+  t.indexed!.fill(0)
+  for (let j: u32 = 0; j < t.indexCount; j++) {
+    if (t.building![j] === 2) continue
+    const last = t.indexes![4 * j + 3]
+    for (let p = t.indexes![4 * j + 2]; p < last; p++) t.indexed![t.parts![2 * p]] = 1
+  }
 }
 
 export function rowId(t: Table, b: Uint8Array): i64 { return getI64(t.layout!, b, 0, 0) }
@@ -134,7 +173,7 @@ export function textKey(out: Uint8Array, id: i64, f: u32): u32 {
 }
 
 /** Whether a unique index has no say, because a field is null. */
-function anyNull(t: Table, i: u32, b: Uint8Array): boolean {
+export function anyNull(t: Table, i: u32, b: Uint8Array): boolean {
   const last = t.indexes![4 * i + 3]
   for (let p = t.indexes![4 * i + 2]; p < last; p++) if (isNull(b, 0, t.parts![2 * p])) return true
   return false
@@ -159,18 +198,33 @@ export function findRow(e: Engine, t: Table, id: i64): u32 {
   const at = find(e, t.tree, t.id!, keyI64(t.id!, 0, id))
   return at === 0 ? 0 : at + ROW_AT
 }
-/** Copies a row, at most 4,096 bytes, and returns how many; 0 when there is none or after an error. */
+/** Copies a row, in today's layout, and returns how many bytes it has, less than COPY_ROOM; 0 when there is none or after an error. */
 export function copyRow(e: Engine, t: Table, id: i64, out: Uint8Array): u32 {
   const r = findRow(e, t, id), m = e.mem!
   if (r === 0) return 0
-  const n = r16(m, r - ROW_AT + 2)
-  out.set(m.subarray(r, r + n))
-  return n
+  const n = r16(m, r - ROW_AT + 2), now = t.layout!
+  if (r16(m, r) === now.version) {
+    out.set(m.subarray(r, r + n))
+    return n
+  }
+  const then = layoutOf(now, r16(m, r))
+  if (then === null) {
+    e.status = DAMAGED
+    return 0
+  }
+  return upgradeRow(then!, now, m, r, n, out)
 }
 /** Copies a text of a row, wherever it is; `out` has room for it. False when there is none or after an error. */
 export function copyText(e: Engine, t: Table, id: i64, f: u32, out: Uint8Array): boolean {
-  const r = findRow(e, t, id), m = e.mem!, l = t.layout!
-  if (r === 0 || isNull(m, r, f)) return false
+  const r = findRow(e, t, id), m = e.mem!
+  if (r === 0) return false
+  const x = layoutOf(t.layout!, r16(m, r))
+  if (x === null) {
+    e.status = DAMAGED
+    return false
+  }
+  const l = x!
+  if (f >= l.count || isNull(m, r, f)) return false
   if (isOutside(l, m, r, f)) {
     const at = find(e, t.outside, t.id!, textKey(t.id!, id, f))
     return at !== 0 && readValue(e, at, out)
@@ -223,9 +277,12 @@ function placeTexts(t: Table, b: Uint8Array, had: boolean): i32 {
 /** Whether the row may have its places in the indexes. */
 function checkIndexes(e: Engine, t: Table, b: Uint8Array, had: boolean): i32 {
   const key = t.key!, oldKey = t.oldKey!
+  const id = rowId(t, b)
   for (let i: u32 = 0; i < t.indexCount; i++) {
+    if (t.building![i] === 2 || (t.tidying && !covers(t, i, id))) continue
     const kn = indexKey(t, i, b, key)
     if (kn === 0) return TOO_LARGE
+    if (!covers(t, i, id)) continue
     if (t.indexes![4 * i + 1] === 0 || anyNull(t, i, b)) continue
     if (had && compare(key, 0, kn, oldKey, 0, indexKey(t, i, t.old!, oldKey)) === 0) continue
     if (findEntry(e, t, t.indexes![4 * i], key, kn - 8) !== 0) {
@@ -264,6 +321,7 @@ function write(e: Engine, t: Table, b: Uint8Array, had: boolean): i32 {
     if (status !== OK) return status
   }
   for (let i: u32 = 0; i < t.indexCount; i++) {
+    if (!covers(t, i, id)) continue
     const tree = t.indexes![4 * i], kn = indexKey(t, i, b, key)
     if (had) {
       const on = indexKey(t, i, old, oldKey)
@@ -307,7 +365,63 @@ export function insertRow(e: Engine, t: Table, b: Uint8Array, time: u64): i32 {
 export function updateRow(e: Engine, t: Table, b: Uint8Array, time: u64): i32 {
   if (e.status !== OK) return e.status
   if (copyRow(e, t, rowId(t, b), t.old!) === 0) return e.status !== OK ? e.status : NOT_FOUND
-  return change(e, t, b, true, time)
+  if (!keepsIndexed(t, b, t.indexed!)) return change(e, t, b, true, time)
+  const status = bringIn(e, t, b, t.indexed!)
+  return status === OK ? change(e, t, t.wide!, true, time) : status
+}
+
+/** Whether a text is outside that is in an index, one of the fields with 1 in `on`: it was put there before the index was. */
+export function keepsIndexed(t: Table, b: Uint8Array, on: Uint8Array): boolean {
+  const l = t.layout!
+  for (let f: u32 = 1; f < l.count; f++) if (on[f] === 1 && l.texts![f] === 1 && isOutside(l, b, 0, f)) return true
+  return false
+}
+/** Writes the row in `b` to `wide`, with the texts in it that have 1 in `on`. The outside ones are those of the stored row. */
+export function bringIn(e: Engine, t: Table, b: Uint8Array, on: Uint8Array): i32 {
+  const l = t.layout!, id = rowId(t, b)
+  let size: u32 = l.fixed
+  for (let f: u32 = 1; f < l.count; f++) {
+    if (l.texts![f] === 0) continue
+    const n = textLength(l, b, 0, f), outside = isOutside(l, b, 0, f)
+    if (outside && on[f] === 1 && n > MAX_KEY) return TOO_LARGE
+    size += outside && on[f] === 0 ? 4 : n
+  }
+  if (t.wide === null || t.wide!.length < size) {
+    if (t.wide !== null) {
+      freeWriter(t.wideWriter!)
+      free(t.wide!)
+    }
+    t.wide = alloc(u8, size + COPY_ROOM)
+    t.wideWriter = newWriter(l, t.wide!)
+  }
+  const w = t.wideWriter!, wide = t.wide!
+  wide.set(b.subarray(0, l.fixed))
+  w.end = l.fixed
+  for (let f: u32 = 1; f < l.count; f++) {
+    if (l.texts![f] === 0) continue
+    if (isNull(b, 0, f)) {
+      putNull(w, f)
+      continue
+    }
+    const from = textStart(l, b, 0, f), n = textLength(l, b, 0, f)
+    if (!isOutside(l, b, 0, f)) putText(w, f, b.subarray(from, from + n), n)
+    else if (on[f] === 0) putOutside(w, f, n)
+    else {
+      const at = find(e, t.outside, t.id!, textKey(t.id!, id, f))
+      if (at === 0) return missing(e, e.status === OK ? NOT_FOUND : e.status)
+      if (valueSize(e.mem!, at) !== n) return BAD_ARGUMENT
+      if (!readValue(e, at, wide.subarray(w.end))) return e.status
+      putText(w, f, wide.subarray(w.end), n)
+    }
+  }
+  return OK
+}
+/** The change of a row that `tidyTable` needs: the row in `wide` takes the place of the one in `old`. */
+export function rewriteRow(e: Engine, t: Table): i32 {
+  t.tidying = true
+  const status = change(e, t, t.wide!, true, 0n)
+  t.tidying = false
+  return status
 }
 
 function erase(e: Engine, t: Table, id: i64): i32 {
@@ -318,6 +432,7 @@ function erase(e: Engine, t: Table, id: i64): i32 {
     if (status !== OK) return status
   }
   for (let i: u32 = 0; i < t.indexCount; i++) {
+    if (!covers(t, i, id)) continue
     const status = del(e, t.indexes![4 * i], key, indexKey(t, i, old, key), 0n)
     if (status !== OK) return status
   }

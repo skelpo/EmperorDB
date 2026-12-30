@@ -1,6 +1,6 @@
 "use native"
 // For tests: whether all pages in use make correct trees.
-import { alloc, free, type u32, u8 } from "@perryts/native"
+import { alloc, free, u32, u8 } from "@perryts/native"
 import { r16, r32 } from "./bytes.ts"
 import { Engine, NO_PAGE } from "./engine.ts"
 import { pagesOf } from "./long.ts"
@@ -9,8 +9,8 @@ import { MAX_INLINE, MAX_VALUE } from "./record.ts"
 import { beginOperation, fix } from "./pool.ts"
 import { cellAt, childPage, compare, find } from "./tree.ts"
 import { freeCursor, newCursor, next, seek } from "./cursor.ts"
-import { isNull, isOutside, textLength } from "./row.ts"
-import { entryId, indexKey, ROW_AT, rowId, Table, textKey } from "./table.ts"
+import { isNull, isOutside, layoutOf, textLength, upgradeRow } from "./row.ts"
+import { COPY_ROOM, covers, entryId, indexKey, ROW_AT, rowId, Table, textKey } from "./table.ts"
 import { valueSize } from "./long.ts"
 
 class Found { rows: u32 = 0; pages: u32 = 0; problem: u32 = 0 }
@@ -121,7 +121,8 @@ function visit(e: Engine, number: u32, level: u32, height: u32, low: Uint8Array,
  * 1 something cannot be read, 2 a row of another version or whose first field is not its key, 3 a row without its entry in an
  * index, 4 an outside text that is missing or has another length, 5 entries of an index without a row, 6 texts without a row. */
 export function tableProblem(e: Engine, t: Table): u32 {
-  using row = alloc(u8, MAX_INLINE)
+  using row = alloc(u8, COPY_ROOM)
+  using covered = alloc(u32, t.indexCount + 1) // rows that an index has which is being built
   using key = alloc(u8, t.key!.length)
   const m = e.mem!, l = t.layout!, c = newCursor()
   let problem: u32 = 0, texts: u32 = 0
@@ -129,9 +130,13 @@ export function tableProblem(e: Engine, t: Table): u32 {
   for (let at = next(e, c); at !== 0 && problem === 0; at = next(e, c)) {
     const vn = r16(m, at + 2)
     if (r16(m, at) !== 8 || vn > MAX_INLINE) { problem = 2; break }
-    row.set(m.subarray(at + ROW_AT, at + ROW_AT + vn))
-    if (r16(row, 0) !== l.version || rowId(t, row) !== entryId(e, at)) { problem = 2; break }
+    const then = layoutOf(l, r16(m, at + ROW_AT))
+    if (then === null) { problem = 2; break }
+    upgradeRow(then!, l, m, at + ROW_AT, vn, row)
+    if (rowId(t, row) !== entryId(e, at)) { problem = 2; break }
     for (let i: u32 = 0; i < t.indexCount && problem === 0; i++) {
+      if (!covers(t, i, rowId(t, row))) continue
+      if (t.building![i] === 1) covered[i] = covered[i] + 1
       const kn = indexKey(t, i, row, key)
       if (kn === 0 || find(e, t.indexes![4 * i], key, kn) === 0) problem = 3
     }
@@ -146,6 +151,6 @@ export function tableProblem(e: Engine, t: Table): u32 {
   if (e.status !== 0) return 1
   if (problem !== 0) return problem
   // Every row has its entries and texts. If there are not more of them, there are no others.
-  for (let i: u32 = 0; i < t.indexCount; i++) if (e.rows![t.indexes![4 * i]] !== e.rows![t.tree]) return 5
+  for (let i: u32 = 0; i < t.indexCount; i++) if (t.building![i] !== 2 && e.rows![t.indexes![4 * i]] !== (t.building![i] === 1 ? BigInt(covered[i]) : e.rows![t.tree])) return 5
   return e.rows![t.outside] === BigInt(texts) ? 0 : 6
 }

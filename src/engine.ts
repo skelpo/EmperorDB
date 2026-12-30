@@ -15,6 +15,8 @@ export const TOO_SMALL = 6 // the memory cannot hold all changed pages
 export const EXISTS = 7
 export const TOO_LARGE = 8 // a transaction with more than the memory or the log can take at once
 export const IN_USE = 9 // the database is open already, here or in another program
+export const OTHER_TABLE = 10 // the table in the database is not the one that the program describes
+export const MORE = 11 // there is more to do
 
 // One operation changes up to 20 pages, and up to 17 more for a long value.
 export const LEAST_FRAMES = 40

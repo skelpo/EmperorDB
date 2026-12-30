@@ -4,6 +4,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
 
 - Bytes to bytes, in order of the keys: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Up to 1,000 trees in one database, each with its own keys: a table is one, an index is another, and one transaction can change several. `begin` and `end` make several changes one: after a crash all of them are there or none. `undo` takes them back. Keys up to 1024 bytes, values up to 256 KB; those over 4 KB have pages of their own.
 - Tables on top of it (`src/table.ts`): a row, its entries in the indexes and its long texts change as one. Fields are read where they lie, without making objects of a row.
+- The database knows its tables (`src/catalog.ts`): `openTable` compares what the program says with what is there. New fields at the end that may be null are there at once, without touching a row; new indexes are built by `tidyTable` in steps between other work, and go on after a crash where they were. Anything else is refused with `OTHER_TABLE`, and nothing changes.
 - `Shared` (`src/shared.ts`) lets the requests of a server share syncs, and the server goes on while the disk works. Each request has its `request()`: it uses the engine through `run`, and answers after `saved()`, also if it only reads. That waits only if something the request has seen or changed is not on the disk yet.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
 - One process at a time: a second open of the same database gives `IN_USE`. One thread for everything but the syncs of `Shared`. macOS and Linux.
@@ -21,6 +22,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     test/sim.sh out/sim && (cd out/sim && node test/damage.ts)       # damaged files
     test/sim.sh out/sim && (cd out/sim && node test/transactions.ts) # several changes as one
     test/sim.sh out/sim && (cd out/sim && node test/tables.ts)       # rows with their indexes and long texts
+    test/sim.sh out/sim && (cd out/sim && node test/catalog.ts)      # tables whose fields and indexes change
     test/sim.sh out/sim && (cd out/sim && node test/shared.ts)       # requests that share a sync
     test/sim.sh out/sim && (cd out/sim && node test/errors.ts)       # failed reads, a full disk, a second open
     node test/plant.ts                                               # plants mistakes; the tests must catch each

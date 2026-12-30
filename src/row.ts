@@ -13,6 +13,7 @@ const OUTSIDE = 0x80000000 // added to the end of a text that is stored outside 
 
 /** Where the fields of one version of a table are. */
 export class Layout {
+  older: Layout | null = null // of the version before
   version: u32 = 0
   count: u32 = 0
   place: Uint32Array | null = null // field -> its bytes, or where its end is when it is a text
@@ -46,11 +47,19 @@ export function newLayout(version: u32, kinds: Uint8Array): Layout {
   return l
 }
 export function freeLayout(l: Layout): void {
+  if (l.older !== null) freeLayout(l.older!)
   free(l.place!)
   free(l.before!)
   free(l.texts!)
   free(l.kinds!)
   free(l)
+}
+
+/** The layout of a row's version, null when the table never had it. */
+export function layoutOf(l: Layout, version: u32): Layout | null {
+  let x: Layout | null = l
+  while (x !== null && x!.version !== version) x = x!.older
+  return x
 }
 
 /** Makes rows in `b`, from byte 0 on. After `startRow` each field is put once, in the order of their numbers. */

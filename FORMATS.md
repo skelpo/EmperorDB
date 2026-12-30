@@ -80,6 +80,28 @@ Field 0 of a row is its id, an i64. A table has one tree for its rows, one for i
 
 In a unique index no two rows have the same fields, except when one of them is null.
 
+A row can have an older version than the table. Then it has the first fields only, as many as that version has, and the others are null.
+
+## The catalog
+Tree 0. A key that starts with 1 has the name of a table behind it, 1 to 255 bytes. The value is its definition:
+
+| Bytes | Field |
+| --- | --- |
+| 0 | format of the definition, 1 |
+| 1 | number of indexes |
+| 2-3 | number of fields, 1 to 256 |
+| 4-7 | tree of the rows |
+| 8-11 | tree of the outside texts |
+| 12-13 | the version of the table |
+| 14-15 | 0 |
+| 16- | for each version, the first one first: how many fields it has (2) |
+| then | for each field: kind (1 bool, 2 i32, 3 i64, 4 text), 1 when it may be null, length of the name (1), name |
+| then | for each index: tree (4), state (1), 1 when it is unique, number of its fields (1), length of the name (1), then for each field its number and 1 when it sorts down, then the name |
+
+The state of an index is 0 when it has all rows, 1 while it is being built, and 2 when nobody uses it any more and its entries are taken out. While it is being built it has the rows whose id is below a certain one. That id is in the catalog too, as a key of fields has it: the key is 2, then the tree of the index (4). Without it the index has no rows yet.
+
+A definition has at most 131,072 bytes.
+
 ## Keys
 The bytes of a key sort as its fields do, one after the other.
 
