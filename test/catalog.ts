@@ -140,6 +140,30 @@ const F: Field[] = [["id", I64, false], ["slug", TEXT, false], ["n", I32, true],
   compare(e, t, F, rows); nothingLeft(e, [[t, 1]])
   freeTable(t); closeStore(e)
 }
+{ // a step of a building is one transaction, the last one too: found by a kill (seed 1002) that came between its entries and "ready".
+  // So that the log is written in between, the group is almost as full as it can be for one more transaction.
+  let ready = 0, open_ = 0
+  for (let pending = 455; pending < 490 && failed === 0; pending++) for (let cut = 1; cut < 8; cut++) {
+    place = `the last step after ${pending} changes, cut at ${cut}`
+    let e = start(), rows: Rows = new Map(), t = open(e, "t", F, [])
+    for (let i = 0; i < 60; i++) { const r: Row = [BigInt(i), bytes("s" + i), i, null]; rows.set(BigInt(i), r); insert(e, t, r) }
+    freeTable(t); t = open(e, "t", F, [on("slug", true, 1)])
+    check(tidyTable(e, t, 40) === MORE && commit(e) === OK, "the first step")
+    for (let i = 0; i < pending; i++) { const r: Row = [BigInt(i % 60), bytes("s" + i % 60), i, fill(1000, 7)]; rows.set(BigInt(i % 60), r); check(update(e, t, r) === OK, "update") }
+    simPlan(cut, 0)
+    const seq = lastSeq(e), status = tidyTable(e, t, 40)
+    if (storeStatus(e) === OK) check(status === MORE && indexIsReady(t, 0) && lastSeq(e) === seq + 1n, `the last step gives ${status} and ${lastSeq(e) - seq} transactions`)
+    freeTable(t); closeStore(e); simCrash(); simPlan(0, 0)
+    e = openStore(folder, 300); t = open(e, "t", F, [on("slug", true, 1)])
+    if (indexIsReady(t, 0)) ready++; else open_++
+    check(tableProblem(e, t) === 0, "table problem " + tableProblem(e, t))
+    for (const id of [45n, 59n]) check(update(e, t, [id, bytes("other" + id), 1, null]) === OK, "a change after it")
+    check(finish(e, t, 7) === OK && tableProblem(e, t) === 0, "and at the end " + tableProblem(e, t))
+    freeTable(t); closeStore(e)
+  }
+  place = "fixed"
+  check(ready > 20 && open_ > 20, `${ready} times ready, ${open_} times not`)
+}
 { // two rows with the same fields: the index is given up, the table goes on, and it can be tried again
   const e = start()
   let t = open(e, "pages", F, [])

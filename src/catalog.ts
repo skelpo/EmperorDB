@@ -5,7 +5,7 @@
 import { alloc, free, type i32, type i64, type u32, u8 } from "@perryts/native"
 import { r16, r32, r64, w16, w32, w64 } from "./bytes.ts"
 import { freeCursor, newCursor, next, seek } from "./cursor.ts"
-import { BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, MORE, NO_PAGE, OK, OTHER_TABLE, TOO_LARGE } from "./engine.ts"
+import { BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, MORE, NO_PAGE, NOT_FOUND, OK, OTHER_TABLE, TOO_LARGE } from "./engine.ts"
 import { idAt, keyI64 } from "./key.ts"
 import { readValue, valueSize } from "./long.ts"
 import { TREES } from "./page.ts"
@@ -279,19 +279,24 @@ function recordOf(t: Table, tree: u32): u32 {
 }
 function saveDefinition(e: Engine, t: Table): i32 { return put(e, CATALOG, t.name!, t.name!.length, t.definition!, t.definitionEnd, 0n) }
 
-/** Ends the building of index `i`: from now on it is `state`. */
-function endBuilding(e: Engine, t: Table, i: u32, state: u32): i32 {
-  const tree = t.indexes![4 * i], at: u32 = recordOf(t, tree) + 4, d = t.definition!
+/** Inside a transaction: the building of index `i` ends with it, and the index is `state` then. */
+function writeState(e: Engine, t: Table, i: u32, state: u32): i32 {
+  const tree = t.indexes![4 * i]
   using k = alloc(u8, 8)
+  t.definition![recordOf(t, tree) + 4] = state
+  const status = saveDefinition(e, t)
+  if (status !== OK) return status
+  const gone = del(e, CATALOG, k, progressKey(k, tree), 0n)
+  return gone === NOT_FOUND ? OK : gone // it was built in one step
+}
+/** The index cannot be built. */
+function refuse(e: Engine, t: Table, i: u32): i32 {
   let status = begin(e, 0n)
   if (status !== OK) return status
-  d[at] = state
-  status = saveDefinition(e, t)
-  if (status === OK) del(e, CATALOG, k, progressKey(k, tree), 0n)
+  writeState(e, t, i, GOING)
   status = end(e)
-  if (status !== OK) d[at] = BUILDING
-  else if (state === READY) t.building![i] = 0
-  else giveUp(t, i)
+  if (status === OK) giveUp(t, i)
+  else t.definition![recordOf(t, t.indexes![4 * i]) + 4] = BUILDING
   return status
 }
 
@@ -335,21 +340,24 @@ function build(e: Engine, t: Table, i: u32, most: u32): i32 {
     undo(e)
     if (e.status !== OK) return e.status
     t.clash = tree
-    status = endBuilding(e, t, i, GOING)
+    status = refuse(e, t, i)
     return status === OK ? refused : status
   }
-  if (status === OK && !last) {
+  // How far it is belongs to the same transaction as the entries: a crash between them would leave some that nobody keeps.
+  if (status === OK && last) status = writeState(e, t, i, READY)
+  else if (status === OK) {
     keyI64(v, 0, id)
     status = put(e, CATALOG, k, progressKey(k, tree), v, 8, 0n)
   }
+  if (status !== OK) undo(e)
+  else status = end(e)
+  if (e.status !== OK) status = e.status
   if (status !== OK) {
-    undo(e)
-    return e.status !== OK ? e.status : status
+    t.definition![recordOf(t, tree) + 4] = BUILDING
+    return status
   }
-  status = end(e)
-  if (status !== OK) return status
-  if (last) return endBuilding(e, t, i, READY)
-  t.from![i] = id
+  if (last) t.building![i] = 0
+  else t.from![i] = id
   return OK
 }
 
