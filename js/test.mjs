@@ -66,6 +66,9 @@ same([seen, t.first("small desc, name", [1])], [7, null], "queries in a query, a
 // Transactions
 fails(() => db.transaction(() => { t.insert({ name: "gone" }); throw new Error("no") }), /^no$/, "an exception")
 same([t.first("name", ["gone"]), db.transaction(() => t.insert({ name: "stays" })) > 0n], [null, true], "none or all")
+fails(() => db.transaction(async () => { t.insert({ name: "early" }) }), /must not be async/, "a function that waits")
+same(t.first("name", ["early"]), null, "nothing of that either")
+fails(() => db.transaction(() => db.transaction(() => {})), 2, "one in another")
 fails(() => db.transaction(() => { for (let i = 0; i < 9; i++) b.put("k" + i, big.slice(0, 100000)) }), 8, "a transaction too large")
 same([b.get("k0"), t.first("name", ["stays"]).name], [null, "stays"], "nothing of it")
 

@@ -83,7 +83,10 @@ export class Database {
   transaction(work) {
     must(c.begin(this.#open), "begin")
     let result
-    try { result = work() } catch (error) { c.undo(this.#open); throw error }
+    try {
+      result = work()
+      if (typeof result?.then === "function") { result.then(null, () => {}); throw new TypeError("EmperorDB: a transaction cannot wait: its function must not be async") }
+    } catch (error) { if (this.#db !== null) c.undo(this.#db); throw error }
     must(c.end(this.#open), "end")
     return result
   }
