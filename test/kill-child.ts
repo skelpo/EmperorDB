@@ -1,5 +1,5 @@
 // kill-child.ts <folder> <seed> <confirmed>: opens the database, checks it, then writes until kill.ts kills it.
-import { create, openStore } from "../src/store.ts"
+import { closeStore, create, openStore } from "../src/store.ts"
 import { lastSeq, storeStatus } from "../src/access.ts"
 import { tell, verify, writeForever } from "./kill-work.ts"
 
@@ -10,6 +10,9 @@ const made = create(folder, 16 * 4096) // a small log, so that checkpoints are f
 if (made !== 0 && (made !== 7 || confirmed === "new")) process.exit(20 + made)
 const e = openStore(folder, 100)
 if (storeStatus(e) !== 0) process.exit(30 + storeStatus(e))
+const two = openStore(folder, 40)
+if (storeStatus(two) !== 9) process.exit(41) // IN_USE
+closeStore(two)
 if (confirmed !== "new" && lastSeq(e) < BigInt(confirmed)) process.exit(40)
 const wrong = verify(e, Number(seed))
 if (wrong !== 0) process.exit(50 + wrong)

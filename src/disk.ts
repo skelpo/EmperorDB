@@ -5,9 +5,16 @@ import { close, creat, F_FULLFSYNC, fcntl, fdatasync, O_RDONLY, O_RDWR, open, pr
 
 declare const __platform__: number // of Perry: 0 is macOS, 4 is Linux
 declare function lseek(fd: i32, at: i64, from: i32): i64
+declare function flock(fd: i32, how: i32): i32
 
 /** Opens a file for reading and writing; -1 if that fails. A path ends with a 0 byte. */
-export function diskOpen(path: Uint8Array): i32 { return open(path, O_RDWR, 0) }
+export function diskOpen(path: Uint8Array): i32 {
+  // O_CLOEXEC: a program that this one starts must not get the file, and with it the lock.
+  return open(path, O_RDWR | (__platform__ === 0 ? 0x1000000 : 0x80000), 0)
+}
+
+/** Keeps every other open of this file from getting the lock, until the close or the end of the process. False when one has it. */
+export function diskLock(fd: i32): boolean { return flock(fd, 6) === 0 } // LOCK_EX | LOCK_NB
 
 /** Makes a file, or empties it. */
 export function diskCreate(path: Uint8Array): i32 {

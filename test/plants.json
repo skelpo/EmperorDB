@@ -240,5 +240,11 @@
   ["shared", "src/shared.ts", "this.timer ??= setTimeout(() => this.begin(), left); return", "return"],
   ["shared", "src/shared.ts", "* PATIENCE", "* 10"],
   ["shared", "src/shared.ts", "    this.planned = false\n", ""],
-  ["shared", "src/shared.ts", "    this.stopTimer()\n    this.planned = true", "    this.planned = true"]
+  ["shared", "src/shared.ts", "    this.stopTimer()\n    this.planned = true", "    this.planned = true"],
+  ["errors", "src/store.ts", "  else if (!diskLock(e.pagesFile)) e.status = IN_USE\n", ""],
+  ["errors", "src/file.ts", "if (got < 0) return IO_ERROR", "if (got < 0) return DAMAGED"],
+  ["errors", "src/file.ts", "if (got < 0) return IO_ERROR\n  return got === PAGE && pageIsWhole(e.mem!, g, number) ? OK : DAMAGED", "if (got < 0) return OK\n  return got === PAGE && pageIsWhole(e.mem!, g, number) ? OK : DAMAGED"],
+  ["errors", "src/store.ts", "if (!diskWrite(logFile(e), e.group!, 0, size, BigInt(e.logEnd))) return fail(e, IO_ERROR)", "diskWrite(logFile(e), e.group!, 0, size, BigInt(e.logEnd))"],
+  ["errors", "src/store.ts", "  if (!diskWrite(e.pagesFile, b, 0, gathered, BigInt(first) * 16384n) || !diskSync(e.pagesFile)) return fail(e, IO_ERROR)", "  diskWrite(e.pagesFile, b, 0, gathered, BigInt(first) * 16384n)\n  if (!diskSync(e.pagesFile)) return fail(e, IO_ERROR)"],
+  ["errors", "src/store.ts", "  if (!diskWrite(e.journalFile, b, 0, gathered, at) || ", "  diskWrite(e.journalFile, b, 0, gathered, at)\n  if ("]
 ]

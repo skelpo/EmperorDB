@@ -6,7 +6,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
 - Tables on top of it (`src/table.ts`): a row, its entries in the indexes and its long texts change as one. Fields are read where they lie, without making objects of a row.
 - `Shared` (`src/shared.ts`) lets the requests of a server share syncs, and the server goes on while the disk works. Each request has its `request()`: it uses the engine through `run`, and answers after `saved()`, also if it only reads. That waits only if something the request has seen or changed is not on the disk yet.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
-- One process; one thread for everything but the syncs of `Shared`. macOS and Linux.
+- One process at a time: a second open of the same database gives `IN_USE`. One thread for everything but the syncs of `Shared`. macOS and Linux.
 
 `FORMATS.md` describes the files. `rust/` and `blood/` have the same engine in Rust and in Blood. They are there to compare speed and files, not to be used.
 
@@ -22,6 +22,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     test/sim.sh out/sim && (cd out/sim && node test/transactions.ts) # several changes as one
     test/sim.sh out/sim && (cd out/sim && node test/tables.ts)       # rows with their indexes and long texts
     test/sim.sh out/sim && (cd out/sim && node test/shared.ts)       # requests that share a sync
+    test/sim.sh out/sim && (cd out/sim && node test/errors.ts)       # failed reads, a full disk, a second open
     node test/plant.ts                                               # plants mistakes; the tests must catch each
 
 These run in Node. `mini.sh` compiles them with Perry on another Mac, compares the files of both engines, and kills a writing process again and again (`test/kill.ts`).

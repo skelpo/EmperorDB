@@ -21,6 +21,7 @@ class File {
   exists: boolean = false
   named: boolean = false // the name lasts
   emptied: boolean = false // since the last sync
+  lock: i32 = 0 // who has it open and locked
 }
 class Disk {
   f0: File | null = null
@@ -37,6 +38,11 @@ class Disk {
   calls: u32 = 0
   cutAt: u32 = 0 // the call at which the power goes; 0 is never
   failAt: u32 = 0 // the call that fails
+  opened: i32 = 0 // a file opened again has another number: 8 for each time, and its own
+  reads: u32 = 0
+  readFailsAt: u32 = 0
+  full: boolean = false // files can grow by `left` bytes
+  left: u32 = 0
   off: boolean = false
   random: u32 = 1
 }
@@ -82,9 +88,12 @@ export function simReset(seed: u32): void {
     f.exists = false
     f.named = false
     f.emptied = false
+    f.lock = 0
   }
   d.writes = 0
   d.heapEnd = 0
+  d.readFailsAt = 0
+  d.full = false
   d.calls = 0
   d.cutAt = 0
   d.failAt = 0
@@ -97,6 +106,17 @@ export function simPlan(cut: u32, fail: u32): void {
   disk!.cutAt = cut
   disk!.failAt = fail
 }
+/** Counts reads from 0 again: read `fail` fails; 0 is never. */
+export function simPlanReads(fail: u32): void {
+  disk!.reads = 0
+  disk!.readFailsAt = fail
+}
+/** The files together can grow by `left` bytes more, until `simRoom`. */
+export function simFull(left: u32): void {
+  disk!.full = true
+  disk!.left = left
+}
+export function simRoom(): void { disk!.full = false }
 export function simCalls(): u32 { return disk!.calls }
 /** For tests of damage: changes one byte of a file for good. */
 export function simDamage(file: u32, at: u32, mask: u32): void {
@@ -156,6 +176,7 @@ export function simCrash(): void {
       f.safeSize = 0
     }
     f.named = f.exists
+    f.lock = 0
     f.size = f.safeSize
     f.now!.set(f.safe!.subarray(0, f.size))
   }
@@ -164,6 +185,7 @@ export function simCrash(): void {
   d.off = false
   d.cutAt = 0
   d.failAt = 0
+  d.readFailsAt = 0
 }
 function swap(a: Uint32Array, i: u32, j: u32): void {
   const x = a[i]
@@ -191,9 +213,13 @@ function fileOf(path: Uint8Array): u32 {
   return last === 115 ? 0 : last === 108 ? 1 : last === 48 ? 2 : 3
 }
 
+function newNumber(file: u32): i32 {
+  disk!.opened += 8
+  return disk!.opened + file
+}
 export function diskOpen(path: Uint8Array): i32 {
   const i = fileOf(path)
-  return !disk!.off && theFile(i).exists ? i : -1
+  return !disk!.off && theFile(i).exists ? newNumber(i) : -1
 }
 export function diskCreate(path: Uint8Array): i32 {
   const i = fileOf(path), f = theFile(i)
@@ -203,14 +229,26 @@ export function diskCreate(path: Uint8Array): i32 {
   f.size = 0
   const d = disk!
   for (let w: u32 = 0; w < d.writes; w++) if (d.file![w] === i) d.file![w] = 4
-  return i
+  return newNumber(i)
 }
-export function diskClose(fd: i32): void {}
-export function diskSize(fd: i32): i64 { return disk!.off ? -1n : BigInt(theFile(fd).size) }
+export function diskClose(fd: i32): void {
+  const f = theFile(fd & 7)
+  if (f.lock === fd) f.lock = 0
+}
+export function diskLock(fd: i32): boolean {
+  const f = theFile(fd & 7)
+  if (f.lock !== 0) return false
+  f.lock = fd
+  return true
+}
+export function diskSize(fd: i32): i64 { return disk!.off ? -1n : BigInt(theFile(fd & 7).size) }
 
 export function diskRead(fd: i32, b: Uint8Array, from: u32, n: u32, at: i64): i32 {
-  if (disk!.off) return -1
-  const f = theFile(fd), start: u32 = Number(at)
+  const d = disk!
+  if (d.off) return -1
+  d.reads++
+  if (d.reads === d.readFailsAt) return -1
+  const f = theFile(fd & 7), start: u32 = Number(at)
   if (start >= f.size) return 0
   const got: u32 = f.size - start < n ? f.size - start : n
   b.set(f.now!.subarray(start, start + got), from)
@@ -220,20 +258,29 @@ export function diskWrite(fd: i32, b: Uint8Array, from: u32, n: u32, at: i64): b
   const how = called(), d = disk!, start: u32 = Number(at)
   if (how === 2 && d.calls !== d.cutAt) return false
   // A write that fails, or that the power cut meets, may have done any part of its work.
-  const f = theFile(fd), part: u32 = how === 1 ? random(n) : n
+  const f = theFile(fd & 7)
+  let part: u32 = how === 1 ? random(n) : n, fits = true
+  if (d.full && start + part > f.size) {
+    const more: u32 = start + part - f.size
+    if (more > d.left) { // what still fits is written
+      fits = false
+      part = more - d.left < part ? part - (more - d.left) : 0
+    }
+    d.left = fits ? d.left - more : 0
+  }
   if (start + n > ROOM || d.heapEnd + n > HEAP || d.writes === MOST_WRITES) return false
   d.heap!.set(b.subarray(from, from + part), d.heapEnd)
-  d.file![d.writes] = fd
+  d.file![d.writes] = fd & 7
   d.at![d.writes] = start
   d.length![d.writes] = part
   d.from![d.writes] = d.heapEnd
   d.writes++
   d.heapEnd += part
   f.size = store(f.now!, f.size, b, from, part, start)
-  return how === 0
+  return how === 0 && fits
 }
 export function diskSync(fd: i32): boolean {
-  const how = called(), d = disk!, f = theFile(fd)
+  const how = called(), d = disk!, f = theFile(fd & 7)
   if (how === 2) return false
   let left: u32 = 0
   if (how === 0 && f.emptied) {
@@ -242,7 +289,7 @@ export function diskSync(fd: i32): boolean {
   }
   for (let i: u32 = 0; i < d.writes; i++) {
     if (d.file![i] === 4) continue
-    if (d.file![i] !== fd) {
+    if (d.file![i] !== (fd & 7)) {
       left++
       continue
     }

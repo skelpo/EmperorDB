@@ -1,20 +1,21 @@
 #!/bin/bash
-# kill-plants.sh <perry> <empty folder>: plants mistakes that a killed process can show, and expects kill.ts to notice each.
+# kill-plants.sh <perry> <empty folder> [kill-tables]: plants mistakes that a killed process can show, and expects kill.ts to notice each.
 # A missing sync is not among them: the system keeps what a killed process wrote. test/crash.ts has those.
 set -u
-PERRY=$1; D=$2; mkdir -p "$D"
+PERRY=$1; D=$2; CHILD=${3:-kill-child}; mkdir -p "$D"
 plant() { # name file python-replace-from to
   local w="$D/$1"; test/slow.sh "$w"
   python3 - "$w/$2" "$3" "$4" <<'P' || { echo "$1: NOT PLANTED"; return; }
 import sys
 p,a,b=sys.argv[1:]; s=open(p).read(); assert s.count(a)==1, a; open(p,'w').write(s.replace(a,b))
 P
-  (cd "$w" && "$PERRY" compile test/kill-child.ts -o child > log 2>&1) || { echo "$1: NOT COMPILED"; return; }
+  (cd "$w" && "$PERRY" compile "test/$CHILD.ts" -o child > log 2>&1) || { echo "$1: NOT COMPILED"; return; }
   if node test/kill.ts "$w/child" "$w/data" 400 2 > "$w/out" 2>&1; then echo "$1: MISSED"; else echo "$1: caught, $(grep -m1 FAILED "$w/out" | sed 's/.*seed/seed/')"; fi
 }
-plant early test/kill-work.ts "      const status = commit(e)
+told=b; work=test/kill-work.ts; [ "$CHILD" = kill-tables ] && { told=told; work=test/kill-rows.ts; }
+plant early $work "      const status = commit(e)
       if (status !== OK) return status
-      if (!tell(b, e.durable)) return -1" "      if (!tell(b, e.seq)) return -1
+      if (!tell($told, e.durable)) return -1" "      if (!tell($told, e.seq)) return -1
       const status = commit(e)
       if (status !== OK) return status" &
 plant skip src/store.ts "    e.seq++

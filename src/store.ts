@@ -4,8 +4,8 @@
 // state of the last one, or the journal has it whole.
 import { alloc, free, type i32, type i64, type u32, type u64, u8 } from "@perryts/native"
 import { r16, r32, r64 } from "./bytes.ts"
-import { diskClose, diskCreate, diskOpen, diskRead, diskSize, diskSync, diskSyncFolder, diskWrite } from "./disk.ts"
-import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "./engine.ts"
+import { diskClose, diskCreate, diskLock, diskOpen, diskRead, diskSize, diskSync, diskSyncFolder, diskWrite } from "./disk.ts"
+import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, IN_USE, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "./engine.ts"
 import { claimedCount, entryCrc, entryPage, initJournal, journalHeaderIsWhole, journalHeaderSize, sealJournal, setEntry } from "./journal.ts"
 import { freeOld, pagesOf } from "./long.ts"
 import { metaIsWhole, PAGE, pageIsWhole, sealPage, setTree, TREE_LIST, TREES, writeMeta } from "./page.ts"
@@ -97,6 +97,7 @@ export function openStore(folder: Uint8Array, frames: u32): Engine {
   e.logFile0 = openFile(folder, LOG_0, false)
   e.logFile1 = openFile(folder, LOG_1, false)
   if (e.pagesFile < 0 || e.journalFile < 0 || e.logFile0 < 0 || e.logFile1 < 0) e.status = IO_ERROR
+  else if (!diskLock(e.pagesFile)) e.status = IN_USE
   if (e.status === OK) e.status = applyJournal(e)
   if (e.status === OK) e.status = readMeta(e)
   if (e.status === OK) e.status = replay(e)
