@@ -1,5 +1,7 @@
 # EmperorDB
 
+**[emperordb.dev](https://emperordb.dev)** · [Guide](docs/guide.md) · [Examples](examples) · [Benchmarks](BENCHMARKS.md)
+
 An embedded database: a library in your program and a folder on the disk, no server. It has tables with indexes, and buckets of keys and values. The engine is written in TypeScript and compiled to a small native library (about 135 KB) by [Perry](https://github.com/PerryTS/perry), so it can be used from every language that can call C.
 
 - **Safe.** When `commit` returns, the changes survive a crash and a power failure. [How that is tested](#tests).
@@ -7,6 +9,14 @@ An embedded database: a library in your program and a folder on the disk, no ser
 - **Simple.** A table is described in one line of text. Change the line, and the table changes with it.
 
 For macOS 15 or later and for Linux with glibc 2.34 or later (Ubuntu 22.04, Debian 12); tested on an Apple M1 and on x86-64. No Windows yet. **This is early work: until version 1.0 the file format can change.**
+
+## Install
+
+For Node.js, Bun and Deno:
+
+    npm install https://github.com/skelpo/EmperorDB/releases/download/v0.1.0/emperordb-0.1.0.tgz
+
+For all other languages, download the C library from the [release page](https://github.com/skelpo/EmperorDB/releases). It is ready to use; you do not need a compiler for it.
 
 ## A first look
 
@@ -48,7 +58,7 @@ For JavaScript there is an interface of its own ([`js/`](js)). The others call t
 
 ## Building the library
 
-This needs [Perry](https://github.com/PerryTS/perry) from its main branch, of 30 December 2026 or later: version 0.5.1665 cannot compile the engine yet. A program that only uses the library does not need Perry.
+This needs [Perry](https://github.com/PerryTS/perry), for now as a [nightly build](https://github.com/PerryTS/perry/releases) of 29 December 2026 or later: version 0.5.1665 cannot compile the engine yet. A program that only uses the library does not need Perry.
 
     (cd vendor/perry-native && npm install && npm run build) && npm install
     PERRY=perry lib/build.sh out/lib      # libemperordb.dylib or .so, libemperordb.a, emperordb.h
@@ -107,6 +117,7 @@ Many run in Node.js too, without a compiler: `node test/tree.ts`, or `test/sim.s
 ## What is where
 
 - `src/`: the engine, in TypeScript that Perry compiles to native code and that also runs in Node.js. [`FORMATS.md`](FORMATS.md) describes the files.
+- `docs/guide.md`: how to use it, step by step. `site/build.mjs` makes the website from it, the examples and the benchmarks.
 - `lib/`, `include/`, `js/`: the C library, its header, and the interface for JavaScript. `lib/pack.sh` makes the archives of a release.
 - `tools/emperor.ts`: `emperor check <folder>` reads a whole database and says whether it is sound; `emperor backup <folder> <to>` copies one.
 - `rust/`, `blood/`: the same engine in Rust and in [Blood](https://blood-lang.org/), only to compare speed and files.

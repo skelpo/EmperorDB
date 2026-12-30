@@ -1,0 +1,227 @@
+# EmperorDB guide
+
+EmperorDB is a database that runs inside your program. There is no server to install or to start. You open a folder, and that folder is the database.
+
+It stores data in two ways:
+
+- **Tables** have rows with named fields and indexes, like a table in SQL.
+- **Buckets** have keys and values, like a map that is saved on the disk.
+
+The examples in this guide are JavaScript. In other languages you call the C library, and the names are nearly the same: `db.commit()` is `emperor_commit(db)`. There is a complete program for [each language](../examples).
+
+## Install
+
+### JavaScript: Node.js, Bun, Deno
+
+    npm install https://github.com/skelpo/EmperorDB/releases/download/v0.1.0/emperordb-0.1.0.tgz
+
+Then run your program like this:
+
+| | |
+|---|---|
+| Node.js 26.1 or later | `node --experimental-ffi main.mjs` |
+| Bun | `bun main.mjs` |
+| Deno | `deno run --allow-ffi --allow-env main.mjs` |
+
+The package has the library for macOS on Apple chips and for Linux on x86-64.
+
+### All other languages
+
+Download the C library for your system from the [release page](https://github.com/skelpo/EmperorDB/releases) and unpack it:
+
+| | |
+|---|---|
+| macOS 15 or later, Apple chip | `emperordb-0.1.0-darwin-arm64.tar.gz` |
+| Linux x86-64, glibc 2.34 or later | `emperordb-0.1.0-linux-x64.tar.gz` |
+
+Inside are `emperordb.h`, the library to load (`libemperordb.dylib` or `libemperordb.so`) and one to link into your program (`libemperordb.a`). It needs nothing but the C library of the system.
+
+There is no version for Windows, for Intel Macs or for Linux on ARM yet.
+
+## Open and close
+
+```js
+import { open } from "emperordb"
+
+const db = open("data") // makes the folder and the database when they are not there
+// ... your work ...
+db.close() // commits, then closes
+```
+
+`open` takes options: `open("data", { memory: 256, create: false, readOnly: true })`.
+
+- `memory`: how many MB the database may keep in memory. The default is 64.
+- `create`: `false` means: fail when there is no database.
+- `readOnly`: write nothing. Many programs can read the same database at once like this, as long as none has it open for changes.
+
+## Save: the one rule to remember
+
+**A change is safe once `commit()` has returned.** Then it survives a crash and a power failure. What was not committed may be gone.
+
+```js
+posts.insert({ slug: "hello", title: "Hello" })
+db.commit()
+```
+
+A commit waits for the disk, which takes from well under a millisecond to some milliseconds. So make many changes and commit once, not one commit for each of a thousand rows.
+
+## Buckets: keys and values
+
+```js
+const settings = db.bucket("settings") // made when it is not there
+
+settings.put("theme", "dark")
+settings.getText("theme") // "dark", or null when there is no such key
+settings.get("theme")     // the same as bytes (Uint8Array)
+settings.delete("theme")  // true when it was there
+
+for (const [key, value] of settings.entries("user:")) { /* keys from "user:" on, in order, as bytes */ }
+```
+
+Keys are in the order of their bytes. A key can have 1 to 1,024 bytes, a value up to 256 KB.
+
+## Tables
+
+One line of text describes a table. If the table is not there, it is made.
+
+```js
+const posts = db.table("posts", "id i64, slug text, title text, views i32 = 0, note text null; unique slug; index views desc")
+```
+
+Read it like this:
+
+| Part | Meaning |
+|---|---|
+| `id i64` | The first field is always the id, a whole number of 64 bits. |
+| `slug text` | A text. Every row must have one. |
+| `views i32 = 0` | A whole number of 32 bits. A row without one gets 0. |
+| `note text null` | May be empty (`null`). |
+| `unique slug` | No two rows can have the same slug, and you can find a row by it. |
+| `index views desc` | Rows can be read in the order of their views, highest first. |
+
+The kinds of fields:
+
+| Kind | What it is | In JavaScript |
+|---|---|---|
+| `bool` | true or false | `boolean` |
+| `i32` | whole number, 32 bits | `number` |
+| `i64` | whole number, 64 bits | `bigint` |
+| `text` | text in UTF-8, up to 256 KB | `string` |
+| `bytes` | any bytes, up to 256 KB | `Uint8Array` |
+
+There is no kind for numbers with a fraction, and none for dates. Store money in cents and a date as milliseconds in an `i64`.
+
+### Add, read, change, delete
+
+```js
+const id = posts.insert({ slug: "hello", title: "Hello" }) // returns the new id: 1n
+posts.get(id)                    // { id: 1n, slug: "hello", title: "Hello", views: 0, note: null }, or null
+posts.update(id, { views: 10 })  // changes only this field; true when the row was there
+posts.delete(id)                 // true when the row was there
+posts.rows                       // how many rows there are
+```
+
+A new row gets the highest id there is, plus 1. You can also give the id yourself.
+
+### Find rows
+
+There is no SQL. You name an index, and get rows in its order:
+
+```js
+posts.first("slug", ["hello"])                          // the one row with this slug, or null
+for (const post of posts.where("views desc")) { }       // all rows, most views first
+for (const post of posts.where("views desc", [10])) { } // only those with exactly 10 views
+for (const post of posts.where("views desc", [], { from: 10 })) { } // 10 views and fewer
+for (const post of posts.where()) { }                   // all rows, by id
+```
+
+Stop the loop when you have enough: only the rows you take are read.
+
+An index can have several fields. With `index author, created desc` you get the newest posts of one author:
+
+```js
+for (const post of posts.where("author, created desc", ["ana"])) { }
+```
+
+A query must name an index that the table has. If you need another order, add another index.
+
+### Change a table
+
+Change the line, and open the table with it. The rows stay.
+
+| You want | You write |
+|---|---|
+| a new field | `lang text = 'en'` or `note text null` |
+| another name for a field | `headline text was title` |
+| to remove a field | leave it out, and add `; drop title` |
+| a new index | add `; index lang` |
+| to remove an index | leave it out |
+
+`was` and `drop` can stay in the line, so the same line works for new and for old databases. A line that does not fit to the table gives an error, and nothing changes.
+
+A new index of a table that already has rows is built in steps, so that your program can do other work in between:
+
+```js
+while (posts.tidy(1000)) { /* other work */ }
+db.commit()
+```
+
+## Several changes as one
+
+```js
+db.transaction(() => {
+  accounts.update(1, { cents: 500 })
+  accounts.update(2, { cents: 700 })
+})
+db.commit()
+```
+
+After a crash either both changes are there or none. If your function throws an error, all its changes are taken back. It must not be `async`. One transaction can have up to 512 KB of changes; a commit can cover any number of transactions.
+
+## Backup
+
+```js
+db.backup("backup-monday") // a folder that has no database yet
+```
+
+This works while the database is open, and checks every page. Do not copy the files of an open database yourself.
+
+## Errors
+
+In JavaScript a call that fails throws an `EmperorError` with a `status`. In C the functions return the same number.
+
+| Status | Name | What it means |
+|---|---|---|
+| 1 | `NOT_FOUND` | No such key or row. JavaScript gives `null` or `false` instead of an error. |
+| 2 | `BAD_ARGUMENT` | The call was wrong. Nothing has changed. |
+| 3 | `IO_ERROR` | The disk is full or broken. |
+| 4 | `DAMAGED` | The files are not what was written. |
+| 6 | `TOO_SMALL` | There is not enough memory for the changes since the last commit. Commit more often, or give it more. |
+| 7 | `EXISTS` | A row with this id or this unique value is there already. |
+| 8 | `TOO_LARGE` | A key, a value, a row or a transaction is too large. |
+| 9 | `IN_USE` | Another program has the database open. |
+| 10 | `OTHER_TABLE` | The line of the table does not fit to the table in the database. |
+| 11 | `MORE` | There is more to do: call `tidy` again. |
+| 12 | `READ_ONLY` | The database is open for reading only. |
+
+After 3, 4 or 6 the database takes no further calls. Close it and open it again: everything that was committed is there.
+
+## Limits
+
+- One program at a time can have a database open for changes.
+- One thread at a time may use it. With several threads, put a lock around it.
+- `commit` blocks the thread until the disk is done.
+- Keys up to 1,024 bytes, texts and values up to 256 KB.
+- Up to 1,000 trees in one database. A bucket is one, and so is a table and each of its indexes.
+- Files are not encrypted.
+- No SQL, no joins, no replication, no access over a network, no full-text search.
+- Until version 1.0 the format of the files can change. Then you have to copy your data over.
+
+## Build it yourself
+
+You only need this to change EmperorDB, or for a system without a ready library. It takes [Perry](https://github.com/PerryTS/perry), the compiler for TypeScript, as a nightly build of 29 December 2026 or later: get it from the [releases of Perry](https://github.com/PerryTS/perry/releases). Version 0.5.1665 is too old.
+
+    git clone https://github.com/skelpo/EmperorDB && cd EmperorDB
+    (cd vendor/perry-native && npm install && npm run build) && npm install
+    PERRY=/path/to/perry lib/build.sh out/lib
+    PERRY=/path/to/perry examples/run.sh out/lib

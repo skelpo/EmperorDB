@@ -27,6 +27,7 @@ cat > "$to/npm/package.json" <<J
   "description": "An embedded database for tables, and for keys and values: for Node.js, Bun, Deno and Perry",
   "license": "MIT",
   "author": "Skelpo GmbH",
+  "homepage": "https://emperordb.dev",
   "repository": { "type": "git", "url": "git+https://github.com/skelpo/EmperorDB.git" },
   "keywords": ["database", "embedded", "storage", "table", "key-value", "typescript", "perry"],
   "type": "module",
