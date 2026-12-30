@@ -14,7 +14,7 @@ import type { Bytes, Column, Content, ContentType, Data, Fast, ListQuery, Loader
 const LOG = 32 << 20
 const encoder = new TextEncoder()
 // One request at a time runs between two waits, so all share these.
-const row = new Uint8Array(1_100_000), got = Buffer.alloc(4096), text = Buffer.alloc(262_144), spots = new Int32Array(3 * 20), key = new Uint8Array(2048)
+const row = new Uint8Array(1_100_000), got = Buffer.alloc(4096), text = Buffer.alloc(262_144), spots = new Int32Array(3 * 20), keys = new Uint8Array(2048 + 64), key = keys.subarray(0, 2048) // behind it is room for numbers
 
 type Field = [name: string, kind: number, optional?: boolean]
 
@@ -106,8 +106,8 @@ const cursor = newCursor()
 
 const problem = (e: Engine, what: string): Error => new Error(`EmperorDB: ${what}, status ${storeStatus(e)}`)
 function check(e: Engine): void { if (storeStatus(e) !== OK) throw problem(e, "a call failed") }
-/** Adds a text to `key` and returns where the next field goes. */
-function addText(at: number, s: string): number { const b = encoder.encode(s); return keyText(key, at, b, b.length) }
+/** Adds a text to `key` and returns where the next field goes. One without room makes the key longer than any in the database, so it finds nothing. */
+function addText(at: number, s: string): number { const b = encoder.encode(s), to = keyText(key, at, b, b.length); return to === 0 ? key.length : to }
 
 class Tables {
   readonly types: Rows<ContentType>
@@ -135,8 +135,12 @@ class Tables {
 }
 const folderOf = (path: string): Uint8Array => encoder.encode(path)
 
-export async function openEmperor(path: string, megabytes: number): Promise<Data> {
-  const e = openStore(folderOf(path), megabytes * 64), t = new Tables(e), shared = new Shared(e, path), c = t.content, l = c.layout
+/** The start of the key of a list, for `lean/`. */
+export function listKey(typeSlug: string, status: string, locale: string): { key: Uint8Array; n: number } { return { key, n: addText(addText(addText(0, typeSlug), status), locale) } }
+
+/** The database without waiting: what openEmperor and lean/ have in common. */
+export function openWork(path: string, megabytes: number): { e: Engine; work: Work; answers: Answers } {
+  const e = openStore(folderOf(path), megabytes * 64), t = new Tables(e), c = t.content, l = c.layout
   check(e)
   const PUBLISHED = c.field("publishedAt"), AUTHOR = c.field("authorId"), REVISION = c.field("revision")
   const answers = new Answers(e, c.t, t.relations.t, t.menus.t, t.items.t)
@@ -154,11 +158,11 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
     }
     seek(e, cursor, treeOfIndex(c.t, 1), key, at)
   }
-  const all: Work = {
-    async types() { return t.types.ids(1, 0).map(id => t.types.get(id)!) },
-    async contentById(id) { return c.get(BigInt(id)) },
-    async contentBySlug(typeSlug, slug, locale) { return c.byKey(0, addText(addText(addText(0, typeSlug), slug), locale)) },
-    async related(fromId) {
+  const work: Work = {
+    types() { return t.types.ids(1, 0).map(id => t.types.get(id)!) },
+    contentById(id) { return c.get(BigInt(id)) },
+    contentBySlug(typeSlug, slug, locale) { return c.byKey(0, addText(addText(addText(0, typeSlug), slug), locale)) },
+    related(fromId) {
       const out = []
       for (const id of t.relations.ids(0, keyI64(key, 0, BigInt(fromId)))) {
         const r = t.relations.get(id)!, to = c.get(BigInt(r.toId))
@@ -166,7 +170,7 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
       }
       return out
     },
-    async list(q: ListQuery) {
+    list(q: ListQuery) {
       const n = addText(addText(addText(0, q.typeSlug), q.status), q.locale), ids: bigint[] = [], after = q.after
       seekList(n, after !== null && after.publishedAt !== null ? after : null)
       let jumped = false
@@ -187,15 +191,15 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
       if (cursorStatus(cursor) !== OK) throw problem(e, "a list failed")
       return ids.map(id => c.get(id)!)
     },
-    async menu(slug) { return t.menus.byKey(0, addText(0, slug)) },
-    async menuItems(menuId) { return t.items.ids(0, keyI64(key, 0, BigInt(menuId))).map(id => t.items.get(id)!) },
-    async session(id, now) {
+    menu(slug) { return t.menus.byKey(0, addText(0, slug)) },
+    menuItems(menuId) { return t.items.ids(0, keyI64(key, 0, BigInt(menuId))).map(id => t.items.get(id)!) },
+    session(id, now) {
       const s = t.sessions.byKey(0, addText(0, id))
       return s === null || s.expiresAt <= now ? null : { id: s.token, userId: s.userId, expiresAt: s.expiresAt }
     },
-    async user(id) { return t.users.get(BigInt(id)) },
-    async role(id) { return t.roles.get(BigInt(id)) },
-    async save(x, was, changed: Column[], snapshot, authorId, reason): Promise<Saved> {
+    user(id) { return t.users.get(BigInt(id)) },
+    role(id) { return t.roles.get(BigInt(id)) },
+    save(x, was, changed: Column[], snapshot, authorId, reason): Saved {
       if (copyRow(e, c.t, BigInt(x.id), got) === 0 || getI32(l, got, 0, REVISION) !== was) { check(e); return "conflict" }
       if (begin(e, 0n) !== OK) throw problem(e, "a transaction cannot start")
       let status = c.update(x, changed)
@@ -208,6 +212,11 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
       return "ok"
     },
   }
+  return { e, work, answers }
+}
+
+export async function openEmperor(path: string, megabytes: number): Promise<Data> {
+  const { e, work, answers } = openWork(path, megabytes), shared = new Shared(e, path)
   const fast: Fast = {
     setTypes(all) { answers.setTypes(all) },
     page(typeSlug, slug, locale, relations) { const x = answers.page(key, addText(addText(addText(0, typeSlug), slug), locale), relations); check(e); return x },
@@ -221,10 +230,11 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
     free(x) { answers.free(x) },
   }
   const failed = (status: number): Error => problem(e, `a sync failed with ${status}`)
-  return new View(all, fast, shared, shared.request(), failed)
+  return new View(work, fast, shared, shared.request(), failed)
 }
 
-type Work = Omit<Data, "request" | "saved" | "close" | "fast">
+type Waiting = Omit<Data, "request" | "saved" | "close" | "fast">
+export type Work = { [K in keyof Waiting]: (...a: Parameters<Waiting[K]>) => Awaited<ReturnType<Waiting[K]>> }
 
 /** The answers of one request: what it has seen counts for its `saved`. */
 class FastView implements Fast {
@@ -250,17 +260,17 @@ class View implements Data {
   constructor(all: Work, quick: Fast, shared: Shared, r: Request, failed: (status: number) => Error) { this.fast = new FastView(quick, r); this.all = all; this.quick = quick; this.shared = shared; this.r = r; this.failed = failed }
 
   request(): Data { return new View(this.all, this.quick, this.shared, this.shared.request(), this.failed) }
-  types() { return this.r.run(() => this.all.types()) }
-  contentById(id: number) { return this.r.run(() => this.all.contentById(id)) }
-  contentBySlug(typeSlug: string, slug: string, locale: string) { return this.r.run(() => this.all.contentBySlug(typeSlug, slug, locale)) }
-  related(fromId: number) { return this.r.run(() => this.all.related(fromId)) }
-  list(q: ListQuery) { return this.r.run(() => this.all.list(q)) }
-  menu(slug: string) { return this.r.run(() => this.all.menu(slug)) }
-  menuItems(menuId: number) { return this.r.run(() => this.all.menuItems(menuId)) }
-  session(id: string, now: string) { return this.r.run(() => this.all.session(id, now)) }
-  user(id: number) { return this.r.run(() => this.all.user(id)) }
-  role(id: number) { return this.r.run(() => this.all.role(id)) }
-  save(x: Content, was: number, changed: Column[], snapshot: string, authorId: number, reason: string) { return this.r.run(() => this.all.save(x, was, changed, snapshot, authorId, reason)) }
+  async types() { return this.r.run(() => this.all.types()) }
+  async contentById(id: number) { return this.r.run(() => this.all.contentById(id)) }
+  async contentBySlug(typeSlug: string, slug: string, locale: string) { return this.r.run(() => this.all.contentBySlug(typeSlug, slug, locale)) }
+  async related(fromId: number) { return this.r.run(() => this.all.related(fromId)) }
+  async list(q: ListQuery) { return this.r.run(() => this.all.list(q)) }
+  async menu(slug: string) { return this.r.run(() => this.all.menu(slug)) }
+  async menuItems(menuId: number) { return this.r.run(() => this.all.menuItems(menuId)) }
+  async session(id: string, now: string) { return this.r.run(() => this.all.session(id, now)) }
+  async user(id: number) { return this.r.run(() => this.all.user(id)) }
+  async role(id: number) { return this.r.run(() => this.all.role(id)) }
+  async save(x: Content, was: number, changed: Column[], snapshot: string, authorId: number, reason: string) { return this.r.run(() => this.all.save(x, was, changed, snapshot, authorId, reason)) }
   async saved() { const status = await this.r.saved(); if (status !== OK) throw this.failed(status) }
   async close() { this.shared.close() }
 }

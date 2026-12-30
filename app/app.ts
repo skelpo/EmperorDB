@@ -3,32 +3,32 @@ import { createHash } from "node:crypto"
 import { Cache } from "./cache.ts"
 import type { Bytes, Column, Content, ContentType, Data, Fast, Menu, MenuItem, Status, User } from "./data.ts"
 
-const DEFAULT_LOCALE = "en"
-const SLUG = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
+export const DEFAULT_LOCALE = "en"
+export const SLUG = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 
 export interface Answer { status: number; body: string; etag?: string; bytes?: Bytes }
 const sent = (bytes: Bytes): Answer => ({ status: 200, body: "", bytes })
-interface Capabilities { global: string[]; types: Record<string, string[]> }
-interface Auth { user: User; caps: Capabilities }
-interface FieldDef { name: string; type: string; required?: boolean; validation?: { minLength?: number; maxLength?: number } }
-interface Type extends ContentType { fields: FieldDef[] }
-interface Problem { field: string; constraint: string; message: string }
+export interface Capabilities { global: string[]; types: Record<string, string[]> }
+export interface Auth { user: User; caps: Capabilities }
+export interface FieldDef { name: string; type: string; required?: boolean; validation?: { minLength?: number; maxLength?: number } }
+export interface Type extends ContentType { fields: FieldDef[] }
+export interface Problem { field: string; constraint: string; message: string }
 interface MenuNode { id: number; label: string; url: string | null; contentId: number | null; target: string; sortOrder: number; children: MenuNode[] }
 
-const json = (status: number, x: unknown): Answer => ({ status, body: JSON.stringify(x) })
-const refuse = (status: number, code: string, message: string, details?: unknown): Answer =>
+export const json = (status: number, x: unknown): Answer => ({ status, body: JSON.stringify(x) })
+export const refuse = (status: number, code: string, message: string, details?: unknown): Answer =>
   json(status, { error: details === undefined ? { code, message } : { code, message, details } })
-const iso = (t: string | null): string | null => t === null ? null : t.replace(" ", "T") + "Z"
+export const iso = (t: string | null): string | null => t === null ? null : t.replace(" ", "T") + "Z"
 
 /** The CMS's `can`: an own-rows right counts only for the owner. */
-function can(auth: Auth, action: string, typeSlug: string, owner?: number | null): boolean {
+export function can(auth: Auth, action: string, typeSlug: string, owner?: number | null): boolean {
   if (auth.caps.global.includes("*")) return true
   const caps = auth.caps.types[typeSlug] ?? auth.caps.types["*"] ?? []
   if (caps.includes(action)) return true
   return action === "update" && caps.includes("updateOwn") && owner === auth.user.id
 }
 
-function checkFields(fields: Record<string, unknown>, defs: FieldDef[]): Problem[] {
+export function checkFields(fields: Record<string, unknown>, defs: FieldDef[]): Problem[] {
   const out: Problem[] = []
   for (const d of defs) {
     const v = fields[d.name]
@@ -42,7 +42,7 @@ function checkFields(fields: Record<string, unknown>, defs: FieldDef[]): Problem
   }
   return out
 }
-function checkSeo(seo: Record<string, unknown>, title: string): Problem[] {
+export function checkSeo(seo: Record<string, unknown>, title: string): Problem[] {
   const out: Problem[] = [], n = String(seo.metaDescription ?? "").trim().length
   if (n === 0) out.push({ field: "seo.metaDescription", constraint: "required", message: "metaDescription required to publish" })
   else if (n < 70 || n > 160) out.push({ field: "seo.metaDescription", constraint: "length", message: "metaDescription must be 70-160 characters" })
@@ -288,7 +288,7 @@ class Handling {
   private invalid(status: number, p: Problem): Answer { return refuse(status, status === 409 ? "conflict" : "validationError", p.message, { errors: [p] }) }
 }
 
-function readCursor(cursor: string): { publishedAt: string | null; id: number } | null {
+export function readCursor(cursor: string): { publishedAt: string | null; id: number } | null {
   if (cursor === "") return null
   try {
     const x = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { publishedAt?: unknown; id?: unknown }

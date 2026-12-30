@@ -14,6 +14,7 @@ function ask(port: number, method: string, path: string, user: number, body: str
       res.on("data", (b: Buffer) => parts.push(b))
       res.on("end", () => done({ status: res.statusCode ?? 0, body: Buffer.concat(parts), etag: String(res.headers.etag) }))
     })
+    q.setTimeout(15_000, () => q.destroy(new Error(`NO ANSWER from port ${port}: ${method} ${path.slice(0, 200)} user ${user}, ${body.length} bytes`)))
     q.on("error", fail)
     q.end(body)
   })
@@ -89,6 +90,16 @@ await both("other", "GET", "/api/v1/nothing")
 await both("other", "GET", "/api/v1/content?type=none")
 await both("other", "GET", "/api/v1/content?type=page&cursor=broken")
 for (const x of ["authorId=none", "authorId=0", "limit=none", "limit=0", "locale=xx", "sort=title", "status=none"]) await both("other", "GET", "/api/v1/content?type=page&" + x)
+// Addresses that are written in another way, and names that are too long for any key.
+const page3 = `${TYPES[typeOf(3)]}/${slugOf(3)}`, long = [1000, 1030, 2040, 2060, 5000]
+for (const x of ["limit=2&limit=3", "limit=1e1", "limit=5.5", "limit=%32", "limit=", "limit=-1", "limit=1000", "limit=02", "&&limit=2&", "locale=d%65&limit=2", "locale=en&locale=de&limit=2", "locale=&limit=2", "locale", "include=a,relations&limit=2",
+  "include=relations,b&limit=2", "include=relationsx&limit=2", "include=a%2Crelations&limit=2", "%6cimit=2", "limi=2", "status=published&limit=2", "sort=-publishedAt&limit=2", "sort=%2DpublishedAt&limit=2", "sort=&limit=2", "authorId=2&limit=2", "authorId=02&limit=2", "cursor=&limit=2", "authorId=&limit=2", "limit=2=3"])
+  await both("other", "GET", "/api/v1/content?type=page&" + x)
+for (const x of ["?include=relations&include=", "?include=&include=relations", "?locale=en&", "?", "?locale=e%6E&include=relations", "?locale=xx", "?locale=en%00", "?x=%C3%A9&locale=en"]) await both("other", "GET", `/api/v1/content/by-slug/${page3}${x}`)
+for (const x of ["/api/v1/menus/m%61in", "/api/v1/menus/main/", "/api/v1/menus/", "/api/v1/menus", "/api/v1/menus/main?locale=%64e", "/api/v1/menus/main?locale=d", "/api/v1/menus/main?locale=xx", "/api/v1/content/", "/api/v1/content/by-slug/" + page3 + "/", "/api/v1/content/by-slug/none/x",
+  "/api/v1/content/by-slug/" + TYPES[0] + "/none", "/api/v1/contents?type=page", "/api/v1/menusx/main", "/API/v1/menus/main", "//api/v1/menus/main", "/"]) await both("other", "GET", x)
+for (const n of long) for (const x of [`menus/${"a".repeat(n)}`, `menus/main?locale=${"a".repeat(n)}`, `content?type=page&locale=${"a".repeat(n)}`, `content?type=page&status=draft&locale=${"a".repeat(n)}`, `content/by-slug/${TYPES[0]}/${"a".repeat(n)}`, `content/by-slug/${page3}?locale=${"a".repeat(n)}`]) await both("other", "GET", "/api/v1/" + x, 1)
+for (const m of ["POST", "PATCH", "DELETE", "PUT"]) await both("other", m, "/api/v1/menus/main", 1, "{}")
 const need = ["page 200", "page 404 notFound", "page 403 forbidden", "list 200", "list 401 unauthorized", "menu 200", "menu 404 notFound", "save 200", "save 401 unauthorized", "save 403 forbidden", "save 404 notFound",
   "save 409 conflict", "save 422 validationError", "publish 200", "publish 422 validationError", "publish 403 forbidden"]
 if (count >= 500) for (const k of need) if (!kinds.has(k)) { wrong++; console.log("NEVER SEEN " + k) }

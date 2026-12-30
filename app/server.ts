@@ -12,7 +12,7 @@ export async function run(open: (where: string, megabytes: number) => Promise<Da
   serve(await open(where, Number(process.env.MEMORY ?? 256)), Number(a))
 }
 
-function token(cookie: string | undefined): string | null {
+export function token(cookie: string | undefined): string | null {
   if (cookie === undefined) return null
   for (const part of cookie.split(";")) { const p = part.trim(); if (p.startsWith("skelpoSession=")) return p.slice(14) }
   return null

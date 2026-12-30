@@ -10,7 +10,7 @@ const WORDS = ["null", '{"id":', ',"type":', ',"slug":', ',"locale":', ',"transl
 const MOST = 1 << 26
 
 export class Answers {
-  private readonly out: Out
+  readonly out: Out
   private readonly spare: Buffer[] = []
   private types: Int32Array = new Int32Array(0)
   private patterns: Buffer = Buffer.alloc(0)

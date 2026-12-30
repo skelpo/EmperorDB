@@ -37,7 +37,7 @@ const plants = [
   ['none !== root || (', '(', JSON_TS],
   ['if (size === 2 && r[name] === 101', 'if (size === 2 && r[name] === 100', JSON_TS],
   ['indexTree(items, 0), k, kn', 'indexTree(items, 0), k, 0', JSON_TS],
-  ['if (k <= o.b!.length - o.n) return true', 'return true', JSON_TS],
+  ['if (!o.full && k <= o.b!.length - o.n) return true', 'return true', JSON_TS],
   ['.replace("T", " ")', '', ANSWERS],
   ['time === 0 ? null', 'time !== 0 ? null', ANSWERS],
   ['(cut < 0 ? 0 : 1), at', '0, at', ANSWERS],

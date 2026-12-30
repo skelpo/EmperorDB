@@ -1,6 +1,6 @@
 "use native"
 // The answers to reads, written as bytes straight from the pages: no strings and no objects in between.
-import { alloc, type i32, type i64, u32, u8 } from "@perryts/native"
+import { alloc, i32, type i64, u32, u8 } from "@perryts/native"
 import { cursorStatus, Cursor, newCursor, next, seek } from "../src/cursor.ts"
 import { DAMAGED, Engine, OK } from "../src/engine.ts"
 import { keyI64 } from "../src/key.ts"
@@ -63,8 +63,13 @@ export function newOut(e: Engine, content: Table, relations: Table, menus: Table
   o.cursor = newCursor()
   return o
 }
-/** `types` and `patterns` stay with the caller. */
-export function setTypes(o: Out, types: Int32Array, patterns: Uint8Array): void { o.types = types; o.patterns = patterns }
+/** Both are copied: regular memory may move or be gone when only a native file still has it. */
+export function setTypes(o: Out, types: Int32Array, patterns: Uint8Array): void {
+  o.types = alloc(i32, types.length)
+  o.types!.set(types)
+  o.patterns = alloc(u8, patterns.length)
+  o.patterns!.set(patterns)
+}
 export function startOut(o: Out, b: Uint8Array): void {
   o.b = b
   o.n = 0
@@ -78,7 +83,8 @@ export function listTime(o: Out): u32 { return o.lastTime }
 
 function indexTree(t: Table, i: u32): u32 { return t.indexes![4 * i] }
 function room(o: Out, k: u32): boolean {
-  if (k <= o.b!.length - o.n) return true
+  // Once something had no room, nothing after it is written: `time` and others change bytes of what they believe is there.
+  if (!o.full && k <= o.b!.length - o.n) return true
   o.full = true
   return false
 }
@@ -304,6 +310,15 @@ export function pageAnswer(o: Out, key: Uint8Array, n: u32, relations: boolean):
   if (!isPublished(o)) return HIDDEN
   word(o, 21)
   whole(o, relations)
+  byte(o, END)
+  return WRITTEN
+}
+
+/** The answer with the page that has this id, whatever its status: NONE when there is none. */
+export function pageById(o: Out, id: i64): u32 {
+  if (copyRow(o.e!, o.content!, id, o.row!) === 0) return NONE
+  word(o, 21)
+  whole(o, false)
   byte(o, END)
   return WRITTEN
 }
