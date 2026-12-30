@@ -27,6 +27,8 @@ What to know about it:
 - SQLite commits every save by itself here, which is how this app uses it. EmperorDB, MySQL and Postgres let saves that come at the same time share one.
 - The second and third line compare the languages. The small HTTP server is a benchmark, not a server for the internet.
 
+Memory of the app's process at most, with 256 MB for the database: 378 MB with `node:http`, 365 with the small server, 298 in Rust, 286 with SQLite. MySQL and Postgres have theirs in processes of their own, which we did not measure.
+
 Files after filling: EmperorDB 423 MB, MySQL 755, SQLite 338, Postgres 268.
 
     PERRY=perry DATA=<folder> DB=<folder with bin-mysql and bin-postgres> app/bench.sh 3000 2 10 3 lean emperor rust sqlite mysql postgres
@@ -48,6 +50,7 @@ A table of 500,000 rows with a unique index and one more. Microseconds for each 
 | Delete, 1,000 for a commit | **5.7** | 32 |
 | Insert, a commit for each | 3,960 | 4,060 |
 | Files at the end | 261 MB | **150 MB** |
+| Most memory of the process | 199 MB | 203 MB |
 
 A million keys of 16 bytes in no order, with values of 100. Microseconds for each:
 
@@ -58,8 +61,10 @@ A million keys of 16 bytes in no order, with values of 100. Microseconds for eac
 | Walk, for each | **0.022** | 0.024 | 0.046 |
 | Write, 64 for a commit | **80** | 241 | 141 |
 | Write, a commit for each | 4,610 | 7,930 | **3,980** |
+| Most memory of the process | 186 MB | 359 MB | 188 MB |
 
 - SQLite understands SQL and does much more than EmperorDB; it has to read its prepared statement at every step. LMDB lets several processes and threads read while one writes. EmperorDB does neither.
+- The memory of LMDB is mostly its mapped file, which the system can take back at any time.
 - LMDB and SQLite hand out the address of a value, EmperorDB copies it.
 - SQLite's files are smaller, and its single commits of one small value are a little faster.
 - LMDB writes a commit in two steps that both wait for the disk, and has no log. That is why it takes twice as long there and is so simple.
@@ -71,28 +76,30 @@ A million keys of 16 bytes in no order, with values of 100. Microseconds for eac
 
 What the way into the library costs: the same work in every language, 200,000 rows in groups of 1,000, then 300,000 rows by id, then all rows in the order of an index. From each row the program takes a text, as a string of the language, and a number. Nanoseconds per row:
 
-| | Insert | Read by id | Walk an index |
-|---|---|---|---|
-| C | 2,390 | 329 | 313 |
-| Zig | 2,310 | 334 | 314 |
-| Rust | 2,440 | 361 | 341 |
-| C++ | 2,370 | 372 | 339 |
-| Swift | 2,470 | 376 | 356 |
-| C# (.NET 10) | 2,360 | 385 | 368 |
-| Java 26 | 2,340 | 433 | 414 |
-| Lua (LuaJIT) | 2,460 | 445 | 413 |
-| Dart | 2,480 | 477 | 455 |
-| Go | 2,550 | 643 | 627 |
-| TypeScript with Perry | 2,490 | 655 | 649 |
-| JavaScript, Deno | 2,710 | 814 | 831 |
-| JavaScript, Bun | 2,650 | 1,320 | 1,310 |
-| JavaScript, Node.js 26 | 3,170 | 2,340 | 2,170 |
-| Python 3.9 | 4,460 | 2,400 | 2,240 |
-| Ruby 2.6 | 8,590 | 5,300 | 5,290 |
+| | Insert | Read by id | Walk an index | Most memory |
+|---|---|---|---|---|
+| Zig | 2,450 | 321 | 298 | 38 MB |
+| C | 2,430 | 322 | 311 | 38 MB |
+| C++ | 2,500 | 355 | 327 | 38 MB |
+| Rust | 2,460 | 354 | 335 | 38 MB |
+| Swift | 2,580 | 368 | 350 | 38 MB |
+| C# (.NET 10) | 2,430 | 384 | 364 | 88 MB |
+| Kotlin | 2,320 | 418 | 397 | 108 MB |
+| Lua (LuaJIT) | 2,390 | 433 | 398 | 39 MB |
+| Java 26 | 2,340 | 433 | 413 | 173 MB |
+| Dart 3.14 | 2,560 | 467 | 454 | 227 MB |
+| Go | 2,650 | 646 | 624 | 50 MB |
+| TypeScript with Perry | 2,490 | 650 | 641 | 85 MB |
+| JavaScript, Deno | 2,760 | 835 | 845 | 130 MB |
+| PHP 8.2 | 2,740 | 973 | 913 | 70 MB |
+| JavaScript, Bun | 2,620 | 1,320 | 1,310 | 144 MB |
+| JavaScript, Node.js 26 | 3,170 | 2,350 | 2,170 | 124 MB |
+| Python 3.9 | 4,480 | 2,430 | 2,240 | 46 MB |
+| Ruby 2.6 | 8,610 | 5,290 | 5,300 | 66 MB |
 
 - With JavaScript a row is an object with all its fields; the others take only the two they need.
-- PHP was measured on another Mac, in turns with C: 1.3 times as long as C for inserts, 2.8 times for reads.
-- Kotlin uses the same calls as Java. The Java program here keeps its method handles in constants; the example is shorter and slower.
+- The memory is that of the whole process, with the runtime of the language. The database may use 256 MB but only takes what it needs, here about 35.
+- The Java and Kotlin programs keep their method handles in constants; the examples are shorter and slower.
 
     bench/languages/run.sh out/lib <empty folder> <folder> 5
 
