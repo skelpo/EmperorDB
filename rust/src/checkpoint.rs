@@ -125,6 +125,7 @@ unsafe fn step(e: &mut Engine, at_once: bool) -> bool {
         e.phase = PLACED;
         return false;
     }
+    if !at_once && !e.waits && !e.syncing.as_ref().unwrap().is_finished() { return false }
     let ok = e.syncing.take().unwrap().join().unwrap_or(false);
     if !ok { fail(e); return false }
     if e.phase == SEALED { e.phase = TO_PAGES } else { close(e) }

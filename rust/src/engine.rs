@@ -76,6 +76,11 @@ pub struct Engine {
     pub log_end: u32,
     pub log_size: u32,
     pub durable: u64,
+    pub seen: u64,
+    pub emptied: *mut u64,
+    pub unsynced: bool,
+    pub group_log: i32,
+    pub waits: bool,
     pub checkpoints: u32,
 
     pub phase: u32,
@@ -104,12 +109,14 @@ pub unsafe fn new_engine(frames: u32) -> Box<Engine> {
         long: array(LONG_CELL + 8), old: array(4 * MOST_OLD), old_count: 0, old_pages: 0, with_room: [NO_PAGE; 3],
         seq: 0, status: OK, pages_file: -1, journal_file: -1, log_file_0: -1, log_file_1: -1, group: array(GROUP), group_end: 0,
         inside: false, refused: OK, time: 0, change_end: 0, saving: false, undo: array(GROUP), undo_end: 0,
-        list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, checkpoints: 0,
+        list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, seen: 0, emptied: array(TREES), unsynced: false, group_log: -1, waits: false, checkpoints: 0,
         phase: 0, frozen_seq: 0, frozen_pages: 0, frozen_count: 0, scan: 0, entry: 0, gather: array(GROUP), gathered: 0, journal_at: 0,
         placed: 0, owed: 0, head_is_safe: false, syncing: None,
     })
 }
 impl Engine {
+    #[inline(always)]
+    pub unsafe fn emptied_by(&self, t: u32) -> &mut u64 { &mut *self.emptied.add(t as usize) }
     #[inline(always)]
     pub unsafe fn root(&self, t: u32) -> &mut u32 { &mut *self.roots.add(t as usize) }
     #[inline(always)]
@@ -132,6 +139,7 @@ impl Drop for Engine {
             free_array(self.heights, TREES);
             free_array(self.rows, TREES);
             free_array(self.changes, TREES);
+            free_array(self.emptied, TREES);
             free_array(self.path, MAX_DEPTH);
             free_array(self.slot, MAX_DEPTH);
             free_array(self.upper, 1024);

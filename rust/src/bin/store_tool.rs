@@ -20,6 +20,7 @@ fn main() {
                 assert!(made == OK || made == EXISTS, "create {made}");
                 let mut e = open_store(folder, n(4));
                 assert_eq!(e.status, OK, "open");
+                e.waits = true; // each step at the same place as in the other program
                 assert_eq!(mixed_store(&mut e, n(2), n(3)), OK);
                 let d = digest(&mut e);
                 println!("seq {} rows {} {} {} pages {} checkpoints {} digest {d}", e.seq, e.row_count(0), e.row_count(1), e.row_count(2), e.pages, e.checkpoints);

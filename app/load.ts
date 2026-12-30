@@ -6,7 +6,7 @@ import { fieldsOf, idOf, isDraft, LOCALES, Random, slugOf, tokenOf, typeOf, TYPE
 const [g, mix, c, s, port] = process.argv.slice(2), groups = Number(g), connections = Number(c), seconds = Number(s)
 const saves = { read: 0, mixed: 5, editor: 50, saves: 100 }[mix]
 if (saves === undefined) throw new Error("read, mixed, editor or saves")
-const agent = new Agent({ keepAlive: true, maxSockets: connections }), WARM = 2000
+const agent = new Agent({ keepAlive: true, maxSockets: connections }), WARM = 2000, FIRST = Number(process.env.FIRST ?? 0) // so that several of these do not ask for the same
 const bodies = Array.from({ length: 200 }, (_, i) => { const r = new Random(i + 1); return JSON.stringify({ title: "Saved " + i, fields: JSON.parse(fieldsOf(r, 2000 + r.below(18_000))) as unknown }) })
 const times: Record<string, number[]> = {}
 let failed = 0, bytes = 0
@@ -25,7 +25,7 @@ function ask(method: string, path: string, user: number, body: string): Promise<
 }
 const start = performance.now(), from = start + WARM, to = from + seconds * 1000
 async function connection(n: number): Promise<void> {
-  const r = new Random(1000 + n)
+  const r = new Random(1000 + FIRST + n)
   while (performance.now() < to) {
     let group = 1 + r.below(groups)
     while (isDraft(group)) group = 1 + r.below(groups)

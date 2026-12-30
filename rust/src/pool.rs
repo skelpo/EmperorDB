@@ -13,9 +13,13 @@ pub unsafe fn fixed(e: &mut Engine, number: u32) -> u32 {
 }
 #[inline(always)] // without it LLVM stopped inlining when the store came, and a scan took 17 ns a row, not 9
 pub unsafe fn fix(e: &mut Engine, number: u32) -> u32 {
-    let g = fixed(e, number);
-    if g != 0 { g } else { load(e, number) }
+    let mut g = fixed(e, number);
+    if g == 0 { g = load(e, number) }
+    if g != 0 { see(e, r64(e.mem, g + 8)) }
+    g
 }
+#[inline(always)]
+pub fn see(e: &mut Engine, seq: u64) { if seq > e.seen { e.seen = seq } }
 unsafe fn load(e: &mut Engine, number: u32) -> u32 {
     let frame = take_frame(e);
     if frame == 0 { return 0 }
@@ -64,6 +68,7 @@ pub unsafe fn touch(e: &mut Engine, g: u32) {
         *d |= 1;
     }
     w64(e.mem, g + 8, e.seq);
+    see(e, e.seq);
 }
 pub unsafe fn new_page(e: &mut Engine, kind: u8) -> u32 {
     let mut number = e.free_page;

@@ -1,13 +1,15 @@
 // The data layer for EmperorDB, in the process of the app. The indexes are those of the CMS.
 import { rowCount, storeStatus } from "../src/access.ts"
+import { layoutOfTable, openTable, tableStatus, treeOfIndex, treeOfRows } from "../src/catalog.ts"
 import { cursorStatus, newCursor, next, seek } from "../src/cursor.ts"
 import { type Engine, EXISTS, OK } from "../src/engine.ts"
 import { keyI64, keyNull, keyText, keyThere, turnRound } from "../src/key.ts"
-import { BOOL, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newLayout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, readFields, startRow, TEXT, textLength, type Writer } from "../src/row.ts"
+import { BOOL, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, readFields, startRow, TEXT, textLength, type Writer } from "../src/row.ts"
 import { type Request, Shared } from "../src/shared.ts"
 import { begin, checkpoint, create, end, openStore, undo } from "../src/store.ts"
-import { addIndex, copyRow, copyText, entryId, findEntry, insertRow, newTable, startsWith, type Table, updateRow } from "../src/table.ts"
-import type { Column, Content, ContentType, Data, ListQuery, Loader, Menu, MenuItem, Relation, Revision, Role, Saved, Session, User } from "./data.ts"
+import { copyRow, copyText, entryId, findEntry, insertRow, startsWith, type Table, updateRow } from "../src/table.ts"
+import { Answers } from "./answers.ts"
+import type { Bytes, Column, Content, ContentType, Data, Fast, ListQuery, Loader, Menu, MenuItem, Relation, Revision, Role, Saved, Session, Status, User } from "./data.ts"
 
 const LOG = 32 << 20
 const encoder = new TextEncoder()
@@ -23,21 +25,22 @@ class Rows<T> {
   private readonly w: Writer
   private readonly e: Engine
   private readonly fields: Field[]
-  readonly tree: number
+  private readonly make: (r: Rows<T>) => T
 
-  /** Its rows are in `tree`, long texts in the next one, and the indexes in those that follow. A field with `-` sorts down. */
-  constructor(e: Engine, tree: number, fields: Field[], indexes: [unique: boolean, ...fields: string[]][]) {
-    const kinds = new Uint8Array(fields.map(f => f[1]))
+  /** The database makes the table when it is not there yet. An index is named after its fields; one with `-` sorts down. */
+  constructor(make: (r: Rows<T>) => T, e: Engine, name: string, fields: Field[], indexes: [unique: boolean, ...fields: string[]][]) {
     this.e = e
+    this.make = make
     this.fields = fields
-    this.tree = tree
-    this.t = newTable(1, kinds, new Uint8Array(fields.map(f => f[2] ? 1 : 0)), tree, tree + 1)
-    this.layout = newLayout(1, kinds)
-    this.w = newWriter(this.layout, row)
-    indexes.forEach(([unique, ...names], i) => {
-      const bare = names.map(n => n.replace("-", ""))
-      addIndex(this.t, tree + 2 + i, unique, new Uint8Array(bare.map(n => this.field(n))), new Uint8Array(names.map(n => n.startsWith("-") ? 1 : 0)))
+    const described = fields.flatMap(([field, kind, optional]) => [kind, optional ? 1 : 0, field.length, ...encoder.encode(field)])
+    const wanted = indexes.flatMap(([unique, ...names]) => {
+      const index = names.join()
+      return [0, 0, 0, 0, 0, unique ? 1 : 0, names.length, index.length, ...names.flatMap(n => [this.field(n.replace("-", "")), n.startsWith("-") ? 1 : 0]), ...encoder.encode(index)]
     })
+    this.t = openTable(e, encoder.encode(name), new Uint8Array(described), fields.length, new Uint8Array(wanted), indexes.length)
+    if (tableStatus(this.t) !== OK) throw problem(e, `the table ${name} cannot be opened: ${tableStatus(this.t)}`)
+    this.layout = layoutOfTable(this.t)
+    this.w = newWriter(this.layout, row)
   }
   field(name: string): number { return this.fields.findIndex(f => f[0] === name) }
 
@@ -67,33 +70,33 @@ class Rows<T> {
   }
 
   get(id: bigint): T | null {
-    const fields = this.fields, out: Record<string, unknown> = {}
     if (copyRow(this.e, this.t, id, got) === 0) { check(this.e); return null }
     readFields(this.layout, got, 0, spots)
-    for (let f = 0, o = 0; f < fields.length; f++, o += 3) {
-      const name = fields[f][0], kind = fields[f][1], what = spots[o], a = spots[o + 1], b = spots[o + 2]
-      if (what === 0) out[name] = null
-      else if (kind === I32) out[name] = a
-      else if (kind === I64) out[name] = b * 4294967296 + (a >>> 0)
-      else if (kind === BOOL) out[name] = a !== 0
-      else if (what === 1) out[name] = got.toString("utf8", a, a + b)
-      else {
-        if (!copyText(this.e, this.t, id, f, text)) throw problem(this.e, "a text is missing")
-        out[name] = text.toString("utf8", 0, b)
-      }
-    }
-    return out as T
+    this.at = id
+    return this.make(this)
   }
+  at = 0n
+  i32(f: number): number { return spots[f * 3 + 1] }
+  i64(f: number): number { return spots[f * 3 + 2] * 4294967296 + (spots[f * 3 + 1] >>> 0) }
+  bool(f: number): boolean { return spots[f * 3 + 1] !== 0 }
+  i64OrNull(f: number): number | null { return spots[f * 3] === 0 ? null : this.i64(f) }
+  text(f: number): string {
+    const a = spots[f * 3 + 1], b = spots[f * 3 + 2]
+    if (spots[f * 3] === 1) return got.toString("utf8", a, a + b)
+    if (!copyText(this.e, this.t, this.at, f, text)) throw problem(this.e, "a text is missing")
+    return text.toString("utf8", 0, b)
+  }
+  textOrNull(f: number): string | null { return spots[f * 3] === 0 ? null : this.text(f) }
   /** The row whose entry in index `i` starts with the first `n` bytes of `key`. */
   byKey(i: number, n: number): T | null {
-    const at = findEntry(this.e, this.t, this.tree + 2 + i, key, n)
+    const at = findEntry(this.e, this.t, treeOfIndex(this.t, i), key, n)
     if (at === 0) { check(this.e); return null }
     return this.get(entryId(this.e, at))
   }
   /** The ids of all entries of index `i` that start with the first `n` bytes of `key`, in their order. */
   ids(i: number, n: number): bigint[] {
     const out: bigint[] = []
-    seek(this.e, cursor, this.tree + 2 + i, key, n)
+    seek(this.e, cursor, treeOfIndex(this.t, i), key, n)
     for (let at = next(this.e, cursor); at !== 0 && startsWith(this.e, at, key, n); at = next(this.e, cursor)) out.push(entryId(this.e, at))
     if (cursorStatus(cursor) !== OK) throw problem(this.e, "a scan failed")
     return out
@@ -117,17 +120,17 @@ class Tables {
   readonly menus: Rows<Menu>
   readonly items: Rows<MenuItem>
   constructor(e: Engine) {
-    this.types = new Rows(e, 10, [["id", I64], ["slug", TEXT], ["isRoutable", BOOL], ["urlPattern", TEXT, true], ["fieldsSchema", TEXT], ["currentRevision", I32], ["sortOrder", I32]], [[true, "slug"], [false, "sortOrder"]])
-    this.roles = new Rows(e, 20, [["id", I64], ["slug", TEXT], ["capabilities", TEXT]], [[true, "slug"]])
-    this.users = new Rows(e, 30, [["id", I64], ["email", TEXT], ["displayName", TEXT], ["roleId", I64], ["status", TEXT]], [[true, "email"]])
-    this.sessions = new Rows(e, 40, [["id", I64], ["token", TEXT], ["userId", I64], ["expiresAt", TEXT]], [[true, "token"]])
-    this.content = new Rows(e, 50, [["id", I64], ["typeId", I32], ["typeSlug", TEXT], ["slug", TEXT], ["locale", TEXT], ["translationGroupId", I64], ["status", TEXT], ["title", TEXT], ["fields", TEXT], ["seo", TEXT], ["ai", TEXT],
+    this.types = new Rows(r => ({ id: r.i64(0), slug: r.text(1), isRoutable: r.bool(2), urlPattern: r.textOrNull(3), fieldsSchema: r.text(4), currentRevision: r.i32(5), sortOrder: r.i32(6) }), e, "types", [["id", I64], ["slug", TEXT], ["isRoutable", BOOL], ["urlPattern", TEXT, true], ["fieldsSchema", TEXT], ["currentRevision", I32], ["sortOrder", I32]], [[true, "slug"], [false, "sortOrder"]])
+    this.roles = new Rows(r => ({ id: r.i64(0), slug: r.text(1), capabilities: r.text(2) }), e, "roles", [["id", I64], ["slug", TEXT], ["capabilities", TEXT]], [[true, "slug"]])
+    this.users = new Rows(r => ({ id: r.i64(0), email: r.text(1), displayName: r.text(2), roleId: r.i64(3), status: r.text(4) }), e, "users", [["id", I64], ["email", TEXT], ["displayName", TEXT], ["roleId", I64], ["status", TEXT]], [[true, "email"]])
+    this.sessions = new Rows(r => ({ id: r.i64(0), token: r.text(1), userId: r.i64(2), expiresAt: r.text(3) }), e, "sessions", [["id", I64], ["token", TEXT], ["userId", I64], ["expiresAt", TEXT]], [[true, "token"]])
+    this.content = new Rows(r => ({ id: r.i64(0), typeId: r.i32(1), typeSlug: r.text(2), slug: r.text(3), locale: r.text(4), translationGroupId: r.i64(5), status: r.text(6) as Status, title: r.text(7), fields: r.text(8), seo: r.text(9), ai: r.text(10), authorId: r.i64OrNull(11), publishedAt: r.textOrNull(12), scheduledAt: r.textOrNull(13), revision: r.i32(14), schemaRevision: r.i32(15), createdAt: r.text(16), updatedAt: r.text(17) }), e, "content", [["id", I64], ["typeId", I32], ["typeSlug", TEXT], ["slug", TEXT], ["locale", TEXT], ["translationGroupId", I64], ["status", TEXT], ["title", TEXT], ["fields", TEXT], ["seo", TEXT], ["ai", TEXT],
       ["authorId", I64, true], ["publishedAt", TEXT, true], ["scheduledAt", TEXT, true], ["revision", I32], ["schemaRevision", I32], ["createdAt", TEXT], ["updatedAt", TEXT]],
       [[true, "typeSlug", "slug", "locale"], [false, "typeSlug", "status", "locale", "-publishedAt", "-id"], [false, "authorId"]])
-    this.relations = new Rows(e, 60, [["id", I64], ["fromId", I64], ["fromField", TEXT], ["toId", I64], ["sortOrder", I32]], [[false, "fromId", "fromField", "sortOrder"]])
-    this.revisions = new Rows(e, 70, [["id", I64], ["contentId", I64], ["revision", I32], ["snapshot", TEXT], ["authorId", I64, true], ["reason", TEXT, true], ["createdAt", TEXT]], [[true, "contentId", "revision"]])
-    this.menus = new Rows(e, 80, [["id", I64], ["slug", TEXT], ["label", TEXT]], [[true, "slug"]])
-    this.items = new Rows(e, 90, [["id", I64], ["menuId", I64], ["parentId", I64, true], ["label", TEXT], ["url", TEXT, true], ["contentId", I64, true], ["target", TEXT], ["sortOrder", I32]], [[false, "menuId", "parentId", "sortOrder"]])
+    this.relations = new Rows(r => ({ id: r.i64(0), fromId: r.i64(1), fromField: r.text(2), toId: r.i64(3), sortOrder: r.i32(4) }), e, "relations", [["id", I64], ["fromId", I64], ["fromField", TEXT], ["toId", I64], ["sortOrder", I32]], [[false, "fromId", "fromField", "sortOrder"]])
+    this.revisions = new Rows(r => ({ id: r.i64(0), contentId: r.i64(1), revision: r.i32(2), snapshot: r.text(3), authorId: r.i64OrNull(4)!, reason: r.textOrNull(5)!, createdAt: r.text(6) }), e, "revisions", [["id", I64], ["contentId", I64], ["revision", I32], ["snapshot", TEXT], ["authorId", I64, true], ["reason", TEXT, true], ["createdAt", TEXT]], [[true, "contentId", "revision"]])
+    this.menus = new Rows(r => ({ id: r.i64(0), slug: r.text(1), label: r.text(2) }), e, "menus", [["id", I64], ["slug", TEXT], ["label", TEXT]], [[true, "slug"]])
+    this.items = new Rows(r => ({ id: r.i64(0), menuId: r.i64(1), parentId: r.i64OrNull(2), label: r.text(3), url: r.textOrNull(4), contentId: r.i64OrNull(5), target: r.text(6), sortOrder: r.i32(7) }), e, "items", [["id", I64], ["menuId", I64], ["parentId", I64, true], ["label", TEXT], ["url", TEXT, true], ["contentId", I64, true], ["target", TEXT], ["sortOrder", I32]], [[false, "menuId", "parentId", "sortOrder"]])
   }
 }
 const folderOf = (path: string): Uint8Array => encoder.encode(path)
@@ -136,7 +139,8 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
   const e = openStore(folderOf(path), megabytes * 64), t = new Tables(e), shared = new Shared(e, path), c = t.content, l = c.layout
   check(e)
   const PUBLISHED = c.field("publishedAt"), AUTHOR = c.field("authorId"), REVISION = c.field("revision")
-  let revisions = Number(rowCount(e, t.revisions.tree)) // none is ever deleted
+  const answers = new Answers(e, c.t, t.relations.t, t.menus.t, t.items.t)
+  let revisions = Number(rowCount(e, treeOfRows(t.revisions.t))) // none is ever deleted
 
   /** Goes to where `after` is in the list, or to its start. */
   function seekList(prefix: number, after: { publishedAt: string | null; id: number } | null): void {
@@ -148,7 +152,7 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
       at = keyI64(key, at, BigInt(after.id))
       turnRound(key, id, at)
     }
-    seek(e, cursor, c.tree + 3, key, at)
+    seek(e, cursor, treeOfIndex(c.t, 1), key, at)
   }
   const all: Work = {
     async types() { return t.types.ids(1, 0).map(id => t.types.get(id)!) },
@@ -204,22 +208,48 @@ export async function openEmperor(path: string, megabytes: number): Promise<Data
       return "ok"
     },
   }
+  const fast: Fast = {
+    setTypes(all) { answers.setTypes(all) },
+    page(typeSlug, slug, locale, relations) { const x = answers.page(key, addText(addText(addText(0, typeSlug), slug), locale), relations); check(e); return x },
+    list(q, relations) {
+      if (q.after !== null || q.authorId === 0) return undefined
+      const x = answers.list(key, addText(addText(addText(0, q.typeSlug), q.status), q.locale), q.limit, q.authorId ?? 0, relations)
+      check(e)
+      return x
+    },
+    menu(slug, locale) { const x = answers.menu(key, addText(0, slug), locale); check(e); return x },
+    free(x) { answers.free(x) },
+  }
   const failed = (status: number): Error => problem(e, `a sync failed with ${status}`)
-  return new View(all, shared, shared.request(), failed)
+  return new View(all, fast, shared, shared.request(), failed)
 }
 
-type Work = Omit<Data, "request" | "saved" | "close">
+type Work = Omit<Data, "request" | "saved" | "close" | "fast">
+
+/** The answers of one request: what it has seen counts for its `saved`. */
+class FastView implements Fast {
+  private readonly all: Fast
+  private readonly r: Request
+  constructor(all: Fast, r: Request) { this.all = all; this.r = r }
+  setTypes(all: ContentType[]) { this.all.setTypes(all) }
+  page(typeSlug: string, slug: string, locale: string, relations: boolean) { return this.r.run(() => this.all.page(typeSlug, slug, locale, relations)) }
+  list(q: ListQuery, relations: boolean) { return this.r.run(() => this.all.list(q, relations)) }
+  menu(slug: string, locale: string) { return this.r.run(() => this.all.menu(slug, locale)) }
+  free(x: Bytes) { this.all.free(x) }
+}
 
 /** What one request does. No method of `Work` waits for anything before it is done with the engine. */
 class View implements Data {
+  readonly fast: Fast
   private readonly all: Work
+  private readonly quick: Fast
   private readonly shared: Shared
   private readonly r: Request
   private readonly failed: (status: number) => Error
 
-  constructor(all: Work, shared: Shared, r: Request, failed: (status: number) => Error) { this.all = all; this.shared = shared; this.r = r; this.failed = failed }
+  constructor(all: Work, quick: Fast, shared: Shared, r: Request, failed: (status: number) => Error) { this.fast = new FastView(quick, r); this.all = all; this.quick = quick; this.shared = shared; this.r = r; this.failed = failed }
 
-  request(): Data { return new View(this.all, this.shared, this.shared.request(), this.failed) }
+  request(): Data { return new View(this.all, this.quick, this.shared, this.shared.request(), this.failed) }
   types() { return this.r.run(() => this.all.types()) }
   contentById(id: number) { return this.r.run(() => this.all.contentById(id)) }
   contentBySlug(typeSlug: string, slug: string, locale: string) { return this.r.run(() => this.all.contentBySlug(typeSlug, slug, locale)) }

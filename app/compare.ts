@@ -55,19 +55,21 @@ async function walk(query: string, user: number, most: number): Promise<number> 
 
 const PATCHES = [
   (): object => ({ title: "A new title " + r.below(1000), fields: JSON.parse(fieldsOf(r, 500 + r.below(20_000))) as unknown }),
-  (): object => ({ title: "Only the title, ü " + r.below(1000) }),
+  (): object => ({ title: "Only the title, ü " + r.below(1000) }), (): object => ({ title: "\"\\ / \b\t\n\f\r \u0000\u0001\u001f\u007f\u2028 é漢😀 " + r.below(1000) }),
   (): object => ({ seo: JSON.parse(seoOf(r)) as unknown }), (): object => ({ fields: { body: "", intro: "short" } }),
   (): object => ({ slug: "renamed-" + r.below(5) }), (): object => ({ slug: "Not A Slug" }), (): object => ({ status: "published" }), (): object => ({ seo: {} }),
 ]
 // Before any of them is published: a draft as everybody sees it.
 for (let user = 0; user <= EDITORS; user++) for (let g = 20; g <= Math.min(groups, 60); g += 20) await both("page", "GET", `/api/v1/content/by-slug/${TYPES[typeOf(g)]}/${slugOf(g)}`, user)
 for (const type of TYPES) for (const locale of LOCALES) { await walk(`type=${type}&locale=${locale}&status=draft&limit=1`, 1, Infinity); await walk(`type=${type}&locale=${locale}&limit=2`, 0, Infinity) }
+// A slug that another page of this type has.
+for (let g = 2; g <= groups; g++) if (typeOf(g) === typeOf(1)) { await both("save", "PATCH", `/api/v1/content/by-id/${idOf(1, 0)}`, 1, JSON.stringify({ slug: slugOf(g) })); break }
 for (let i = 0; i < count; i++) {
   const g = 1 + r.below(groups + 1), l = r.below(3), type = TYPES[typeOf(g)], user = r.below(3) === 0 ? 0 : 1 + r.below(EDITORS), id = idOf(g, l)
   const page = `/api/v1/content/by-slug/${type}/${slugOf(g)}?locale=${LOCALES[l]}`, what = r.below(12)
   if (what < 4) await both("page", "GET", page + (what < 3 ? "&include=relations" : ""), user)
-  else if (what === 4) await both("menu", "GET", `/api/v1/menus/${r.below(8) === 0 ? "none" : "main"}?locale=${LOCALES[l]}`)
-  else if (what === 5) await walk(`type=${type}&sort=-publishedAt&locale=${LOCALES[l]}&limit=${1 + r.below(30)}`, user, 3)
+  else if (what === 4) await both("menu", "GET", `/api/v1/menus/${["none", "footer", "main", "main", "main", "main"][r.below(6)]}?locale=${LOCALES[l]}`)
+  else if (what === 5) await walk(`type=${type}&sort=-publishedAt&locale=${LOCALES[l]}&limit=${1 + r.below(30)}${r.below(3) === 0 ? "&include=relations" : ""}`, user, 3)
   else if (what === 6) await walk(`type=${type}&status=draft&locale=${LOCALES[l]}&limit=${1 + r.below(5)}${r.below(2) === 0 ? "&authorId=" + (1 + r.below(EDITORS)) : ""}`, user, 3)
   else if (what < 10) { await both("save", "PATCH", `/api/v1/content/by-id/${id}`, user, JSON.stringify(PATCHES[r.below(PATCHES.length)]())); await both("page", "GET", page, 1) }
   else { await both("publish", "POST", `/api/v1/content/by-id/${id}/publish`, user); await both("page", "GET", page, 1) }
@@ -86,6 +88,7 @@ for (const port of ports) for (let i = 0; i < 10; i++) {
 await both("other", "GET", "/api/v1/nothing")
 await both("other", "GET", "/api/v1/content?type=none")
 await both("other", "GET", "/api/v1/content?type=page&cursor=broken")
+for (const x of ["authorId=none", "authorId=0", "limit=none", "limit=0", "locale=xx", "sort=title", "status=none"]) await both("other", "GET", "/api/v1/content?type=page&" + x)
 const need = ["page 200", "page 404 notFound", "page 403 forbidden", "list 200", "list 401 unauthorized", "menu 200", "menu 404 notFound", "save 200", "save 401 unauthorized", "save 403 forbidden", "save 404 notFound",
   "save 409 conflict", "save 422 validationError", "publish 200", "publish 422 validationError", "publish 403 forbidden"]
 if (count >= 500) for (const k of need) if (!kinds.has(k)) { wrong++; console.log("NEVER SEEN " + k) }

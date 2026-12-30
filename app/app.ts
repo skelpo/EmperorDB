@@ -1,12 +1,13 @@
 // The app: a trimmed Skelpo CMS. Routes, checks and JSON are those of the CMS; `app-bench` has what was left out.
 import { createHash } from "node:crypto"
 import { Cache } from "./cache.ts"
-import type { Column, Content, ContentType, Data, Menu, MenuItem, Status, User } from "./data.ts"
+import type { Bytes, Column, Content, ContentType, Data, Fast, Menu, MenuItem, Status, User } from "./data.ts"
 
 const DEFAULT_LOCALE = "en"
 const SLUG = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 
-export interface Answer { status: number; body: string; etag?: string }
+export interface Answer { status: number; body: string; etag?: string; bytes?: Bytes }
+const sent = (bytes: Bytes): Answer => ({ status: 200, body: "", bytes })
 interface Capabilities { global: string[]; types: Record<string, string[]> }
 interface Auth { user: User; caps: Capabilities }
 interface FieldDef { name: string; type: string; required?: boolean; validation?: { minLength?: number; maxLength?: number } }
@@ -74,12 +75,14 @@ class Handling {
   private readonly data: Data
   private readonly now: () => string
   private readonly cache: Cache | null
+  private readonly fast: Fast | null // not with a cache, which keeps texts
 
   constructor(app: App) {
     this.app = app
     this.data = app.data.request()
     this.now = app.now
     this.cache = app.cache
+    this.fast = app.cache === null ? this.data.fast : null
   }
 
   async handle(method: string, url: string, token: string | null, body: string): Promise<Answer> {
@@ -116,7 +119,8 @@ class Handling {
   /** The content types stay in memory, as in the CMS. */
   private async registry(): Promise<Types> {
     if (this.app.types === null) {
-      const all = (await this.data.types()).map((t): Type => ({ ...t, fields: (JSON.parse(t.fieldsSchema) as { fields: FieldDef[] }).fields }))
+      const types = await this.data.types(), all = types.map((t): Type => ({ ...t, fields: (JSON.parse(t.fieldsSchema) as { fields: FieldDef[] }).fields }))
+      this.data.fast?.setTypes(types)
       this.app.types = { bySlug: new Map(all.map(t => [t.slug, t])), byId: new Map(all.map(t => [t.id, t])) }
     }
     return this.app.types
@@ -159,6 +163,11 @@ class Handling {
   private async page(typeSlug: string, slug: string, query: URLSearchParams, token: string | null): Promise<Answer> {
     if (!(await this.registry()).bySlug.has(typeSlug)) return refuse(404, "notFound", `Unknown content type: ${typeSlug}`)
     const locale = query.get("locale") ?? DEFAULT_LOCALE, relations = (query.get("include") ?? "").split(",").includes("relations")
+    if (this.fast !== null) {
+      const x = this.fast.page(typeSlug, slug, locale, relations)
+      if (x === null) return refuse(404, "notFound", "Content not found")
+      if (x !== undefined) return sent(x)
+    }
     const auth = await this.auth(token), c = await this.data.contentBySlug(typeSlug, slug, locale)
     if (c === null || (auth === null && c.status !== "published")) return refuse(404, "notFound", "Content not found")
     if (c.status !== "published") {
@@ -179,6 +188,7 @@ class Handling {
     const locale = query.get("locale") ?? DEFAULT_LOCALE, asked = Number(query.get("limit") ?? 20), relations = (query.get("include") ?? "").split(",").includes("relations")
     const limit = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), 100) : 20
     let authorId = query.has("authorId") ? Number(query.get("authorId")) : null
+    if (authorId !== null && !Number.isSafeInteger(authorId)) return refuse(422, "validationError", "authorId must be a number")
     if (status !== "published") {
       const auth = await this.auth(token)
       if (auth === null) return refuse(401, "unauthorized", "Authentication required for draft reads")
@@ -186,6 +196,10 @@ class Handling {
       if (!can(auth, "readOthersDrafts", typeSlug)) authorId = auth.user.id
     }
     const cursor = query.get("cursor") ?? ""
+    if (this.fast !== null) {
+      const x = this.fast.list({ typeSlug, status, locale, authorId, limit, after: readCursor(cursor) }, relations)
+      if (x !== undefined) return sent(x)
+    }
     const make = async (): Promise<Answer> => {
       const rows = await this.data.list({ typeSlug, status, locale, authorId, limit: limit + 1, after: readCursor(cursor) })
       const page = rows.slice(0, limit), last = page[page.length - 1], more = rows.length > limit
@@ -201,6 +215,11 @@ class Handling {
 
   private async menu(slug: string, query: URLSearchParams): Promise<Answer> {
     const locale = query.get("locale") ?? DEFAULT_LOCALE
+    if (this.fast !== null) {
+      const x = this.fast.menu(slug, locale)
+      if (x === null) return refuse(404, "notFound", "Menu not found")
+      if (x !== undefined) return sent(x)
+    }
     return this.cached(`menu/${slug}:${locale}`, [`menu:${slug}`], async () => {
       const menu: Menu | null = await this.data.menu(slug)
       if (menu === null) return refuse(404, "notFound", "Menu not found")

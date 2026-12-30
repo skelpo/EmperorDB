@@ -67,7 +67,10 @@ unsafe fn descend(e: &mut Engine, t: u32, k: *const u8, kn: u32) -> u32 {
     g
 }
 pub unsafe fn find(e: &mut Engine, t: u32, k: *const u8, kn: u32) -> u32 {
-    if *e.root(t) == NO_PAGE { return 0 }
+    if *e.root(t) == NO_PAGE {
+        see(e, *e.emptied_by(t));
+        return 0;
+    }
     begin_operation(e);
     let g = leaf_for(e, t, k, kn);
     if g == 0 { return 0 }
@@ -229,7 +232,10 @@ unsafe fn merge(e: &mut Engine, g: u32, h: u32, parent: u32, right: u32) -> bool
     true
 }
 pub unsafe fn remove(e: &mut Engine, t: u32, k: *const u8, kn: u32) -> i32 {
-    if *e.root(t) == NO_PAGE { return NOT_FOUND }
+    if *e.root(t) == NO_PAGE {
+        see(e, *e.emptied_by(t));
+        return NOT_FOUND;
+    }
     begin_operation(e);
     let (m, path, slot) = (e.mem, e.path, e.slot);
     let mut g = descend(e, t, k, kn);
@@ -274,6 +280,7 @@ pub unsafe fn remove(e: &mut Engine, t: u32, k: *const u8, kn: u32) -> i32 {
         *e.root(t) = NO_PAGE;
         *e.height(t) = 0;
         drop_page(e, g);
+        *e.emptied_by(t) = e.seq;
     }
     OK
 }

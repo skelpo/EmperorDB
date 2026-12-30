@@ -28,10 +28,15 @@ function serve(data: Data, port: number): void {
     req.on("end", () => {
       const auth = token(req.headers.cookie)
       app.handle(req.method ?? "GET", req.url ?? "/", auth, parts.length === 0 ? "" : Buffer.concat(parts).toString("utf8")).then(a => {
-        const headers: Record<string, string | number> = { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(a.body) }
+        const headers: Record<string, string | number> = { "Content-Type": "application/json; charset=utf-8", "Content-Length": a.bytes === undefined ? Buffer.byteLength(a.body) : a.bytes.size }
         if (a.etag !== undefined) headers.ETag = a.etag
         res.writeHead(a.status, headers)
-        res.end(a.body)
+        const x = a.bytes
+        if (x === undefined) res.end(a.body)
+        else {
+          res.on("close", () => app.data.fast!.free(x)) // sent, or given up: then nobody reads the buffer any more
+          res.end(x.buffer.subarray(0, x.size))
+        }
       }, e => {
         console.error(e)
         res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" })

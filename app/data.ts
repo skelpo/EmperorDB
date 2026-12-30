@@ -28,7 +28,23 @@ export interface ListQuery {
 }
 export type Saved = "ok" | "conflict" | "slugTaken"
 
+/** Bytes of an answer: `buffer` up to `size`. */
+export interface Bytes { buffer: Buffer; size: number }
+/**
+ * Whole answers to reads as bytes, for a database that can write them itself: no objects and no strings on the way. They must be
+ * the same bytes as those that app.ts makes. null: there is none; undefined: the app has to make this one.
+ */
+export interface Fast {
+  setTypes(all: ContentType[]): void
+  page(typeSlug: string, slug: string, locale: string, relations: boolean): Bytes | null | undefined
+  list(q: ListQuery, relations: boolean): Bytes | undefined
+  menu(slug: string, locale: string): Bytes | null | undefined
+  /** When it is sent: the buffer is used again. */
+  free(x: Bytes): void
+}
+
 export interface Data {
+  readonly fast: Fast | null
   /** The database as one request uses it: `saved` then waits only for what this request wrote or saw. */
   request(): Data
   types(): Promise<ContentType[]>

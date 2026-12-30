@@ -111,7 +111,8 @@ unsafe fn prepare(e: &mut Engine, size: u32, vn: u32) -> i32 {
     if e.dirty_count >= e.most_dirty || memory_is_short(e, vn) { return checkpoint(e) }
     if e.group_end + size > GROUP { return commit(e) }
     if e.phase != 0 || e.dirty_count < e.many_dirty { return OK }
-    if e.group_end == 0 { begin_checkpoint(e, true) } else { commit(e) }
+    if e.group_end == 0 { return begin_checkpoint(e, true) }
+    if e.unsynced { OK } else { commit(e) }
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn record(e: &mut Engine, t: u32, op: u8, time: u64, k: *const u8, kn: u32, v: *const u8, vn: u32) {
@@ -207,29 +208,36 @@ pub unsafe fn del(e: &mut Engine, t: u32, k: *const u8, kn: u32, time: u64) -> i
     record(e, t, DELETE, time, k, kn, k, 0);
     OK
 }
-pub unsafe fn commit(e: &mut Engine) -> i32 {
+/// Writes the group to the log. When `unsynced` is set afterwards, the caller syncs `group_log` and says so with `synced`.
+pub unsafe fn write_group(e: &mut Engine) -> i32 {
     if e.status != OK { return e.status }
-    if e.inside { return BAD_ARGUMENT }
+    if e.inside || e.unsynced { return BAD_ARGUMENT }
     if e.group_end == 0 { return OK }
     let size = pad_group(e.group, e.group_end);
     if size > e.log_size - e.log_end { return checkpoint(e) }
-    let generation = e.generation;
-    let log = log_of(e, generation);
-    if !disk_write(log, e.group, 0, size, e.log_end as i64) { return fail(e, IO_ERROR) }
+    e.group_log = log_of(e, e.generation);
+    if !disk_write(e.group_log, e.group, 0, size, e.log_end as i64) { return fail(e, IO_ERROR) }
     e.log_end += size;
     e.group_end = 0;
-    let mut status = OK;
-    if e.phase == 0 {
-        if e.dirty_count >= e.many_dirty || 4 * e.log_end >= 3 * e.log_size { status = begin_checkpoint(e, true) }
-    } else {
-        owe_for_log(e, size);
-        if e.owed >= STEP { status = step_checkpoint(e) }
-    }
-    if status != OK { return status }
-    if !disk_sync(log) { return fail(e, IO_ERROR) }
-    if generation == e.generation { e.head_is_safe = true }
-    e.durable = e.seq;
+    e.unsynced = true;
+    if e.phase == 0 { return if e.dirty_count >= e.many_dirty || 4 * e.log_end >= 3 * e.log_size { begin_checkpoint(e, true) } else { OK } }
+    owe_for_log(e, size);
+    if e.owed >= STEP { step_checkpoint(e) } else { OK }
+}
+pub fn synced(e: &mut Engine, seq: u64, ok: bool) -> i32 {
+    e.unsynced = false;
+    if e.status != OK { return e.status }
+    if !ok { return fail(e, IO_ERROR) }
+    if e.group_log == log_of(e, e.generation) { e.head_is_safe = true }
+    if seq > e.durable { e.durable = seq }
     OK
+}
+pub unsafe fn commit(e: &mut Engine) -> i32 {
+    if e.unsynced { return if e.status != OK || (e.durable == e.seq && !e.inside) { e.status } else { checkpoint(e) } }
+    let status = write_group(e);
+    if status != OK || !e.unsynced { return status }
+    let ok = disk_sync(e.group_log);
+    synced(e, e.seq, ok)
 }
 pub unsafe fn checkpoint(e: &mut Engine) -> i32 {
     if e.status != OK { return e.status }

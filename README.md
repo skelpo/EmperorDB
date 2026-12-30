@@ -20,7 +20,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     ./emperor check <folder>          # reads everything and says whether it is whole; writes nothing
     ./emperor backup <folder> <to>    # a copy in an empty folder, checked at the end
 
-Both need a database that no program has open for changes. A program that has it open makes a copy itself with `beginBackup`.
+Both need a database that no program has open for changes. A program that has it open makes a copy itself, with `beginBackup` or with `Shared.backup` between its requests.
 
 ## Tests
 
@@ -48,9 +48,11 @@ These run in Node. `mini.sh` compiles them with Perry on another Mac, compares t
 A trimmed CMS over HTTP, to compare databases by a whole app instead of single operations. The routes, checks and JSON are the same for every database; each has one file for its data layer (`db-emperor.ts`, `db-sqlite.ts`, and `db-sql.ts` for MySQL and Postgres).
 
 - `emperor.ts`, `sqlite.ts`, `mysql.ts`, `mysql2.ts`, `postgres.ts`, `pg.ts`: `load <where> <groups> <revisions>` fills a new database, `serve <where> <port>` is the app.
+- `json.ts` writes the answers to reads straight from the pages as bytes, without objects or strings in between; `answers.ts` is its side towards the app. With the app's cache on, and for the other databases, `app.ts` makes them from objects. Both ways must give the same bytes.
+- `../rust-app`: the same app in Rust (hyper, one thread for requests and one for syncs), for comparison only. It opens a database that `emperor.ts` has filled.
 - `compare.ts`: the same requests to several servers, whose answers must have the same bytes.
 - `load.ts`: requests per second and times, for reading only, 5 %, 50 % and 100 % saves.
-- `plants.mjs`: puts mistakes into the EmperorDB layer, one at a time; `compare.ts` must notice each.
+- `plants.mjs`: puts mistakes into the EmperorDB layer and the writer of answers, one at a time; `compare.ts` must notice each.
 - `servers.sh`: starts and stops a MySQL or Postgres of its own for the app.
 - `kill.ts`: kills the server in the middle of saves; every save that was answered must be there afterwards.
 

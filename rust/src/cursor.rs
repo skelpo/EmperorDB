@@ -17,7 +17,10 @@ pub unsafe fn seek(e: &mut Engine, c: &mut Cursor, t: u32, k: *const u8, kn: u32
     c.tree = t;
     c.changes = *e.change_count(t);
     let mut number = *e.root(t);
-    if number == NO_PAGE { return stop(c, EMPTY) }
+    if number == NO_PAGE {
+        see(e, *e.emptied_by(t));
+        return stop(c, EMPTY);
+    }
     c.status = OK;
     c.inner = height - 1;
     for depth in 0..height - 1 {

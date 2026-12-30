@@ -54,6 +54,8 @@ export async function seed(to: Loader, groups: number, revisions: number): Promi
     to.menuItem({ id: i, menuId: 1, parentId: i <= 8 ? null : 1 + (i - 9) % 8, label: JSON.stringify({ de: `Punkt ${i}`, en: `Item ${i}` }), url: linked ? null : `/link/${i}`,
       contentId: linked ? idOf(1 + i % groups, 0) : null, target: "_self", sortOrder: 40 - i })
   }
+  to.menu({ id: 2, slug: "footer", label: "Footer \"menu\"" })
+  for (let i = 1; i <= 3; i++) to.menuItem({ id: 1000 + i, menuId: 2, parentId: i === 3 ? 1001 : null, label: JSON.stringify({ en: `Foot "${i}"\n` }), url: `/foot/${i}`, contentId: null, target: "_self", sortOrder: 9 - i })
   let revision = 0, relation = 0
   for (let g = 1; g <= groups; g++) {
     const t = typeOf(g), draft = isDraft(g), author = 1 + r.below(EDITORS - 2)
