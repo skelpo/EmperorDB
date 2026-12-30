@@ -2,7 +2,7 @@
 # lib-open.sh <program of examples/c> <folder>: many programs that start at once in a new folder. One of them makes the database,
 # the others find it in use or work on it afterwards; none may damage it or see half of it.
 set -u
-p=$1 d=$2 bad=0 done=0
+p=$1 d=$2 bad=0 done=0; mkdir -p "$d"
 for round in $(seq 12); do
   rm -rf "${d:?}/r"
   for i in 1 2 3 4 5 6; do ( "$p" "$d/r" > "$d/o$i" 2>&1; echo $? >> "$d/o$i" ) & done; wait

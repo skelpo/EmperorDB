@@ -9,7 +9,7 @@ made=$(ls "$out"/*emperordb*.h | head -1); mv "$made" "$out/made-by-perry.h"; cp
 # Both headers in one file: a function that differs is a compile error, and one that is missing does not link.
 { echo '#include <stdint.h>'; echo '#include <stdbool.h>'; echo '#define EMPEROR_BYTES uint8_t *'; echo '#define EMPEROR_OUT uint8_t *'; echo '#include "emperordb.h"'; echo '#include "made-by-perry.h"'
   echo 'const void *all[] = {'; grep -oE '\bemperor_[a-z0-9_]+\(' "$out/made-by-perry.h" | sort -u | sed 's/($/,/; s/^/(const void *)/'; echo '};'; echo 'int main(void) { return all[0] == 0; }'; } > "$out/same.c"
-cc -Werror=implicit-function-declaration -Wmacro-redefined -Werror -Wno-unknown-warning-option "$out/same.c" "$out/libemperordb.a" -o "$out/same"
+cc -Werror=implicit-function-declaration -Werror "$out/same.c" "$out/libemperordb.a" -o "$out/same"
 for f in $(grep -oE '\bemperor_[a-z0-9_]+\(' "$out/emperordb.h" | sort -u); do grep -q "[ *]$f" "$out/made-by-perry.h" || { echo "$f is only in include/emperordb.h"; exit 1; }; done
 for f in $(grep -oE '\bemperor_[a-z0-9_]+\(' "$out/made-by-perry.h" | sort -u); do grep -q "[ *]$f" "$out/emperordb.h" || { echo "$f is not in include/emperordb.h"; exit 1; }; done
 rm -f "$out/same" "$out/same.c" "$out/build.log" "$out/made-by-perry.h"

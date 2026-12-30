@@ -31,6 +31,7 @@ fn main() {
                 assert_eq!(create(folder, 64 << 20), OK);
                 let mut e = open_store(folder, n(4));
                 assert_eq!(e.status, OK, "open");
+                e.waits = true; // as in the other program, which does so for everything
                 let (s, c) = (Instant::now(), cpu());
                 assert_eq!(write_rows(&mut e, 0, n(2), n(3)), OK);
                 println!("write {:.1} cpu {:.1}", s.elapsed().as_nanos() as f64 / n(2) as f64, (cpu() - c) / n(2) as f64);
@@ -40,6 +41,7 @@ fn main() {
             "more" => {
                 let mut e = open_store(folder, n(5));
                 assert_eq!(e.status, OK, "open");
+                e.waits = true;
                 let (s, c) = (Instant::now(), cpu());
                 assert_eq!(write_rows(&mut e, n(2), n(3), n(4)), OK);
                 println!("write {:.1} cpu {:.1}", s.elapsed().as_nanos() as f64 / n(3) as f64, (cpu() - c) / n(3) as f64);

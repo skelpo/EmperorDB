@@ -17,7 +17,7 @@ import { beginOperation, fix } from "../src/pool.ts"
 import { MAX_KEY, MAX_VALUE } from "../src/record.ts"
 import { BOOL, freeWriter, getBool, getI32, getI64, I32, I64, isNull, isOutside, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, startRow, TEXT, textLength, textStart, valueOf, Writer } from "../src/row.ts"
 import { begin, checkpoint, closeStore, commit, create, del, end, openForReading, openStore, put, undo } from "../src/store.ts"
-import { COPY_ROOM, copyRow, copyText, deleteRow, entryId, freeTable, insertRow, startsWith, Table, updateRow } from "../src/table.ts"
+import { COPY_ROOM, copyRow, copyRowAt, copyText, deleteRow, entryId, findRow, freeTable, insertRow, ROW_AT, startsWith, Table, updateRow } from "../src/table.ts"
 import { cellAt, childPage, compare, find } from "../src/tree.ts"
 
 export const EMPEROR_OK = 0
@@ -468,15 +468,19 @@ export function emperor_update(r: emperor_row): i32 {
 /** The id of the row that was read, inserted or updated last. */
 export function emperor_row_id(r: emperor_row): i64 { return r.id }
 
-function load(r: emperor_row, id: i64): i32 {
+/** Copies the row that starts at `at`; 0 when there is none or after an error. */
+function load(r: emperor_row, id: i64, at: u32): i32 {
   const t = r.table!, e = t.db!.e!
   emperor_row_clear(r)
   r.id = id
-  if (copyRow(e, t.t!, id, r.got!) === 0) return e.status === OK ? NOT_FOUND : e.status
+  if (at === 0 || copyRowAt(e, t.t!, at, r.got!) === 0) return e.status === OK ? NOT_FOUND : e.status
   r.has = true
   return OK
 }
-export function emperor_read(r: emperor_row, id: i64): i32 { return r.table!.status !== OK ? r.table!.status : load(r, id) }
+export function emperor_read(r: emperor_row, id: i64): i32 {
+  const t = r.table!
+  return t.status !== OK ? t.status : load(r, id, findRow(t.db!.e!, t.t!, id))
+}
 
 /** The number in the rows of a field that has a value of this kind in the row that was read. */
 function valueIn(r: emperor_row, field: u32, kind: u32): u32 {
@@ -637,7 +641,8 @@ export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
   }
   q.lastEnd = r16(e.mem!, at)
   q.last!.set(e.mem!.subarray(at + 4, at + 4 + q.lastEnd))
-  return load(r, entryId(e, at))
+  const id = entryId(e, at)
+  return load(r, id, q.index < 0 ? at + ROW_AT : findRow(e, q.table!.t!, id)) // by id the entry is the row
 }
 export function emperor_query_free(q: emperor_query): void {
   freeCursor(q.c!)

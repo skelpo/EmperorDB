@@ -1,67 +1,117 @@
 # EmperorDB
 
-A small storage engine in native TypeScript, compiled by [Perry](https://github.com/PerryTS/perry). Early work: the file format can still change.
+An embedded database: a library in your program and a folder on the disk, no server. It has tables with indexes, and buckets of keys and values. The engine is written in TypeScript and compiled to a small native library (about 135 KB) by [Perry](https://github.com/PerryTS/perry), so it can be used from every language that can call C.
 
-- Bytes to bytes, in order of the keys: `put`, `del`, `find`, a cursor for ranges, `commit`, `checkpoint`. Up to 1,000 trees in one database, each with its own keys: a table is one, an index is another, and one transaction can change several. `begin` and `end` make several changes one: after a crash all of them are there or none. `undo` takes them back. Keys up to 1024 bytes, values up to 256 KB; those over 4 KB are outside the tree: in whole pages, and the rest in pieces of pages that they share.
-- Tables on top of it (`src/table.ts`): a row, its entries in the indexes and its long texts change as one. Fields are read where they lie, without making objects of a row.
-- The database knows its tables (`src/catalog.ts`): `openTable` compares what the program says with what is there. New fields at the end that may be null are there at once, without touching a row; new indexes are built by `tidyTable` in steps between other work, and go on after a crash where they were. Anything else is refused with `OTHER_TABLE`, and nothing changes.
-- `Shared` (`src/shared.ts`) lets the requests of a server share syncs, and the server goes on while the disk works. Each request has its `request()`: it uses the engine through `run`, and answers after `saved()`, also if it only reads. That waits only if something the request has seen or changed is not on the disk yet.
-- A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
-- A checkpoint goes on in small steps between the changes (`src/checkpoint.ts`), and its syncs run on a thread of their own, so no save has to wait for all of it.
-- `openForReading` writes nothing at all: it works on a full disk, and brings what a crash left in order in memory only. Many processes can have a database open like this at once.
-- `beginBackup` and `stepBackup` (`src/backup.ts`) copy a database into another folder in small steps while it goes on changing. The copy is the database after one change, and every page is checked on its way.
-- One process at a time can change a database: a second open gives `IN_USE`. One thread for everything but the syncs of `Shared`. macOS and Linux.
+- **Safe.** When `commit` returns, the changes survive a crash and a power failure. [How that is tested](#tests).
+- **Fast.** As fast as the same engine in Rust. [All measurements](BENCHMARKS.md), also those where others are faster.
+- **Simple.** A table is described in one line of text. Change the line, and the table changes with it.
 
-`FORMATS.md` describes the files. `rust/` and `blood/` have the same engine in Rust and in Blood. They are there to compare speed and files, not to be used.
+For macOS and Linux; tested on Apple M1 and on x86-64. No Windows yet. **This is early work: until version 1.0 the file format can change.**
 
-## The tool
+## A first look
 
-    perry compile tools/emperor.ts -o emperor
-    ./emperor check <folder>          # reads everything and says whether it is whole; writes nothing
-    ./emperor backup <folder> <to>    # a copy in an empty folder, checked at the end
+```js
+import { open } from "emperordb" // Node.js, Bun and Deno
 
-Both need a database that no program has open for changes. A program that has it open makes a copy itself, with `beginBackup` or with `Shared.backup` between its requests.
+const db = open("data")
+const posts = db.table("posts", "id i64, slug text, title text, views i32 = 0, note text null; unique slug; index views desc")
+
+const id = posts.insert({ slug: "hello", title: "Hello" }) // 1n
+posts.update(id, { views: 10 })
+posts.first("slug", ["hello"]) // { id: 1n, slug: "hello", title: "Hello", views: 10, note: null }
+for (const post of posts.where("views desc")) console.log(post.title)
+
+const settings = db.bucket("settings")
+settings.put("theme", "dark")
+settings.getText("theme") // "dark"
+
+db.commit() // from here on it survives a power failure
+db.close()
+```
+
+Node.js needs version 26.1 or later and `--experimental-ffi`; Deno needs `--allow-ffi --allow-env`.
+
+## Languages
+
+Each folder has a complete program: a bucket, a table, a transaction, a unique index, queries, updates. All print the same, and `examples/run.sh` checks that.
+
+| | | |
+|---|---|---|
+| [C](examples/c) | [C++](examples/cpp) | [Rust](examples/rust) |
+| [Go](examples/go) | [Zig](examples/zig) | [Swift](examples/swift) |
+| [Python](examples/python) | [Ruby](examples/ruby) | [PHP](examples/php) |
+| [Java](examples/java) | [Kotlin](examples/kotlin) | [C#](examples/csharp) |
+| [JavaScript](examples/javascript): Node.js, Bun, Deno | [TypeScript with Perry](examples/typescript) | [Dart](examples/dart) |
+| [Lua](examples/lua) (LuaJIT) | | |
+
+For JavaScript there is an interface of its own ([`js/`](js)). The others call the C library directly, with a few small helpers in the example that you can copy. The whole C interface is one commented file: [`include/emperordb.h`](include/emperordb.h).
+
+## Building the library
+
+This needs [Perry](https://github.com/PerryTS/perry) from its main branch, of 30 December 2026 or later: version 0.5.1665 cannot compile the engine yet. A program that only uses the library does not need Perry.
+
+    (cd vendor/perry-native && npm install && npm run build) && npm install
+    PERRY=perry lib/build.sh out/lib      # libemperordb.dylib or .so, libemperordb.a, emperordb.h
+    PERRY=perry examples/run.sh out/lib   # the examples, in all languages this computer has
+
+    # then, for example
+    cc main.c -Iout/lib -Lout/lib -lemperordb -o main
+
+On x86-64 it needs a processor with AVX2 (x86-64-v3); `MARCH=x86-64-v2 lib/build.sh …` builds for older ones. `vendor/perry-native` is a copy of `@perryts/native` with some calls of the system that its version on npm does not have yet.
+
+## Tables
+
+    id i64, slug text, title text, views i32 = 0, note text null; unique slug; index views desc, slug
+
+The first field is the id. A row without one gets the highest id there is and 1. The kinds are `bool`, `i32`, `i64`, `text` and `bytes`. A field must have a value unless it says `null` or has one of its own after `=`.
+
+To change a table, change its description:
+
+| | |
+|---|---|
+| a new field | `lang text = 'en'` or `note text null`: rows that are there have the value or null at once |
+| another name | `headline text was title` |
+| a field that goes | leave it out, and add `; drop title` |
+| an index | add it or leave it out |
+
+`was` and `drop` can stay, so the same line works for new and old databases. A new index of a table with rows is built in steps by `tidy`, so that other work goes on. A description that does not fit is refused, and nothing changes.
+
+Queries walk an index: some first fields with given values, then the rows in its order, if you like from a value on. There is no SQL, and no planner that chooses an index for you.
+
+## Safety and limits
+
+- `commit` waits for the disk itself (`F_FULLFSYNC` on macOS, `fdatasync` on Linux). Many changes for one commit are much faster than a commit for each.
+- Changes between `begin` and `end` (`transaction` in JavaScript) are one: after a crash all of them are there or none. One such group can have 512 KB of changes. A commit can cover any number of groups.
+- One process can have a database open for changes; a second gets `IN_USE`. Many can read one that nobody changes (`EMPEROR_ONLY_READ`).
+- One thread at a time may use a database. With several threads, put a lock around it.
+- `commit` blocks the thread for some milliseconds. A server that saves for many users at once can share commits: see `src/shared.ts`, for now only for TypeScript with Perry.
+- Keys up to 1,024 bytes, values and texts up to 256 KB, 1,000 trees in one database: a bucket is one, and so is a table and each of its indexes.
+- Every page has a checksum. Damage is reported as `DAMAGED`, never given out as data. Files are not encrypted.
+- `emperor_backup` copies a database that is open, and checks every page. Do not copy the files of an open one yourself.
+- It does not have: SQL, joins, replication, access over a network, full-text search.
 
 ## Tests
 
-    (cd vendor/perry-native && npm install && npm run build)
-    npm install
-    node test/formats.ts                                             # file formats against files made by test/golden.py
-    node test/rows.ts                                                # rows and keys
-    node test/tree.ts                                                # random changes against a model
-    test/sim.sh out/sim && (cd out/sim && node test/crash.ts)        # power failures on a simulated disk
-    test/sim.sh out/sim && (cd out/sim && node test/damage.ts)       # damaged files
-    test/sim.sh out/sim && (cd out/sim && node test/backup.ts)       # copies of a database that changes meanwhile
-    test/sim.sh out/sim && (cd out/sim && node test/transactions.ts) # several changes as one
-    test/sim.sh out/sim && (cd out/sim && node test/tables.ts)       # rows with their indexes and long texts
-    test/sim.sh out/sim && (cd out/sim && node test/catalog.ts)      # tables whose fields and indexes change
-    test/sim.sh out/sim && (cd out/sim && node test/steps.ts 1 6 9)  # checkpoints in steps: the power goes at every ninth call
-    test/sim.sh out/sim && (cd out/sim && node test/long-sim.ts d 1 30 3000 100 512)  # long use: nothing may grow
-    test/sim.sh out/sim && (cd out/sim && node test/shared.ts)       # requests that share a sync
-    test/sim.sh out/sim && (cd out/sim && node test/errors.ts)       # failed reads, a full disk, a second open
-    node test/plant.ts                                               # plants mistakes; the tests must catch each
+`PERRY=perry DATA=<empty folder> test/all.sh` runs everything as compiled programs in a few minutes, and `test/all.sh long` the long version. It passes on macOS (M1) and Linux (x86-64).
 
-These run in Node. `mini.sh` compiles them with Perry on another Mac, compares the files of both engines, and kills a writing process again and again (`test/kill.ts`).
+- **Real kills:** a process that writes is killed again and again, 30,000 times in the long version; every confirmed change must be there.
+- **Power failures** on a simulated disk that loses, reorders and tears what was not synced yet, at every step of a commit, a checkpoint, a backup or a change of a table.
+- **Damage:** flipped, cut and mixed-up files must be noticed.
+- **Random work** against a simple model, and a disk that fails or is full.
+- **Twins:** the engines in TypeScript, Rust and Blood must write the same files, byte for byte.
+- **Planted mistakes:** `node test/plant.ts <test>` puts some hundred mistakes into the engine, one at a time; the tests must catch each.
 
-## The app in `app/`
+Many run in Node.js too, without a compiler: `node test/tree.ts`, or `test/sim.sh out/sim && (cd out/sim && node test/crash.ts)`.
 
-A trimmed CMS over HTTP, to compare databases by a whole app instead of single operations. The routes, checks and JSON are the same for every database; each has one file for its data layer (`db-emperor.ts`, `db-sqlite.ts`, and `db-sql.ts` for MySQL and Postgres).
+## What is where
 
-- `emperor.ts`, `sqlite.ts`, `mysql.ts`, `mysql2.ts`, `postgres.ts`, `pg.ts`: `load <where> <groups> <revisions>` fills a new database, `serve <where> <port>` is the app.
-- `json.ts` writes the answers to reads straight from the pages as bytes, without objects or strings in between; `answers.ts` is its side towards the app. With the app's cache on, and for the other databases, `app.ts` makes them from objects. Both ways must give the same bytes.
-- `../rust-app`: the same app in Rust (hyper, one thread for requests and one for syncs), for comparison only. It opens a database that `emperor.ts` has filled.
-- `lean/`: the same app with an HTTP server of its own in native TypeScript, made like the one in Rust: one thread with the system's sockets (kqueue or epoll), a function call per request, no streams, events or promises. It is there to compare the languages with the same work; `emperor.ts` shows what an ordinary app over `node:http` gets. It is a benchmark, not a server for the internet. It needs Perry.
-  - `http-parse.test.ts`: random and broken requests against the parser of Node.js; runs in Node. `http.test.ts <port>`: a running server over raw sockets. `plants.mjs`: puts mistakes into the server.
-  - `mini.sh`: compiles it on another Mac and compares it with the app over `node:http` and the one in Rust.
-- `edges.ts`: writes the answers into buffers of every size; no byte behind them may change. Only means something compiled by Perry.
-- `compare.ts`: the same requests to several servers, whose answers must have the same bytes.
-- `load.ts`: requests per second and times, for reading only, 5 %, 50 % and 100 % saves.
-- `plants.mjs`: puts mistakes into the EmperorDB layer and the writer of answers, one at a time; `compare.ts` must notice each.
-- `servers.sh`: starts and stops a MySQL or Postgres of its own for the app.
-- `kill.ts`: kills the server in the middle of saves; every save that was answered must be there afterwards.
-
-A confirmed save is on the disk in every variant (`F_FULLFSYNC` on macOS). Bun needs an ordinary SQLite there (`SQLITE=`), because the commit of the one it takes by itself does not wait for the disk. MySQL uses `fsync` on macOS, which does not either: `fullsync.c` changes that for a copy of it.
+- `src/`: the engine, in TypeScript that Perry compiles to native code and that also runs in Node.js. [`FORMATS.md`](FORMATS.md) describes the files.
+- `lib/`, `include/`, `js/`: the C library, its header, and the interface for JavaScript.
+- `tools/emperor.ts`: `emperor check <folder>` reads a whole database and says whether it is sound; `emperor backup <folder> <to>` copies one.
+- `rust/`, `blood/`: the same engine in Rust and in [Blood](https://blood-lang.org/), only to compare speed and files.
+- `app/`, `rust-app/`: a small CMS over HTTP on several databases, to compare them by a whole app; see [`app/README.md`](app/README.md).
+- `bench/`: the other measurements.
 
 ## Licence
 
-MIT, see `LICENSE`.
+MIT, see [`LICENSE`](LICENSE).

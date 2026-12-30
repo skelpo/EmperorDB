@@ -455,6 +455,8 @@
   ["alter", "src/row.ts", "      if (to.texts![f] === 1) size += length\n", ""],
   ["alter", "src/table.ts", "    if (value === 0) return false\n    out.set", "    return false\n    out.set"],
   ["lib", "lib/emperordb.ts", "  if (db.tables > 0) return BAD_ARGUMENT\n", ""],
+  ["lib", "lib/emperordb.ts", "q.index < 0 ? at + ROW_AT :", "q.index < 0 ? at :"],
+  ["lib", "lib/emperordb.ts", "q.index < 0 ? at + ROW_AT :", "true ? at + ROW_AT :"],
   ["lib", "lib/emperordb.ts", "  if (tree !== 0 && db.trees![tree] === TABLE) {", "  if (false) {"],
   ["lib", "lib/emperordb.ts", "      t.db!.trees![t.t!.tree] = 0\n", ""],
   ["lib", "lib/emperordb.ts", "db.trees![bucket] === BUCKET }", "db.trees![bucket] !== TABLE }"],

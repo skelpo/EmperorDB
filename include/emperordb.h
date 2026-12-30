@@ -52,7 +52,9 @@ int32_t emperor_status(emperor_db *db);
 int32_t emperor_close(emperor_db *db);
 
 /* All changes between begin and end are one: a crash leaves all of them or none. Without a begin each is one of its own.
- * If a change fails with something else than NOT_FOUND, EXISTS or BAD_ARGUMENT, `end` takes all back and returns why. */
+ * If a change fails with something else than NOT_FOUND, EXISTS or BAD_ARGUMENT, `end` takes all back and returns why.
+ * One such group can have up to 512 KB of changes, with each entry of an index as one; more is TOO_LARGE. There is no such
+ * limit for what one commit covers: end the group and begin the next. */
 int32_t emperor_begin(emperor_db *db);
 int32_t emperor_end(emperor_db *db);
 int32_t emperor_undo(emperor_db *db); /* instead of end: takes all back */
@@ -117,7 +119,8 @@ int32_t emperor_set_bool(emperor_row *row, uint32_t field, bool value);
 int32_t emperor_set_i32(emperor_row *row, uint32_t field, int32_t value);
 int32_t emperor_set_i64(emperor_row *row, uint32_t field, int64_t value);
 int32_t emperor_set_text(emperor_row *row, uint32_t field, EMPEROR_BYTES value, uint32_t value_length);
-/* Adds the values that were set as a new row. Without an id it gets the next one; emperor_row_id has it then. */
+/* Adds the values that were set as a new row. Without an id it gets the highest one
+ * there is and 1; emperor_row_id has it then. */
 int32_t emperor_insert(emperor_row *row);
 /* Changes the fields that were set, and no other, in the row whose id was set, or else in the one that was read. */
 int32_t emperor_update(emperor_row *row);

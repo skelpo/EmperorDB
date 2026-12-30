@@ -1,6 +1,8 @@
-// others <lmdb|sqlite> <empty folder>: the rows and steps of store.ts on LMDB and SQLite, for orientation only.
+// others <emperor|lmdb|sqlite> <empty folder>: the rows and steps of store.ts on EmperorDB through its C interface, LMDB and SQLite.
 // Both sync as we do, with F_FULLFSYNC on macOS: others.sh puts it into LMDB for the data, and `commit` does it
-// for the meta page. SQLite is the original, since Apple's own does less. LMDB maps the file, SQLite has 256 MB of cache.
+// for the meta page. SQLite is the original, since Apple's own does less. LMDB maps the file, the other two have 256 MB of memory.
+// LMDB and SQLite give the address of a value; EmperorDB copies it out.
+#include "../include/emperordb.h"
 #include <fcntl.h>
 #include <lmdb.h>
 #include <sqlite3.h>
@@ -21,15 +23,17 @@ static void row_key(uint64_t i, uint8_t *k) {
   memcpy(k + 8, &i, 8);
 }
 static uint8_t key[16], value[100];
-static int lmdb;
+static int lmdb, ours;
+static emperor_db *e; static uint32_t bucket;
 static MDB_env *env; static MDB_dbi dbi; static MDB_txn *txn;
 static sqlite3 *db; static sqlite3_stmt *ins, *get, *scan;
 
-static void begin(void) { if (lmdb) MUST(mdb_txn_begin(env, 0, 0, &txn)); else MUST(sqlite3_exec(db, "BEGIN", 0, 0, 0)); }
-static void commit(void) { if (lmdb) { MUST(mdb_txn_commit(txn)); int fd; mdb_env_get_fd(env, &fd); MUST(fcntl(fd, F_FULLFSYNC, 0) == -1); } else MUST(sqlite3_exec(db, "COMMIT", 0, 0, 0)); }
+static void begin(void) { if (ours) MUST(emperor_begin(e)); else if (lmdb) MUST(mdb_txn_begin(env, 0, 0, &txn)); else MUST(sqlite3_exec(db, "BEGIN", 0, 0, 0)); }
+static void commit(void) { if (ours) { MUST(emperor_end(e)); MUST(emperor_commit(e)); } else if (lmdb) { MUST(mdb_txn_commit(txn)); int fd; mdb_env_get_fd(env, &fd); MUST(fcntl(fd, F_FULLFSYNC, 0) == -1); } else MUST(sqlite3_exec(db, "COMMIT", 0, 0, 0)); }
 static void put(uint64_t i) {
   row_key(i, key);
-  if (lmdb) {
+  if (ours) MUST(emperor_put(e, bucket, key, 16, value, 100));
+  else if (lmdb) {
     MDB_val k = {16, key}, v = {100, value};
     MUST(mdb_put(txn, dbi, &k, &v, 0));
   } else {
@@ -49,16 +53,23 @@ static void writes(const char *name, uint64_t from, int n, int group) {
   printf("%s %.1f\n", name, (now() - t) / n);
 }
 int main(int c, char **a) {
+  if (c < 3) return 2;
   lmdb = !strcmp(a[1], "lmdb");
+  ours = !strcmp(a[1], "emperor");
   memset(value, 7, 100);
   char path[1000];
-  if (lmdb) {
+  if (ours) {
+    e = emperor_open(a[2], strlen(a[2]), 256, EMPEROR_CREATE);
+    MUST(emperor_status(e));
+    bucket = emperor_bucket(e, "rows", 4);
+    MUST(!bucket);
+  } else if (lmdb) {
     MUST(mdb_env_create(&env));
     MUST(mdb_env_set_mapsize(env, (size_t)2 << 30));
     MUST(mdb_env_open(env, a[2], 0, 0644));
     begin();
     MUST(mdb_dbi_open(txn, 0, 0, &dbi));
-    commit();
+    MUST(mdb_txn_commit(txn));
   } else {
     snprintf(path, sizeof path, "%s/db", a[2]);
     MUST(sqlite3_open(path, &db));
@@ -71,12 +82,16 @@ int main(int c, char **a) {
   for (int r = 0; r < 4; r++) { // the first round warms up
     uint64_t x = r + 1, sum = 0;
     MDB_cursor *cur = 0;
-    if (lmdb) MUST(mdb_txn_begin(env, 0, MDB_RDONLY, &txn)); else begin();
+    if (lmdb) MUST(mdb_txn_begin(env, 0, MDB_RDONLY, &txn)); else if (!ours) begin();
     double t = now();
     for (int i = 0; i < READS; i++) {
       x = x * 6364136223846793005u + 1442695040888963407u;
       row_key((x >> 20) % ROWS, key);
-      if (lmdb) {
+      if (ours) {
+        uint8_t v[100];
+        MUST(emperor_get(e, bucket, key, 16, v, 100) != 100);
+        sum += v[0];
+      } else if (lmdb) {
         MDB_val k = {16, key}, v;
         MUST(mdb_get(txn, dbi, &k, &v));
         sum += *(uint8_t *)v.mv_data;
@@ -90,7 +105,12 @@ int main(int c, char **a) {
     double g = (now() - t) / READS;
     t = now();
     uint64_t rows = 0;
-    if (lmdb) {
+    if (ours) {
+      emperor_scan *z = emperor_scan_new(e, bucket, "", 0);
+      uint8_t v[100];
+      while (emperor_scan_next(z) == EMPEROR_OK) { MUST(emperor_scan_value(z, v, 100) != 100); sum += v[0]; rows++; }
+      emperor_scan_free(z);
+    } else if (lmdb) {
       MDB_val k, v;
       MUST(mdb_cursor_open(txn, dbi, &cur));
       while (mdb_cursor_get(cur, &k, &v, MDB_NEXT) == 0) { sum += *(uint8_t *)v.mv_data; rows++; }
@@ -100,12 +120,13 @@ int main(int c, char **a) {
       sqlite3_reset(scan);
     }
     double s = (now() - t) / rows;
-    if (lmdb) mdb_txn_abort(txn); else commit();
+    if (lmdb) mdb_txn_abort(txn); else if (!ours) commit();
     MUST(sum != (uint64_t)7 * (READS + ROWS) || rows != ROWS);
     if (r) printf("get %.1f\nscan %.2f\n", g, s);
   }
   writes("sync1", ROWS, 150, 1);
   writes("sync64", ROWS + 150, 16000, 64);
   if (lmdb) mdb_env_close(env);
+  if (ours) MUST(emperor_close(e));
   return 0;
 }

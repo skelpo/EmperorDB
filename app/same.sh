@@ -1,15 +1,13 @@
 #!/bin/bash
-# app/mini.sh [groups] [revisions] [requests]: on the mini, the app on EmperorDB, compiled by Perry, on SQLite in Node.js, and in Rust:
+# app/same.sh [groups] [revisions] [requests]: the app on EmperorDB, compiled by Perry, on SQLite in Node.js, and in Rust:
 # the same data, the same requests, the same bytes in the answers; without and with the app's cache, which the Rust one does not have.
+# PERRY is the compiler, DATA a folder.
 set -u
-HOST=${MINI:?set MINI to user@host}
-rsync -a --delete --exclude .git --exclude node_modules --exclude target --exclude out ./ "$HOST:m7-perry/engine/"
-rsync -aL --delete node_modules/@perryts "$HOST:m7-perry/engine/node_modules/"
-ssh "$HOST" "G=${1:-200} R=${2:-3} N=${3:-5000} bash -s" <<'E'
-cd ~/m7-perry/engine; P=$HOME/m7-perry/bin-main; D=$HOME/m7-perry/data/app$$; mkdir -p out; rm -rf "${D:?}"; mkdir -p $D
-export PATH=~/nodebin:~/.cargo/bin:/opt/homebrew/opt/llvm@23/bin:/opt/homebrew/bin:$PATH TMPDIR=$HOME/m7-perry/tmp CLOCK="2026-12-28 12:00:00"
-PERRY_RUNTIME_DIR=$P $P/perry compile app/emperor.ts -o out/app > out/app.log 2>&1 & a=$!
-(cd rust-app && RUSTFLAGS=-Ctarget-cpu=apple-m1 cargo build --release > ../out/rust-app.log 2>&1) || { grep -A6 "^error" out/rust-app.log | head -40; exit 1; }
+cd "$(dirname "$0")/.."; : "${PERRY:?}" "${DATA:?}"; G=${1:-200} R=${2:-3} N=${3:-5000}
+D=$DATA/app$$; cpu=x86-64-v3; [ "$(uname)" = Darwin ] && cpu=apple-m1; mkdir -p out; rm -rf "${D:?}"; mkdir -p $D
+export CLOCK="2026-12-28 12:00:00"
+"$PERRY" compile app/emperor.ts -o out/app > out/app.log 2>&1 & a=$!
+(cd rust-app && RUSTFLAGS=-Ctarget-cpu=$cpu cargo build --release > ../out/rust-app.log 2>&1) || { grep -A6 "^error" out/rust-app.log | head -40; exit 1; }
 wait $a || { grep -iE "error|-->" -A6 out/app.log | head -40; exit 1; }
 mkdir -p $D/fresh; out/app load $D/fresh $G $R || exit 1; node app/sqlite.ts load $D/fresh.db $G $R || exit 1
 bad=0
@@ -24,4 +22,3 @@ for c in 0 1; do (
 ) & w[$c]=$!; done
 wait ${w[0]} || bad=1; wait ${w[1]} || bad=1
 ls -l out/app rust-app/target/release/app | awk "{print \$9, \$5 \" bytes\"}"; rm -rf "${D:?}"; exit $bad
-E

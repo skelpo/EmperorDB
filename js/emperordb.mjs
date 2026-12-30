@@ -16,9 +16,9 @@ const FUNCTIONS = {
   scan_new: ["ptr", "ptr", "u32", "buf", "u32"], scan_next: ["i32", "ptr"], scan_key: ["i32", "ptr", "buf", "u32"], scan_value: ["i32", "ptr", "buf", "u32"], scan_free: ["void", "ptr"],
   table_open: ["ptr", "ptr", "buf", "u32", "buf", "u32"], table_status: ["i32", "ptr"], table_mistake: ["i32", "ptr"], table_tidy: ["i32", "ptr", "u32"], table_rows: ["u64", "ptr"], table_close: ["void", "ptr"],
   field: ["i32", "ptr", "buf", "u32"], delete_row: ["i32", "ptr", "i64"], row_new: ["ptr", "ptr"], row_free: ["void", "ptr"], row_clear: ["void", "ptr"], row_id: ["i64", "ptr"],
-  set_null: ["i32", "ptr", "u32"], set_bool: ["i32", "ptr", "u32", "bool"], set_i32: ["i32", "ptr", "u32", "i32"], set_i64: ["i32", "ptr", "u32", "i64"], set_text: ["i32", "ptr", "u32", "buf", "u32"],
-  insert: ["i32", "ptr"], update: ["i32", "ptr"], read: ["i32", "ptr", "i64"], is_null: ["bool", "ptr", "u32"], get_bool: ["bool", "ptr", "u32"], get_i32: ["i32", "ptr", "u32"], get_i64: ["i64", "ptr", "u32"], get_text: ["i32", "ptr", "u32", "buf", "u32"],
-  query_new: ["ptr", "ptr", "buf", "u32"], query_free: ["void", "ptr"], where_null: ["i32", "ptr"], where_bool: ["i32", "ptr", "bool"], where_i32: ["i32", "ptr", "i32"], where_i64: ["i32", "ptr", "i64"], where_text: ["i32", "ptr", "buf", "u32"], where_from: ["i32", "ptr"], query_next: ["i32", "ptr", "ptr"],
+  set_null: ["i32", "ptr", "u32"], set_bool: ["i32", "ptr", "u32", "u8"], set_i32: ["i32", "ptr", "u32", "i32"], set_i64: ["i32", "ptr", "u32", "i64"], set_text: ["i32", "ptr", "u32", "buf", "u32"],
+  insert: ["i32", "ptr"], update: ["i32", "ptr"], read: ["i32", "ptr", "i64"], is_null: ["u8", "ptr", "u32"], get_bool: ["u8", "ptr", "u32"], get_i32: ["i32", "ptr", "u32"], get_i64: ["i64", "ptr", "u32"], get_text: ["i32", "ptr", "u32", "buf", "u32"],
+  query_new: ["ptr", "ptr", "buf", "u32"], query_free: ["void", "ptr"], where_null: ["i32", "ptr"], where_bool: ["i32", "ptr", "u8"], where_i32: ["i32", "ptr", "i32"], where_i64: ["i32", "ptr", "i64"], where_text: ["i32", "ptr", "buf", "u32"], where_from: ["i32", "ptr"], query_next: ["i32", "ptr", "ptr"],
 }
 
 async function load(path) {
@@ -31,7 +31,7 @@ async function load(path) {
     const kinds = { ptr: "pointer", buf: "buffer" }
     all = Deno.dlopen(path, each((result, args) => ({ result: kinds[result] ?? result, parameters: args.map(a => kinds[a] ?? a) }))).symbols
   } else {
-    const kinds = { ptr: "pointer", buf: "pointer", i32: "int32", u32: "uint32", i64: "int64", u64: "uint64" }
+    const kinds = { ptr: "pointer", buf: "pointer", u8: "uint8", i32: "int32", u32: "uint32", i64: "int64", u64: "uint64" }
     const { dlopen } = await import("node:ffi")
     all = dlopen(path, each((result, args) => ({ return: kinds[result] ?? result, arguments: args.map(a => kinds[a] ?? a) }))).functions
   }
@@ -39,10 +39,10 @@ async function load(path) {
   return out
 }
 
-const env = typeof Deno !== "undefined" ? Deno.env.toObject() : process.env
-const system = typeof Deno !== "undefined" ? Deno.build.os : process.platform
-/** The library is where EMPERORDB says, or beside this file. */
-const c = await load(env.EMPERORDB ?? decodeURIComponent(new URL(system === "darwin" ? "libemperordb.dylib" : "libemperordb.so", import.meta.url).pathname))
+const env = name => typeof Deno !== "undefined" ? Deno.env.get(name) : process.env[name]
+const system = typeof Deno !== "undefined" ? Deno.build.os : process.platform, chip = typeof Deno !== "undefined" ? { aarch64: "arm64", x86_64: "x64" }[Deno.build.arch] : process.arch
+/** The library is where EMPERORDB says, or in the package for this system. */
+const c = await load(env("EMPERORDB") ?? decodeURIComponent(new URL(`../native/${system}-${chip}/libemperordb.${system === "darwin" ? "dylib" : "so"}`, import.meta.url).pathname))
 
 const OK = 0, NOT_FOUND = 1, MORE = 11
 const WHY = ["", "not found", "wrong use", "the disk is full or broken", "the files are damaged", "", "too little memory", "it exists already", "too large", "in use", "the table in the database does not fit to the description", "there is more to do", "opened for reading only"]
@@ -166,7 +166,7 @@ export class Table {
       if (v === undefined) return
       let status
       if (v === null) status = c.set_null(this.#row, f)
-      else if (kind === "bool" && typeof v === "boolean") status = c.set_bool(this.#row, f, v)
+      else if (kind === "bool" && typeof v === "boolean") status = c.set_bool(this.#row, f, v ? 1 : 0)
       else if (kind === "i32" && Number.isInteger(v) && v === (v | 0)) status = c.set_i32(this.#row, f, v)
       else if (kind === "i64" && (typeof v === "bigint" || Number.isSafeInteger(v)) && BigInt.asIntN(64, BigInt(v)) === BigInt(v)) status = c.set_i64(this.#row, f, BigInt(v))
       else if ((kind === "text" || kind === "bytes") && (typeof v === "string" || v instanceof Uint8Array)) { const b = bytes(v); status = c.set_text(this.#row, f, at(b), b.length) }
@@ -217,7 +217,7 @@ export class Table {
       const fields = index === "" ? [this.#fields[0][0]] : index.split(",").map(f => f.trim().split(/\s+/)[0]), values = from === undefined ? equal : [...equal, from]
       values.forEach((v, i) => {
         const kind = this.#fields.find(f => f[0] === fields[i])?.[1]
-        must(v === null ? c.where_null(q) : kind === "bool" ? c.where_bool(q, v) : kind === "i32" ? c.where_i32(q, v) : kind === "i64" ? c.where_i64(q, BigInt(v)) : (b => c.where_text(q, at(b), b.length))(bytes(v ?? "")), `where ${fields[i] ?? index}`)
+        must(v === null ? c.where_null(q) : kind === "bool" ? c.where_bool(q, v ? 1 : 0) : kind === "i32" ? c.where_i32(q, v) : kind === "i64" ? c.where_i64(q, BigInt(v)) : (b => c.where_text(q, at(b), b.length))(bytes(v ?? "")), `where ${fields[i] ?? index}`)
       })
       if (from !== undefined) must(c.where_from(q), "from")
       for (;;) {

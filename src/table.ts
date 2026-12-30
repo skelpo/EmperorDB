@@ -202,9 +202,12 @@ export function findRow(e: Engine, t: Table, id: i64): u32 {
 }
 /** Copies a row, in today's layout, and returns how many bytes it has, less than COPY_ROOM; 0 when there is none or after an error. */
 export function copyRow(e: Engine, t: Table, id: i64, out: Uint8Array): u32 {
-  const r = findRow(e, t, id), m = e.mem!
-  if (r === 0) return 0
-  const n = r16(m, r - ROW_AT + 2), now = t.layout!
+  const r = findRow(e, t, id)
+  return r === 0 ? 0 : copyRowAt(e, t, r, out)
+}
+/** The same for a row that is known to start at `r`. */
+export function copyRowAt(e: Engine, t: Table, r: u32, out: Uint8Array): u32 {
+  const m = e.mem!, n = r16(m, r - ROW_AT + 2), now = t.layout!
   if (r16(m, r) === now.version) {
     out.set(m.subarray(r, r + n))
     return n
