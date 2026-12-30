@@ -37,6 +37,8 @@ export function currentLog(e: Engine): u32 { return e.groupLog }
 /** Whether a checkpoint has begun that goes on in steps. */
 export function checkpointIsOpen(e: Engine): boolean { return e.phase !== 0 }
 export function savedEarly(e: Engine): u32 { return e.savedEarly }
+/** From now on others write the groups with `writeGroup` and sync them. */
+export function letOthersSync(e: Engine): void { e.shared = true }
 /** For tests: a checkpoint waits for its syncs, so that its steps are always at the same places. */
 export function waitForSyncs(e: Engine): void { e.waits = true }
 /** From here on `seenSeq` is the last change that whoever uses the engine may have seen or made. */

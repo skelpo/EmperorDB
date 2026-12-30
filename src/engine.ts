@@ -23,7 +23,8 @@ export const READ_ONLY = 12 // the database was opened for reading only
 // One operation changes up to 20 pages, and up to 17 more for a long value.
 export const LEAST_FRAMES = 56
 export const FRAMES_OF_ONE = 32 // pages that one change can change, without those that a long value has alone
-export const GROUP = 1 << 20 // most bytes of a group; also the buffer that pages are gathered in
+export const GROUP = 1 << 20 // bytes of a group that the engine writes by itself; also the buffer that pages are gathered in
+export const GROUP_ROOM = 4 << 20 // most bytes of a group, when others write and sync it: then more changes come during one sync
 
 export const MAX_DEPTH = 16
 const MOST_OLD = MAX_TRANSACTION / 8 // more changes than a transaction can have: each takes CHANGE_HEADER bytes and a key
@@ -108,6 +109,7 @@ export class Engine {
   durable: u64 = 0n // no change up to this one can be lost
   seen: u64 = 0n // the last change of any page used since `startSeeing`
   emptied: BigUint64Array | null = null // for each tree, the change that took its last row
+  shared: boolean = false // others write the groups and sync them, so a change does not wait for the disk as long as there is room
   unsynced: boolean = false // a group is written, and the caller syncs its log
   checkpoints: u32 = 0
   groupLog: u32 = 0 // which log the last written group is in
@@ -162,7 +164,7 @@ export function newEngine(frames: u32): Engine {
   e.long = alloc(u8, LONG_CELL + 8)
   e.old = alloc(u32, 4 * MOST_OLD)
   e.withRoom = alloc(u32, 3)
-  e.group = alloc(u8, GROUP)
+  e.group = alloc(u8, GROUP_ROOM)
   e.undo = alloc(u8, GROUP)
   e.gather = alloc(u8, GROUP)
   e.list = alloc(u8, journalHeaderSize(frames + 1))

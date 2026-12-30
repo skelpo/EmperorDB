@@ -2,7 +2,7 @@
 import { BAD_ARGUMENT, type Engine, IO_ERROR, OK } from "../src/engine.ts"
 import { newCursor, next, seek } from "../src/cursor.ts"
 import { begin, checkpoint, closeStore, commit, create, del, end, openStore, put, synced, undo, writeGroup } from "../src/store.ts"
-import { copyCellOut, durableSeq, lastSeq, rowCount, seenSeq, startSeeing, storeStatus } from "../src/access.ts"
+import { checkpointCount, checkpointIsOpen, copyCellOut, copyValueOut, durableSeq, lastSeq, rowCount, seenSeq, startSeeing, storeStatus, valueLength } from "../src/access.ts"
 import { Shared } from "../src/shared.ts"
 import { find } from "../src/tree.ts"
 import { simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
@@ -129,6 +129,71 @@ const pause = (ms: number): Promise<void> => new Promise(done => setTimeout(done
   check(told.join() === "a0,r0,b0" && durableSeq(e) === lastSeq(e), "then the second")
   simTurns(1)
   closeStore(e)
+}
+{ // what piles up during one sync is one group, however much: nobody waits for the disk in between, and all of it is there after a crash
+  const big = new Uint8Array(100_000).map((_, i) => i * 31 & 255), N = 36, back = new Uint8Array(100_000)
+  const sizeOf = (i: number): number => i < 12 ? 300 + i : big.length - i // short ones first: of those a power failure leaves some
+  const setBig = (e: Engine, i: number): number => { const b = begin(e, 0n), x = put(e, 0, keyOf(i), 3, big, sizeOf(i), 0n); return b === OK && x === OK ? end(e) : x }
+  const hasBig = (f: Engine, i: number): boolean => {
+    const at = find(f, 0, keyOf(i), 3)
+    return at !== 0 && valueLength(f, at) === sizeOf(i) && copyValueOut(f, at, back) && back.every((x, k) => k >= sizeOf(i) || x === big[k])
+  }
+  let some = 0, none = 0, whole = 0
+  for (let seed = 1; seed <= 40; seed++) {
+    simReset(seed)
+    check(create(folder, 4 * 1048576) === OK, "create")
+    const e = openStore(folder, 1600), s = new Shared(e, "d"), checkpoints = checkpointCount(e)
+    simTurns(-1)
+    set(e, 1)
+    const a = s.saved()
+    await turn()
+    const before = simCalls()
+    for (let i = 2; i < N; i++) check(setBig(e, i) === OK, "a long text during the sync")
+    check(simCalls() === before && checkpointCount(e) === checkpoints && !checkpointIsOpen(e), `${simCalls() - before} calls of the disk while a sync was under way`)
+    const b = s.saved()
+    simLand()
+    simTurns(1)
+    if (seed % 2 === 0) check(await a === OK && await b === OK, "all are told")
+    else { // the power goes before the sync of the large group
+      check(await a === OK, "the first is told")
+      await underWay()
+    }
+    simCrash()
+    const f = openStore(folder, 1600)
+    let there = 2
+    while (there < N && hasBig(f, there)) there++
+    check(storeStatus(f) === OK && has(f, 1) && Number(rowCount(f, 0)) === there - 1, `seed ${seed}: ${there} and ${rowCount(f, 0)} rows after a crash, status ${storeStatus(f)}`)
+    if (seed % 2 === 0) check(there === N, `seed ${seed}: only ${there} of the changes that were told`)
+    else if (there === 2) none++; else if (there === N) whole++; else some++
+    closeStore(f)
+    simReset(1)
+    s.close()
+  }
+  check(some > 3 && none > 3, `the large group was never there in part: ${none} ${some} ${whole}`)
+  { // so many changed pages that a checkpoint is due: it begins with the next group, not in the middle of a request
+    simReset(1)
+    check(create(folder, 4 * 1048576) === OK, "create")
+    const e = openStore(folder, 200), s = new Shared(e, "d"), before = simCalls()
+    for (let i = 12; i < 26; i++) check(setBig(e, i) === OK, "a long text")
+    check(simCalls() === before && !checkpointIsOpen(e), `${simCalls() - before} calls of the disk in the middle of requests`)
+    check(await s.saved() === OK && (checkpointIsOpen(e) || checkpointCount(e) > 1), "the checkpoint was due")
+    check(s.close() === OK, "close")
+  }
+  // More than the buffer has: then it is written after all.
+  simReset(1)
+  check(create(folder, 1048576) === OK, "create")
+  const e = openStore(folder, 1600), s = new Shared(e, "d")
+  simTurns(-1)
+  set(e, 1)
+  const a = s.saved()
+  await turn()
+  for (let i = 2; i < 60; i++) check(setBig(e, i) === OK, "more than fits")
+  check(checkpointCount(e) > 0 && durableSeq(e) > 1n, "a checkpoint made it safe")
+  for (let i = 2; i < 60; i++) check(hasBig(e, i), `text ${i} is there`)
+  simLand()
+  check(await a === OK, "and the first is told")
+  simTurns(1)
+  check(s.close() === OK, "close")
 }
 { // a checkpoint, a commit and the end of the database do not wait for the sync that is under way, and are right without it
   for (const how of ["checkpoint", "commit", "close"] as const) {

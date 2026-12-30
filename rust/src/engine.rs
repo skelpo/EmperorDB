@@ -14,6 +14,7 @@ pub const TOO_LARGE: i32 = 8;
 pub const LEAST_FRAMES: u32 = 56;
 pub const FRAMES_OF_ONE: u32 = 32;
 pub const GROUP: u32 = 1 << 20;
+pub const GROUP_ROOM: u32 = 4 << 20;
 pub const MAX_DEPTH: u32 = 16;
 pub const NO_PAGE: u32 = 0;
 const MOST_OLD: u32 = MAX_TRANSACTION / 8;
@@ -78,6 +79,7 @@ pub struct Engine {
     pub durable: u64,
     pub seen: u64,
     pub emptied: *mut u64,
+    pub shared: bool,
     pub unsynced: bool,
     pub group_log: i32,
     pub waits: bool,
@@ -107,9 +109,9 @@ pub unsafe fn new_engine(frames: u32) -> Box<Engine> {
         roots: array(TREES), heights: array(TREES), rows: array(TREES), changes: array(TREES), pages: 1, free_page: NO_PAGE,
         path: array(MAX_DEPTH), slot: array(MAX_DEPTH), upper: array(1024), lower: array(1024), child: array(4),
         long: array(LONG_CELL + 8), old: array(4 * MOST_OLD), old_count: 0, old_pages: 0, with_room: [NO_PAGE; 3],
-        seq: 0, status: OK, pages_file: -1, journal_file: -1, log_file_0: -1, log_file_1: -1, group: array(GROUP), group_end: 0,
+        seq: 0, status: OK, pages_file: -1, journal_file: -1, log_file_0: -1, log_file_1: -1, group: array(GROUP_ROOM), group_end: 0,
         inside: false, refused: OK, time: 0, change_end: 0, saving: false, undo: array(GROUP), undo_end: 0,
-        list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, seen: 0, emptied: array(TREES), unsynced: false, group_log: -1, waits: false, checkpoints: 0,
+        list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, seen: 0, emptied: array(TREES), shared: false, unsynced: false, group_log: -1, waits: false, checkpoints: 0,
         phase: 0, frozen_seq: 0, frozen_pages: 0, frozen_count: 0, scan: 0, entry: 0, gather: array(GROUP), gathered: 0, journal_at: 0,
         placed: 0, owed: 0, head_is_safe: false, syncing: None,
     })
@@ -147,7 +149,7 @@ impl Drop for Engine {
             free_array(self.child, 4);
             free_array(self.long, LONG_CELL + 8);
             free_array(self.old, 4 * MOST_OLD);
-            free_array(self.group, GROUP);
+            free_array(self.group, GROUP_ROOM);
             free_array(self.undo, GROUP);
             free_array(self.gather, GROUP);
             free_array(self.list, journal_header_size(self.frames));

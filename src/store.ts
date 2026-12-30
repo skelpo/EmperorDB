@@ -5,7 +5,7 @@
 import { alloc, free, type i32, type i64, u32, type u64, u8 } from "@perryts/native"
 import { r16, r32, r64 } from "./bytes.ts"
 import { diskClose, diskEmpty, diskLock, diskRead, diskSize, diskSync, diskSyncEnd, diskWrite } from "./disk.ts"
-import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, IN_USE, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, READ_ONLY, TOO_LARGE } from "./engine.ts"
+import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, GROUP_ROOM, IN_USE, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, READ_ONLY, TOO_LARGE } from "./engine.ts"
 import { claimedCount, entryCrc, entryPage, journalHeaderIsWhole, journalHeaderSize } from "./journal.ts"
 import { beginCheckpoint, finishCheckpoint, logOf, oweForLog, startLog, STEP, stepCheckpoint } from "./checkpoint.ts"
 import { stopBackup } from "./backup.ts"
@@ -139,11 +139,11 @@ function prepare(e: Engine, size: u32, vn: u32): i32 {
     if (e.status !== OK) return e.status
   }
   if (memoryIsFull(e) || memoryIsShort(e, vn)) return checkpoint(e)
-  if (e.groupEnd + size > GROUP) return commit(e)
+  if (e.groupEnd + size > (e.shared ? GROUP_ROOM : GROUP)) return commit(e)
   // A commit begins a checkpoint when it is time. Without commits it is done here, before the memory is full.
   if (e.phase !== 0 || e.dirtyCount < e.manyDirty) return OK
   if (e.groupEnd === 0) return beginCheckpoint(e, true)
-  return e.unsynced ? OK : commit(e)
+  return e.shared || e.unsynced ? OK : commit(e)
 }
 
 function record(e: Engine, t: u32, op: u32, time: u64, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): void {
@@ -375,7 +375,7 @@ function replay(e: Engine): i32 {
   const head = diskRead(log, b, 0, BLOCK, 0n)
   if (head < 0) return IO_ERROR
   if (head !== BLOCK || !logHeaderIsWhole(b) || r64(b, 16) !== e.generation || r64(b, 24) !== e.seq + 1n) return DAMAGED
-  // `b` has `have` bytes of the file from `base` on. A group is not larger than `b`, so after a read its next record is there.
+  // `b` has `have` bytes of the file from `base` on. A record is not larger than half of that, so after a read the next one is there.
   let base: u32 = BLOCK, have: u32 = 0, at: u32 = 0, first = true
   while (true) {
     if (base + have < e.logSize && (at + RECORD_HEADER > have || at + claimedLength(b, at) > have)) {

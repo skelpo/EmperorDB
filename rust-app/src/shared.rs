@@ -17,7 +17,8 @@ pub struct Shared {
 }
 pub type Handle = Rc<RefCell<Shared>>;
 
-pub fn share(e: Box<Engine>) -> Handle {
+pub fn share(mut e: Box<Engine>) -> Handle {
+    e.shared = true;
     let (jobs, work) = std::sync::mpsc::channel::<i32>();
     let (tell, mut told) = mpsc::unbounded_channel();
     std::thread::spawn(move || while let Ok(fd) = work.recv() { if tell.send(unsafe { disk_sync(fd) }).is_err() { break } });

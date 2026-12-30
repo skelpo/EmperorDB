@@ -1,5 +1,5 @@
 // Many requests that share one sync. Regular TypeScript: it runs between the requests of a server.
-import { currentLog, durableSeq, isUnsynced, lastSeq, seenSeq, startSeeing, storeStatus } from "./access.ts"
+import { currentLog, durableSeq, isUnsynced, lastSeq, letOthersSync, seenSeq, startSeeing, storeStatus } from "./access.ts"
 import { beginBackup, stepBackup } from "./backup.ts"
 import { BAD_ARGUMENT, type Engine, MORE, OK } from "./engine.ts"
 import { closeStore, commit, synced, writeGroup } from "./store.ts"
@@ -51,6 +51,7 @@ export class Shared {
   constructor(e: Engine, folder: string) {
     this.e = e
     this.sync = new LogSync(folder)
+    letOthersSync(e)
   }
 
   /**

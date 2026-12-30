@@ -109,10 +109,10 @@ unsafe fn prepare(e: &mut Engine, size: u32, vn: u32) -> i32 {
         if e.status != OK { return e.status }
     }
     if e.dirty_count >= e.most_dirty || memory_is_short(e, vn) { return checkpoint(e) }
-    if e.group_end + size > GROUP { return commit(e) }
+    if e.group_end + size > if e.shared { GROUP_ROOM } else { GROUP } { return commit(e) }
     if e.phase != 0 || e.dirty_count < e.many_dirty { return OK }
     if e.group_end == 0 { return begin_checkpoint(e, true) }
-    if e.unsynced { OK } else { commit(e) }
+    if e.shared || e.unsynced { OK } else { commit(e) }
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn record(e: &mut Engine, t: u32, op: u8, time: u64, k: *const u8, kn: u32, v: *const u8, vn: u32) {
