@@ -25,6 +25,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     test/sim.sh out/sim && (cd out/sim && node test/tables.ts)       # rows with their indexes and long texts
     test/sim.sh out/sim && (cd out/sim && node test/catalog.ts)      # tables whose fields and indexes change
     test/sim.sh out/sim && (cd out/sim && node test/steps.ts 1 6 9)  # checkpoints in steps: the power goes at every ninth call
+    test/sim.sh out/sim && (cd out/sim && node test/long-sim.ts d 1 30 3000 100 512)  # long use: nothing may grow
     test/sim.sh out/sim && (cd out/sim && node test/shared.ts)       # requests that share a sync
     test/sim.sh out/sim && (cd out/sim && node test/errors.ts)       # failed reads, a full disk, a second open
     node test/plant.ts                                               # plants mistakes; the tests must catch each

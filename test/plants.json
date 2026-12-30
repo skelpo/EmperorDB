@@ -333,5 +333,13 @@
   ["steps", "src/pool.ts", "    if (e.phase !== 0) keepFrozen(e, frame)\n", ""],
   ["steps", "src/pool.ts", "  touch(e, g)\n  initPage(mem, g, number, type)\n", "  initPage(mem, g, number, type)\n  touch(e, g)\n"],
   ["steps", "src/pool.ts", "  touch(e, g)\n  initPage(mem, g, number, FREE)\n", "  initPage(mem, g, number, FREE)\n  touch(e, g)\n"],
-  ["steps", "src/store.ts", "  if (e.groupEnd === 0) return beginCheckpoint(e, true)\n", "  if (e.groupEnd >= 0) return beginCheckpoint(e, true)\n"]
+  ["steps", "src/store.ts", "  if (e.groupEnd === 0) return beginCheckpoint(e, true)\n", "  if (e.groupEnd >= 0) return beginCheckpoint(e, true)\n"],
+  ["long-sim", "src/tree.ts", "    dropPage(e, from)\n", ""],
+  ["long-sim", "src/pool.ts", "  if (e.operation === 0) e.operation = 1\n", ""],
+  ["long-sim", "src/pool.ts", "    e.freePage = r32(mem, g + 24)\n", "    e.freePage = NO_PAGE\n"],
+  ["long-sim", "src/long.ts", "    e.freePage = old[2 * i]\n", "    if (i === 0) e.freePage = old[2 * i]\n"],
+  ["long-sim", "src/store.ts", "  e.seq = r64(b, 40)\n", "  e.seq = BigInt(r32(b, 40))\n"],
+  ["long-sim", "src/record.ts", "  w64(b, at + 16, seq)\n", "  w64(b, at + 16, seq & 0xffffffffn)\n"],
+  ["long-sim", "src/store.ts", "    if (from === first) e.seq--\n", ""],
+  ["long-sim", "test/long.ts", "      if (random(4) === 0) {\n        must(undo(e), \"undo\")\n", "      if (random(4) === 0) {\n        must(end(e), \"end\")\n"]
 ]

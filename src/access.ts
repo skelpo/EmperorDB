@@ -25,6 +25,8 @@ export function rowCount(e: Engine, t: u32): u64 { return e.rows![t] }
 export function pageCount(e: Engine): u32 { return e.pages }
 export function treeHeight(e: Engine, t: u32): u32 { return e.heights![t] }
 export function setSeq(e: Engine, seq: u64): void { e.seq = seq }
+/** For tests: how many operations there have been, to come to the end of the counter. */
+export function setOperation(e: Engine, n: u32): void { e.operation = n }
 export function lastSeq(e: Engine): u64 { return e.seq }
 export function durableSeq(e: Engine): u64 { return e.durable }
 export function storeStatus(e: Engine): i32 { return e.status }
