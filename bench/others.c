@@ -1,6 +1,6 @@
 // others <emperor|lmdb|sqlite> <empty folder>: the rows and steps of store.ts on EmperorDB through its C interface, LMDB and SQLite.
 // Both sync as we do, with F_FULLFSYNC on macOS: others.sh puts it into LMDB for the data, and `commit` does it
-// for the meta page. SQLite is the original, since Apple's own does less. LMDB maps the file, the other two have 256 MB of memory.
+// for the meta page. SQLite is the original with pages of 16 KB (faster here than its usual 4 KB, PAGE=4096), since Apple's own does less. LMDB maps the file, the other two have 256 MB of memory.
 // LMDB and SQLite give the address of a value; EmperorDB copies it out.
 #include "../include/emperordb.h"
 #include <fcntl.h>
@@ -73,7 +73,9 @@ int main(int c, char **a) {
   } else {
     snprintf(path, sizeof path, "%s/db", a[2]);
     MUST(sqlite3_open(path, &db));
-    MUST(sqlite3_exec(db, "PRAGMA page_size=16384; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=1; PRAGMA checkpoint_fullfsync=1; PRAGMA cache_size=-262144; PRAGMA locking_mode=EXCLUSIVE; CREATE TABLE t(k BLOB PRIMARY KEY, v BLOB) WITHOUT ROWID", 0, 0, 0));
+    char pages[60]; snprintf(pages, sizeof pages, "PRAGMA page_size=%s", getenv("PAGE") ? getenv("PAGE") : "16384");
+    MUST(sqlite3_exec(db, pages, 0, 0, 0));
+    MUST(sqlite3_exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=1; PRAGMA checkpoint_fullfsync=1; PRAGMA cache_size=-262144; PRAGMA locking_mode=EXCLUSIVE; CREATE TABLE t(k BLOB PRIMARY KEY, v BLOB) WITHOUT ROWID", 0, 0, 0));
     MUST(sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO t VALUES(?,?)", -1, &ins, 0));
     MUST(sqlite3_prepare_v2(db, "SELECT v FROM t WHERE k=?", -1, &get, 0));
     MUST(sqlite3_prepare_v2(db, "SELECT v FROM t ORDER BY k", -1, &scan, 0));

@@ -1,0 +1,125 @@
+# Benchmarks
+
+Measured on 30 December 2026 on a quiet Apple M1 (Mac mini, 8 GB, macOS 26.5). Each number is the median of several rounds in which the programs take turns. Every commit is on the disk before it counts, for every database: with `F_FULLFSYNC` on macOS, which costs about 4 ms and is what makes a single save slow. Without it, commits look a hundred times faster and can be lost.
+
+Your data, your disk and your program will give other numbers. All of this can be run again; the commands are below each table.
+
+## A whole app
+
+A small CMS over HTTP: pages with their relations, menus, sorted lists, drafts, saves with a revision for each. 9,000 pages (3,000 in three languages), 32 connections, 256 MB of memory for each database. The routes, checks and JSON are the same, and so are the bytes of the answers. MySQL 8.4.10 and Postgres 18.7 are used through their usual Node.js clients, SQLite through `node:sqlite`.
+
+Requests per second, and how long 99 % of them took at most:
+
+| | Only reads | 5 % saves | 50 % saves |
+|---|---|---|---|
+| **EmperorDB**, TypeScript, `node:http` | 21,400 · 1.8 ms | 13,100 · 11 ms | 4,570 · 18 ms |
+| **EmperorDB**, TypeScript, small HTTP server | 48,800 · 0.8 ms | 13,600 · 12 ms | 5,010 · 18 ms |
+| The same engine and app in Rust | 44,700 · 0.9 ms | 13,900 · 11 ms | 5,470 · 17 ms |
+| MySQL | 3,730 · 15 ms | 3,350 · 38 ms | 1,510 · 151 ms |
+| SQLite | 3,400 · 19 ms | 1,880 · 48 ms | 240 · 257 ms |
+| Postgres | 1,490 · 60 ms | 1,490 · 62 ms | 1,930 · 41 ms |
+
+What to know about it:
+
+- **The first line is the one to compare with the other databases:** an ordinary app with `node:http`. Part of its lead is not the database. EmperorDB runs inside the app, and with it the app is compiled by Perry and writes its answers straight from the pages as bytes; the others run in Node.js and make objects first. That is what an embedded database makes possible, but a cache in front of the others would narrow it too.
+- MySQL and Postgres run in processes of their own and use more than one core. EmperorDB answers all requests on one thread.
+- We did not tune the others beyond memory and safe commits. On macOS, MySQL needs a small library to really wait for the disk (`app/fullsync.c`).
+- SQLite commits every save by itself here, which is how this app uses it. EmperorDB, MySQL and Postgres let saves that come at the same time share one.
+- The second and third line compare the languages. The small HTTP server is a benchmark, not a server for the internet.
+
+Files after filling: EmperorDB 423 MB, MySQL 755, SQLite 338, Postgres 268.
+
+    PERRY=perry DATA=<folder> DB=<folder with bin-mysql and bin-postgres> app/bench.sh 3000 2 10 3 lean emperor rust sqlite mysql postgres
+
+## The library against SQLite and LMDB
+
+All in C, in one process, through the C interfaces, with 256 MB of memory; LMDB maps its file instead. SQLite 3.51.1 with a WAL and pages of 16 KB, with which it was faster here than with its usual 4 KB; LMDB 0.9.33.
+
+A table of 500,000 rows with a unique index and one more. Microseconds for each row or question:
+
+| | EmperorDB | SQLite |
+|---|---|---|
+| Insert, 1,000 for a commit | **9.0** | 13.6 |
+| Read by id | **0.48** | 0.74 |
+| Read by a unique text | **1.0** | 1.4 |
+| The 20 rows from a value on, by an index | **10.6** | 14.1 |
+| Walk all rows, for each | **0.035** | 0.067 |
+| Update an indexed number, 1,000 for a commit | **9.1** | 55 |
+| Delete, 1,000 for a commit | **5.7** | 32 |
+| Insert, a commit for each | 3,960 | 4,060 |
+| Files at the end | 261 MB | **150 MB** |
+
+A million keys of 16 bytes in no order, with values of 100. Microseconds for each:
+
+| | EmperorDB | LMDB | SQLite |
+|---|---|---|---|
+| Write, 4,096 for a commit | **2.8** | 16.8 | 27.9 |
+| Read | **0.47** | 0.77 | 0.94 |
+| Walk, for each | **0.022** | 0.024 | 0.046 |
+| Write, 64 for a commit | **80** | 241 | 141 |
+| Write, a commit for each | 4,610 | 7,930 | **3,980** |
+
+- SQLite understands SQL and does much more than EmperorDB; it has to read its prepared statement at every step. LMDB lets several processes and threads read while one writes. EmperorDB does neither.
+- LMDB and SQLite hand out the address of a value, EmperorDB copies it.
+- SQLite's files are smaller, and its single commits of one small value are a little faster.
+- LMDB writes a commit in two steps that both wait for the disk, and has no log. That is why it takes twice as long there and is so simple.
+
+    PERRY=perry lib/build.sh out/lib
+    bench/others.sh out/lib <LMDB>/libraries/liblmdb <SQLite amalgamation> <folder> 5
+
+## Languages
+
+What the way into the library costs: the same work in every language, 200,000 rows in groups of 1,000, then 300,000 rows by id, then all rows in the order of an index. From each row the program takes a text, as a string of the language, and a number. Nanoseconds per row:
+
+| | Insert | Read by id | Walk an index |
+|---|---|---|---|
+| C | 2,390 | 329 | 313 |
+| Zig | 2,310 | 334 | 314 |
+| Rust | 2,440 | 361 | 341 |
+| C++ | 2,370 | 372 | 339 |
+| Swift | 2,470 | 376 | 356 |
+| C# (.NET 10) | 2,360 | 385 | 368 |
+| Java 26 | 2,340 | 433 | 414 |
+| Lua (LuaJIT) | 2,460 | 445 | 413 |
+| Dart | 2,480 | 477 | 455 |
+| Go | 2,550 | 643 | 627 |
+| TypeScript with Perry | 2,490 | 655 | 649 |
+| JavaScript, Deno | 2,710 | 814 | 831 |
+| JavaScript, Bun | 2,650 | 1,320 | 1,310 |
+| JavaScript, Node.js 26 | 3,170 | 2,340 | 2,170 |
+| Python 3.9 | 4,460 | 2,400 | 2,240 |
+| Ruby 2.6 | 8,590 | 5,300 | 5,290 |
+
+- With JavaScript a row is an object with all its fields; the others take only the two they need.
+- PHP was measured on another Mac, in turns with C: 1.3 times as long as C for inserts, 2.8 times for reads.
+- Kotlin uses the same calls as Java. The Java program here keeps its method handles in constants; the example is shorter and slower.
+
+    bench/languages/run.sh out/lib <empty folder> <folder> 5
+
+## The engine against itself in Rust and Blood
+
+The engine exists three times, line for line: in TypeScript compiled by Perry, in Rust, and in [Blood](https://blood-lang.org/). All three write the same files, byte for byte, which is checked in every run. A million rows with keys of 16 and values of 100 bytes, called directly:
+
+| Nanoseconds per row | TypeScript | Rust | Blood | TypeScript / Rust |
+|---|---|---|---|---|
+| Read, all in memory | 448 | 456 | 476 | 0.98 |
+| Walk, all in memory | 8.5 | 8.4 | 8.7 | 1.01 |
+| Read, 32 MB of memory | 4,118 | 4,121 | 4,130 | 1.00 |
+| Walk, 32 MB of memory | 53.9 | 53.8 | 53.8 | 1.00 |
+| Write, a commit for each | 3,963,000 | 3,963,000 | 3,948,000 | 1.00 |
+| Write, 64 for a commit, processor time | 31,400 | 30,600 | 30,400 | 1.03 |
+| Write without waiting for the disk, processor time | 8,430 | 8,510 | 9,270 | 0.99 |
+| The same, 64 for a commit | 7,780 | 7,760 | 7,830 | 1.00 |
+
+Differences of 2 or 3 % come and go between runs. For writes in groups the time on the clock depends mostly on what the disk is doing at that moment, so the table has the time of the processor.
+
+    PERRY=perry DATA=<folder> BLOOD=blood bench/twins.sh 9
+
+## How to measure this fairly
+
+What went wrong for us on the way, in case you repeat it:
+
+- **A run that writes much slows down the next one,** because the disk goes on working. Without a pause of 15 seconds between them, whoever ran after another heavy writer looked 25 % slower.
+- **Each round needs a fresh copy of the data,** or those that save faster work on more data.
+- **A load program in Node.js is the limit** for the fastest servers. `app/load.c` is not.
+- **`fsync` on macOS does not wait for the disk.** A database that uses only that wins every comparison of commits, and can lose them.

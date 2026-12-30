@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."; : "${1:?the folder}" "${PERRY:=perry}"
 mkdir -p "$1"; out=$(cd "$1" && pwd)
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-15.0} # or the library would ask for the macOS it was built on
 for kind in cdylib cstaticlib; do "$PERRY" compile lib/emperordb.ts --output-type $kind ${MARCH:+--march "$MARCH"} -o "$out/$([ $kind = cdylib ] && { [ "$(uname)" = Darwin ] && echo libemperordb.dylib || echo libemperordb.so; } || echo libemperordb.a)" > "$out/build.log" 2>&1 || { cat "$out/build.log"; exit 1; }; done
 made=$(ls "$out"/*emperordb*.h | head -1); mv "$made" "$out/made-by-perry.h"; cp include/emperordb.h "$out/"
 # Both headers in one file: a function that differs is a compile error, and one that is missing does not link.

@@ -1,6 +1,6 @@
 // tables <emperor|sqlite> <empty folder>: the same rows and steps on a table of EmperorDB and on one of SQLite, both through their
 // C interfaces, with 256 MB of memory and every commit on the disk (F_FULLFSYNC on macOS). SQLite uses prepared statements, a WAL
-// and pages of 16 KB. Prints nanoseconds per row or per question; `sum` must be the same for both.
+// and pages of 16 KB, with which it is faster here than with its usual 4 KB (PAGE=4096). Prints nanoseconds per row or per question; `sum` must be the same for both.
 #include "../include/emperordb.h"
 #include <dirent.h>
 #include <sqlite3.h>
@@ -48,7 +48,9 @@ int main(int c, char **a) {
   } else {
     char path[1000]; snprintf(path, sizeof path, "%s/db", a[2]);
     MUST(sqlite3_open(path, &sq));
-    MUST(sqlite3_exec(sq, "PRAGMA page_size=16384; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=1; PRAGMA checkpoint_fullfsync=1; PRAGMA cache_size=-262144; PRAGMA locking_mode=EXCLUSIVE;"
+    char pages[60]; snprintf(pages, sizeof pages, "PRAGMA page_size=%s", getenv("PAGE") ? getenv("PAGE") : "16384");
+    MUST(sqlite3_exec(sq, pages, 0, 0, 0));
+    MUST(sqlite3_exec(sq, "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=1; PRAGMA checkpoint_fullfsync=1; PRAGMA cache_size=-262144; PRAGMA locking_mode=EXCLUSIVE;"
       "CREATE TABLE posts(id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL, views INT NOT NULL DEFAULT 0, note TEXT) STRICT; CREATE INDEX by_views ON posts(views DESC)", 0, 0, 0));
     ins = sql("INSERT INTO posts(slug,title,views,note) VALUES(?,?,?,?)"); by_id = sql("SELECT title,views FROM posts WHERE id=?"); by_slug = sql("SELECT title,views FROM posts WHERE slug=?");
     from_views = sql("SELECT title,views FROM posts WHERE views<=? ORDER BY views DESC LIMIT 20"); all = sql("SELECT title,views FROM posts ORDER BY id"); set = sql("UPDATE posts SET views=? WHERE id=?"); del = sql("DELETE FROM posts WHERE id=?");

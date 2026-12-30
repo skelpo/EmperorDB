@@ -3,10 +3,10 @@
 An embedded database: a library in your program and a folder on the disk, no server. It has tables with indexes, and buckets of keys and values. The engine is written in TypeScript and compiled to a small native library (about 135 KB) by [Perry](https://github.com/PerryTS/perry), so it can be used from every language that can call C.
 
 - **Safe.** When `commit` returns, the changes survive a crash and a power failure. [How that is tested](#tests).
-- **Fast.** As fast as the same engine in Rust. [All measurements](BENCHMARKS.md), also those where others are faster.
+- **Fast.** Level with the same engine in Rust, and in most steps faster than SQLite and LMDB. [All measurements](BENCHMARKS.md), also those where others are ahead.
 - **Simple.** A table is described in one line of text. Change the line, and the table changes with it.
 
-For macOS and Linux; tested on Apple M1 and on x86-64. No Windows yet. **This is early work: until version 1.0 the file format can change.**
+For macOS 15 or later and for Linux with glibc 2.34 or later (Ubuntu 22.04, Debian 12); tested on an Apple M1 and on x86-64. No Windows yet. **This is early work: until version 1.0 the file format can change.**
 
 ## A first look
 
@@ -96,6 +96,7 @@ Queries walk an index: some first fields with given values, then the rows in its
 
 - **Real kills:** a process that writes is killed again and again, 30,000 times in the long version; every confirmed change must be there.
 - **Power failures** on a simulated disk that loses, reorders and tears what was not synced yet, at every step of a commit, a checkpoint, a backup or a change of a table.
+- **Memory:** the library with every buffer at the edge of forbidden memory (`test/lib-guard.sh`).
 - **Damage:** flipped, cut and mixed-up files must be noticed.
 - **Random work** against a simple model, and a disk that fails or is full.
 - **Twins:** the engines in TypeScript, Rust and Blood must write the same files, byte for byte.
@@ -106,7 +107,7 @@ Many run in Node.js too, without a compiler: `node test/tree.ts`, or `test/sim.s
 ## What is where
 
 - `src/`: the engine, in TypeScript that Perry compiles to native code and that also runs in Node.js. [`FORMATS.md`](FORMATS.md) describes the files.
-- `lib/`, `include/`, `js/`: the C library, its header, and the interface for JavaScript.
+- `lib/`, `include/`, `js/`: the C library, its header, and the interface for JavaScript. `lib/pack.sh` makes the archives of a release.
 - `tools/emperor.ts`: `emperor check <folder>` reads a whole database and says whether it is sound; `emperor backup <folder> <to>` copies one.
 - `rust/`, `blood/`: the same engine in Rust and in [Blood](https://blood-lang.org/), only to compare speed and files.
 - `app/`, `rust-app/`: a small CMS over HTTP on several databases, to compare them by a whole app; see [`app/README.md`](app/README.md).
