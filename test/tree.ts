@@ -127,4 +127,29 @@ for (let seed = first; seed < first + seeds; seed++) {
   freeCursor(c)
   freeEngine(e)
 }
-console.log(`tree: ${seeds} seeds of ${steps} steps, at most ${most} pages, height ${highest}, ${longOnes} long values`)
+// Keys that only grow leave full pages behind, on all levels. Between them other keys grow in a tree of their own, and a key that
+// is there already gets a longer value, the last one too.
+const fullness: string[] = []
+for (const [name, kn, vn, rows, least] of [["small rows", 8, 20, 40000, 95], ["rows", 12, 180, 20000, 95], ["long keys", 1000, 10, 3000, 91]] as const) {
+  const e: Engine = newEngine(6000), c = newCursor()
+  let bytes = 0, seq = 0n
+  key.fill(0)
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < 4; j++) key[kn - 1 - j] = (i >>> (8 * j)) & 255
+    setSeq(e, ++seq)
+    if (insert(e, 5, key, kn, value, vn - 1) !== OK || insert(e, 5, key, kn, value, vn) !== OK) fail(0, i, "insert " + name)
+    if (i % 7 === 0 && insert(e, 6, key, kn, value, vn) !== OK) fail(0, i, "insert beside " + name)
+    bytes += (6 + kn + vn) * (i % 7 === 0 ? 2 : 1)
+  }
+  const problem = treeProblem(e), full = 100 * bytes / 16352 / (pageCount(e) - 1)
+  fullness.push(full.toFixed(1))
+  if (problem !== 0) fail(0, rows, `${name}: tree problem ${problem}`)
+  if (full < least) fail(0, rows, `${name} in order: pages ${full.toFixed(1)}% full`)
+  let n = 0
+  seek(e, c, 5, key, 0)
+  while (next(e, c) !== 0) n++
+  if (n !== rows) fail(0, rows, `${name}: ${n} rows`)
+  freeCursor(c)
+  freeEngine(e)
+}
+console.log(`tree: ${seeds} seeds of ${steps} steps, at most ${most} pages, height ${highest}, ${longOnes} long values; keys in order: pages ${fullness.join(", ")}% full`)

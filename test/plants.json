@@ -25,7 +25,7 @@
   ["tree", "src/tree.ts", "+ need) compact(e, g)\n  addCell(m, g, at, k, 0", "+ need - 2) compact(e, g)\n  addCell(m, g, at, k, 0"],
   ["tree", "src/tree.ts", "if (type === INNER) {", "if (type === 0) {"],
   ["tree", "src/tree.ts", "i < at ? i : i - 1", "i < at ? i : i"],
-  ["tree", "src/tree.ts", "if (to === g && 2 * used >= total)", "if (to === g && 3 * used >= total * 2)"],
+  ["tree", "src/tree.ts", "(end ? i === n : 2 * used >= total)", "(end ? i === n : 3 * used >= total * 2)"],
   ["tree", "src/tree.ts", "    before = swap\n", "    before = sep\n"],
   ["tree", "src/tree.ts", "insertCell(e, g, slot[depth] + 1, sep, sn", "insertCell(e, g, slot[depth], sep, sn"],
   ["tree", "src/tree.ts", "m[h + 16] === INNER ? r16(m, s) : 0", "0"],
@@ -341,5 +341,10 @@
   ["long-sim", "src/store.ts", "  e.seq = r64(b, 40)\n", "  e.seq = BigInt(r32(b, 40))\n"],
   ["long-sim", "src/record.ts", "  w64(b, at + 16, seq)\n", "  w64(b, at + 16, seq & 0xffffffffn)\n"],
   ["long-sim", "src/store.ts", "    if (from === first) e.seq--\n", ""],
-  ["long-sim", "test/long.ts", "      if (random(4) === 0) {\n        must(undo(e), \"undo\")\n", "      if (random(4) === 0) {\n        must(end(e), \"end\")\n"]
+  ["long-sim", "test/long.ts", "      if (random(4) === 0) {\n        must(undo(e), \"undo\")\n", "      if (random(4) === 0) {\n        must(end(e), \"end\")\n"],
+  ["tree", "src/tree.ts", "(end ? i === n : 2 * used >= total)", "2 * used >= total"],
+  ["tree", "src/tree.ts", "(end ? i === n : 2 * used >= total)", "(end ? i === n - 1 : 2 * used >= total)"],
+  ["tree", "src/tree.ts", "  const end = at === r16(m, g + 18) && isLast(e, t)", "  const end = isLast(e, t)"],
+  ["tree", "src/tree.ts", "  const end = at === r16(m, g + 18) && isLast(e, t)", "  const end = at === r16(m, g + 18)"],
+  ["tree", "src/tree.ts", "sn = split(e, g, slot[depth] + 1, before, sn, e.child!, 4, sep, end)\n", "sn = split(e, g, slot[depth] + 1, before, sn, e.child!, 4, sep, false)\n"]
 ]

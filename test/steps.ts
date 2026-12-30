@@ -79,7 +79,8 @@ function fixedCases(): void {
       most = Math.max(most, simBytes())
     }
     check(checkpointCount(e) > before, `${checkpointCount(e) - before} checkpoints`)
-    check(longest <= 140 && most <= (commits === 0 ? 3.6 : 2.2) * 1048576, `a change makes ${longest} calls and writes ${(most / 1048576).toFixed(1)} MB`)
+    // Without commits a call writes a whole group of 1 MB, an eighth of this log, and with it three eighths of the checkpoint, in steps of 1 MB.
+    check(longest <= 140 && most <= (commits === 0 ? 4.2 : 2.2) * 1048576, `a change makes ${longest} calls and writes ${(most / 1048576).toFixed(1)} MB`)
     compare(e, seed, spread); closeStore(e)
   }
   simSyncIsSlow(false)

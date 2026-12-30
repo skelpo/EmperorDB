@@ -28,7 +28,7 @@ function has(e: Engine, n: number): boolean {
   }
   return true
 }
-const ROWS = 3000 // more pages than the memory has
+const ROWS = 5000 // more pages than the memory has
 function filled(): void {
   simReset(5)
   check(create(folder, 4096 * 64) === OK, "create")

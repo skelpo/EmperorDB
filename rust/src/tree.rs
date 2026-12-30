@@ -105,7 +105,7 @@ unsafe fn insert_cell(e: &mut Engine, g: u32, i: u32, k: *const u8, kn: u32, v: 
     true
 }
 #[allow(clippy::too_many_arguments)]
-unsafe fn split(e: &mut Engine, g: u32, new: u32, k: *const u8, kn: u32, v: *const u8, vn: u32, sep: *mut u8) -> u32 {
+unsafe fn split(e: &mut Engine, g: u32, new: u32, k: *const u8, kn: u32, v: *const u8, vn: u32, sep: *mut u8, end: bool) -> u32 {
     let (m, tmp, kind, n) = (e.mem, e.tmp, at(e.mem, g + 16), r16(e.mem, g + 18));
     let h = new_page(e, kind);
     if h == 0 { return 0 }
@@ -115,7 +115,7 @@ unsafe fn split(e: &mut Engine, g: u32, new: u32, k: *const u8, kn: u32, v: *con
     let (mut used, mut sn, mut to, mut first) = (0, 0, g, 0);
     for i in 0..=n {
         let c = if i == new { 0 } else { cell_at(tmp, 0, if i < new { i } else { i - 1 }) };
-        if to == g && 2 * used >= total {
+        if to == g && (if end { i == n } else { 2 * used >= total }) {
             to = h;
             first = i;
             sn = if c == 0 { kn } else { r16(tmp, c) };
@@ -135,6 +135,13 @@ unsafe fn split(e: &mut Engine, g: u32, new: u32, k: *const u8, kn: u32, v: *con
     }
     w32(e.child, 0, r32(m, h + 4));
     sn
+}
+unsafe fn is_last(e: &mut Engine, t: u32) -> bool {
+    for depth in 0..(*e.height(t) - 1) as usize {
+        let g = fix(e, *e.path.add(depth));
+        if *e.slot.add(depth) + 1 != r16(e.mem, g + 18) { return false }
+    }
+    true
 }
 unsafe fn save_old(e: &mut Engine, t: u32, k: *const u8, kn: u32, c: u32) {
     let (m, b, from) = (e.mem, e.undo, e.undo_end);
@@ -182,7 +189,8 @@ pub unsafe fn put_cell(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const 
     if insert_cell(e, g, i, k, kn, v, vn) { return OK }
 
     let (mut sep, mut before) = (e.upper, e.lower);
-    let mut sn = split(e, g, i, k, kn, v, vn, sep);
+    let end = i == r16(m, g + 18) && is_last(e, t);
+    let mut sn = split(e, g, i, k, kn, v, vn, sep, end);
     if sn == 0 { return e.status }
     let mut depth = *e.height(t) - 1;
     while depth > 0 {
@@ -193,7 +201,7 @@ pub unsafe fn put_cell(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const 
         let s = *slot.add(depth as usize) + 1;
         if insert_cell(e, g, s, sep, sn, child, 4) { return OK }
         std::mem::swap(&mut sep, &mut before);
-        sn = split(e, g, s, before, sn, child, 4, sep);
+        sn = split(e, g, s, before, sn, child, 4, sep, end);
         if sn == 0 { return e.status }
     }
     let (old, right, r) = (*e.root(t), r32(child, 0), new_page(e, INNER));

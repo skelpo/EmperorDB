@@ -6,7 +6,7 @@ import { be64, r16, r32, w16, w32 } from "./bytes.ts"
 import { Engine, NO_PAGE, NOT_FOUND, OK } from "./engine.ts"
 import { leaveOld, writeLong } from "./long.ts"
 import { addCell, INNER, LEAF, LONG, LONG_CELL, PAGE, PAGE_HEADER, SIZE } from "./page.ts"
-import { beginOperation, dropPage, fix, newPage, touch, see } from "./pool.ts"
+import { beginOperation, dropPage, fix, fixed, newPage, touch, see } from "./pool.ts"
 import { MAX_INLINE } from "./record.ts"
 
 export const FOUND = 0x10000 // added to a slot by `search` when its key is equal
@@ -144,18 +144,19 @@ function insertCell(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8
  * gets the right half; its first key goes to `sep` and its length is returned,
  * 0 after an error. `child` gets its number.
  */
-function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32, sep: Uint8Array): u32 {
+function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32, sep: Uint8Array, end: boolean): u32 {
   const m = e.mem!, tmp = e.tmp!, type = m[g + 16], n = r16(m, g + 18)
   const h = newPage(e, type)
   if (h === 0) return 0
   tmp.set(m.subarray(g, g + PAGE))
   const total: u32 = PAGE - PAGE_HEADER - freeBytes(tmp, 0) + 6 + kn + (vn & SIZE)
   clearCells(m, g)
-  // The left page takes cells until it has half of the bytes. The new cell is number `at` of n + 1.
+  // The left page takes cells until it has half of the bytes, or all but the new one at the `end` of the tree: keys that only
+  // grow leave full pages behind. The new cell is number `at` of n + 1.
   let used: u32 = 0, sn: u32 = 0, to = g, first: u32 = 0
   for (let i: u32 = 0; i <= n; i++) {
     const c = i === at ? 0 : cellAt(tmp, 0, i < at ? i : i - 1)
-    if (to === g && 2 * used >= total) {
+    if (to === g && (end ? i === n : 2 * used >= total)) {
       to = h
       first = i
       sn = c === 0 ? kn : r16(tmp, c)
@@ -180,6 +181,11 @@ function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array
 }
 
 /** Keeps for undo.ts what a key had: the cell at `c`, or nothing when that is 0. */
+/** Whether the leaf that `descend` has found is the last one. */
+function isLast(e: Engine, t: u32): boolean {
+  for (let depth: u32 = 0; depth + 1 < e.heights![t]; depth++) if (e.slot![depth] + 1 !== r16(e.mem!, fixed(e, e.path![depth]) + 18)) return false
+  return true
+}
 function saveOld(e: Engine, t: u32, k: Uint8Array, kn: u32, c: u32): void {
   const m = e.mem!, b = e.undo!, from = e.undoEnd, vn: u32 = c === 0 ? 0 : r16(m, c + 2), size = vn & SIZE, at: u32 = from + kn + size
   b.set(k.subarray(0, kn), from)
@@ -229,7 +235,8 @@ export function putCell(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array
   if (insertCell(e, g, at, k, kn, v, vn)) return OK
 
   let sep = e.upper!, before = e.lower!
-  let sn = split(e, g, at, k, kn, v, vn, sep)
+  const end = at === r16(m, g + 18) && isLast(e, t) // then it is so on every level
+  let sn = split(e, g, at, k, kn, v, vn, sep, end)
   if (sn === 0) return e.status
   for (let depth: u32 = e.heights![t] - 1; depth > 0; ) {
     depth--
@@ -240,7 +247,7 @@ export function putCell(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array
     const swap = sep
     sep = before
     before = swap
-    sn = split(e, g, slot[depth] + 1, before, sn, e.child!, 4, sep)
+    sn = split(e, g, slot[depth] + 1, before, sn, e.child!, 4, sep, end)
     if (sn === 0) return e.status
   }
   const old = e.roots![t], right = r32(e.child!, 0), r = newPage(e, INNER)

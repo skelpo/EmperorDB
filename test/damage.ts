@@ -131,7 +131,7 @@ const LOG = 2
 }
 { // too little memory for the log's changes is an answer, not a crash
   const e = start(0, 1, 400)
-  for (let i = 0; i < 240; i++) put(e, 0, keyOf(i), 3, value, 4000 - (i & 7), 0n), i % 20 === 0 && commit(e)
+  for (let i = 0; i < 240; i++) put(e, 0, keyOf(i * 77 % 240), 3, value, 4000 - (i & 7), 0n), i % 20 === 0 && commit(e) // not in order: that would fill the pages
   closeStore(e)
   check(reopened(40) === TOO_SMALL, "opened with 40 frames")
   check(reopened(39) === BAD_ARGUMENT, "39 frames are too few for any use")
