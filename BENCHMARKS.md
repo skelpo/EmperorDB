@@ -124,16 +124,22 @@ Differences of 2 or 3 % come and go between runs. For writes in groups the time 
 
 ## On Linux
 
-The same programs on a server with an AMD EPYC 7443P, Ubuntu 24.04, Linux 6.14, pinned to four cores. **All files were in memory (`/dev/shm`), so no commit waited for a disk.** That shows what the code costs, not what saves cost on your disk; for that see the tables above. The programs ran with low priority on a server that was otherwise quiet.
+The same programs on a server with an AMD EPYC 7443P, Ubuntu 24.04, Linux 6.14, pinned to four cores. The programs ran with low priority on a server that was otherwise quiet.
+
+### Files in memory
+
+**All files were in `/dev/shm` here, so no commit waited for a disk.** That shows what the code costs, not what saves cost on your disk; for that see the next part.
 
 | Whole app, only reads | Requests per second | 99 % took at most | Memory of the app |
 |---|---|---|---|
-| **EmperorDB**, TypeScript, `node:http` | 6,390 | 5.5 ms | 224 MB |
-| **EmperorDB**, TypeScript, small HTTP server | 21,800 | 3.0 ms | 211 MB |
-| The same engine and app in Rust | 19,900 | 2.3 ms | 189 MB |
-| SQLite | 1,610 | 36 ms | 248 MB |
+| **EmperorDB**, TypeScript, `node:http` | 6,370 | 5.6 ms | 224 MB |
+| **EmperorDB**, TypeScript, small HTTP server | 21,700 | 3.2 ms | 211 MB |
+| The same engine and app in Rust | 19,300 | 2.5 ms | 189 MB |
+| MySQL | 1,680 | 32 ms | 218 MB |
+| SQLite | 1,610 | 37 ms | 255 MB |
+| Postgres | 690 | 98 ms | 201 MB |
 
-MySQL and Postgres were not measured there.
+The memory of MySQL and Postgres themselves is not in it.
 
 | Microseconds for each | EmperorDB | LMDB | SQLite |
 |---|---|---|---|
@@ -156,18 +162,60 @@ The last two lines belong together. After large changes EmperorDB brings its pag
 
 | Nanoseconds per row | Insert | Read by id | Walk an index | Most memory |
 |---|---|---|---|---|
-| C | 1,570 | 342 | 343 | 37 MB |
-| C++ | 1,500 | 368 | 365 | 40 MB |
-| Rust | 1,510 | 386 | 393 | 38 MB |
-| TypeScript with Perry | 2,110 | 902 | 917 | 84 MB |
-| Python 3.12 | 5,930 | 4,210 | 4,000 | 47 MB |
-| JavaScript, Node.js 26 | 6,300 | 4,180 | 4,730 | 123 MB |
+| Zig | 1,450 | 347 | 347 | 38 MB |
+| C | 1,560 | 351 | 353 | 37 MB |
+| C++ | 1,510 | 369 | 377 | 40 MB |
+| Rust | 1,530 | 382 | 395 | 38 MB |
+| Swift | 1,780 | 411 | 412 | 44 MB |
+| C# (.NET 10) | 1,880 | 409 | 442 | 89 MB |
+| Kotlin | 2,080 | 504 | 484 | 120 MB |
+| Lua (LuaJIT) | 1,700 | 519 | 524 | 39 MB |
+| Java 26 | 2,080 | 567 | 526 | 229 MB |
+| Dart 3.14 | 2,300 | 581 | 581 | 224 MB |
+| Go | 1,960 | 815 | 820 | 45 MB |
+| TypeScript with Perry | 2,110 | 910 | 917 | 84 MB |
+| JavaScript, Bun | 2,040 | 960 | 1,000 | 86 MB |
+| JavaScript, Deno | 3,300 | 1,240 | 1,340 | 112 MB |
+| PHP 8.3 | 2,730 | 1,610 | 1,590 | 53 MB |
+| Python 3.12 | 5,940 | 4,210 | 4,000 | 47 MB |
+| JavaScript, Node.js 26 | 6,220 | 4,140 | 4,660 | 123 MB |
+| Ruby 3.2 | 11,520 | 7,550 | 7,570 | 58 MB |
 
-The other languages were not measured on Linux. The engines in TypeScript and in Rust, called directly, are within 3 % of each other in every step, reading and writing.
+The engines in TypeScript and in Rust, called directly, are within 3 % of each other in every step, reading and writing.
 
-    REST=0 MODES=read PERRY=perry DATA=/dev/shm/bench app/bench.sh 3000 2 8 3 lean emperor rust sqlite
+    REST=0 MODES=read PERRY=perry DATA=/dev/shm/bench app/bench.sh 3000 2 8 3 lean emperor rust sqlite mysql postgres
     REST=0 PERRY=perry DATA=/dev/shm/bench bench/twins.sh 5
     REST=0 bench/others.sh out/lib <LMDB>/libraries/liblmdb <SQLite amalgamation> /dev/shm/bench 3
+
+### Files on the disk
+
+Two older NVMe disks for desktop computers (Toshiba KXG60ZNV256G) as a RAID 1 with ext4. A commit waits for `fdatasync`, which takes about 4 ms there.
+
+| Whole app | 5 % saves | 50 % saves |
+|---|---|---|
+| **EmperorDB**, TypeScript, `node:http` | 3,420 · 47 ms | 2,610 · 36 ms |
+| **EmperorDB**, TypeScript, small HTTP server | 6,060 · 44 ms | 4,280 · 25 ms |
+| The same engine and app in Rust | 5,210 · 45 ms | 4,240 · 44 ms |
+| MySQL | 1,850 · 47 ms | 1,550 · 54 ms |
+| Postgres | 740 · 125 ms | 870 · 93 ms |
+| SQLite | 710 · 151 ms | 530 · 97 ms |
+
+Requests per second, and how long 99 % of them took at most. These disks are uneven: the small HTTP server had 4,350, 6,060 and 9,340 requests per second in its three rounds with 5 % saves, and SQLite had 530, 530 and 130 with 50 %. So only large differences mean something here, and the second and third line are the same.
+
+| Microseconds for each | EmperorDB | LMDB | SQLite |
+|---|---|---|---|
+| Key and value: write, 4,096 for a commit | **3.2** | 14.4 | 69.9 |
+| Write, 64 for a commit | **54** | 112 | 199 |
+| Write, a commit for each | 3,900 | 12,000 | **3,640** |
+| Table: insert, 1,000 for a commit | **6.9** | | 14.3 |
+| Update an indexed number, 1,000 for a commit | **25** | | 102 |
+| Delete, 1,000 for a commit | **8.2** | | 40 |
+| Insert, a commit for each | **720** | | 2,410 |
+
+Reading is as fast as with files in memory, because the data fits into the 256 MB. The time for a single commit differs a lot between the last line and the second: these disks answer much faster at some times than at others.
+
+    MODES="mixed editor" REST=10 PERRY=perry DATA=<folder> DB=<folder with bin-mysql and bin-postgres> app/bench.sh 3000 2 8 3 lean emperor rust sqlite mysql postgres
+    REST=10 bench/others.sh out/lib <LMDB>/libraries/liblmdb <SQLite amalgamation> <folder> 3
 
 ## How to measure this fairly
 
