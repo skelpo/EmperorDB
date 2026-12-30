@@ -50,6 +50,10 @@ A trimmed CMS over HTTP, to compare databases by a whole app instead of single o
 - `emperor.ts`, `sqlite.ts`, `mysql.ts`, `mysql2.ts`, `postgres.ts`, `pg.ts`: `load <where> <groups> <revisions>` fills a new database, `serve <where> <port>` is the app.
 - `json.ts` writes the answers to reads straight from the pages as bytes, without objects or strings in between; `answers.ts` is its side towards the app. With the app's cache on, and for the other databases, `app.ts` makes them from objects. Both ways must give the same bytes.
 - `../rust-app`: the same app in Rust (hyper, one thread for requests and one for syncs), for comparison only. It opens a database that `emperor.ts` has filled.
+- `lean/`: the same app with an HTTP server of its own in native TypeScript, made like the one in Rust: one thread with the system's sockets (kqueue or epoll), a function call per request, no streams, events or promises. It is there to compare the languages with the same work; `emperor.ts` shows what an ordinary app over `node:http` gets. It is a benchmark, not a server for the internet. It needs Perry.
+  - `http-parse.test.ts`: random and broken requests against the parser of Node.js; runs in Node. `http.test.ts <port>`: a running server over raw sockets. `plants.mjs`: puts mistakes into the server.
+  - `mini.sh`: compiles it on another Mac and compares it with the app over `node:http` and the one in Rust.
+- `edges.ts`: writes the answers into buffers of every size; no byte behind them may change. Only means something compiled by Perry.
 - `compare.ts`: the same requests to several servers, whose answers must have the same bytes.
 - `load.ts`: requests per second and times, for reading only, 5 %, 50 % and 100 % saves.
 - `plants.mjs`: puts mistakes into the EmperorDB layer and the writer of answers, one at a time; `compare.ts` must notice each.
