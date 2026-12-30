@@ -15,8 +15,9 @@ wait $p; wait $q
 ts() { out/store "$@"; }; rs() { rust/target/release/store_tool "$@"; }
 tn() { out/nosync/store "$@"; }; rn() { out/nosync/rust/target/release/store_tool "$@"; }
 bl() { out/blood "$@"; }; bn() { out/nosync/tool "$@"; }
+rest() { sync; sleep "${REST:-15}"; } # a disk goes on working after a run that wrote much, and the next one would pay for it
 uptime
-for s in $who; do mkdir "$D/$s"; $s fill "$D/$s" 1000000 4096 16384 | sed "s/^/$s /"; done
+for s in $who; do rest; mkdir "$D/$s"; $s fill "$D/$s" 1000000 4096 16384 | sed "s/^/$s /"; done
 for s in $who; do cmp "$D/ts/pages" "$D/$s/pages"; done; echo "same pages"
 for r in $(seq "$R"); do
   for s in $who; do
@@ -27,7 +28,7 @@ done
 at=1000000
 for r in $(seq "$R"); do
   for s in $who; do
-    n=${s:0:1}n
+    n=${s:0:1}n; rest
     $s more "$D/$s" $at 250 1 16384 >> "$O/$s.sync1"
     $s more "$D/$s" $((at + 250)) 16000 64 16384 >> "$O/$s.sync64"
     $n more "$D/$s" $((at + 16250)) 40000 1 16384 >> "$O/$s.none1"

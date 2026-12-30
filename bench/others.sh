@@ -15,7 +15,8 @@ cc -O2 $cpu -I"$L" -c "$B/mdb.c" -o "$B/mdb.o" & cc -O2 $cpu -I"$L" -c "$L/midl.
 cc -O2 $cpu -DSQLITE_THREADSAFE=0 -c "$S/sqlite3.c" -o "$B/sqlite3.o" & wait
 cc -O2 $cpu -I"$L" -I"$S" others.c "$B/mdb.o" "$B/midl.o" "$B/sqlite3.o" "$lib/libemperordb.a" -lm -lpthread -ldl -o "$B/others"
 cc -O2 $cpu -I"$S" tables.c "$B/sqlite3.o" "$lib/libemperordb.a" -lm -lpthread -ldl -o "$B/tables"
-turn() { rm -rf "${D:?}/db"; mkdir "$D/db"; "$B/$1" "$2" "$D/db" >> "$D/$1-$2.txt"; rm -rf "${D:?}/db"; }
+rest() { sync; sleep "${REST:-15}"; } # a disk goes on working after a run that wrote much, and the next one would pay for it
+turn() { rm -rf "${D:?}/db"; mkdir "$D/db"; rest; "$B/$1" "$2" "$D/db" >> "$D/$1-$2.txt"; rm -rf "${D:?}/db"; }
 rm -f "$D"/*.txt; uptime
 for r in $(seq "$R"); do for w in emperor lmdb sqlite; do turn others $w; done; for w in emperor sqlite; do turn tables $w; done; done
 uptime

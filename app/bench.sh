@@ -24,8 +24,10 @@ again() { case $1 in
   sqlite) rm -f "${D:?}"/sqlite*; clone "$D/fresh-sqlite" "$D/sqlite";;
   *) rm -rf "${DB:?}/$1"; clone "$D/fresh-$1" "$DB/$1";;
 esac; }
+rest() { sync; sleep "${REST:-15}"; } # a disk goes on working after a run that wrote much, and the next one would pay for it
 uptime
 for r in $(seq "$N"); do for w in $who; do again $w; done; sync; for m in read mixed editor; do for w in $who; do
+  [ $m = read ] || rest
   case $w in mysql|postgres) app/servers.sh start $w || exit 1;; esac
   case $w in
     lean) exec out/lean serve "$D/lean" $port;; emperor) exec out/app serve "$D/emperor" $port;; rust) exec rust-app/target/release/app serve "$D/rust" $port;;
