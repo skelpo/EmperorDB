@@ -29,7 +29,12 @@ static MDB_env *env; static MDB_dbi dbi; static MDB_txn *txn;
 static sqlite3 *db; static sqlite3_stmt *ins, *get, *scan;
 
 static void begin(void) { if (ours) MUST(emperor_begin(e)); else if (lmdb) MUST(mdb_txn_begin(env, 0, 0, &txn)); else MUST(sqlite3_exec(db, "BEGIN", 0, 0, 0)); }
-static void commit(void) { if (ours) { MUST(emperor_end(e)); MUST(emperor_commit(e)); } else if (lmdb) { MUST(mdb_txn_commit(txn)); int fd; mdb_env_get_fd(env, &fd); MUST(fcntl(fd, F_FULLFSYNC, 0) == -1); } else MUST(sqlite3_exec(db, "COMMIT", 0, 0, 0)); }
+#ifdef F_FULLFSYNC
+static int whole(int fd) { return fcntl(fd, F_FULLFSYNC, 0); }
+#else
+static int whole(int fd) { (void)fd; return 0; } // there LMDB opens the file for its last page with O_DSYNC
+#endif
+static void commit(void) { if (ours) { MUST(emperor_end(e)); MUST(emperor_commit(e)); } else if (lmdb) { MUST(mdb_txn_commit(txn)); int fd; mdb_env_get_fd(env, &fd); MUST(whole(fd) == -1); } else MUST(sqlite3_exec(db, "COMMIT", 0, 0, 0)); }
 static void put(uint64_t i) {
   row_key(i, key);
   if (ours) MUST(emperor_put(e, bucket, key, 16, value, 100));

@@ -11,7 +11,8 @@
 #include <sys/stat.h>
 #include <time.h>
 #define MUST(x) do { int c_ = (x); if (c_) { fprintf(stderr, "line %d: %d\n", __LINE__, c_); exit(1); } } while (0)
-enum { ROWS = 500000, READS = 200000, TOPS = 50000, CHANGES = 100000, SINGLE = 200 };
+enum { ROWS = 500000, READS = 200000, TOPS = 50000, CHANGES = 100000 };
+static int SINGLE = 200; // commits with one row; the variable SINGLE is another number
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e9 + t.tv_nsec; }
 static int ours;
 static emperor_db *db; static emperor_table *posts; static emperor_row *row; static emperor_query *slugs, *ids, *top;
@@ -113,6 +114,7 @@ int main(int c, char **a) {
   }
   say("delete", t, CHANGES);
   t = now();
+  if (getenv("SINGLE")) SINGLE = atoi(getenv("SINGLE"));
   for (int i = 1; i <= SINGLE; i++) { begin(); insert(ROWS + i); commit(); }
   say("one_a_commit", t, SINGLE);
   if (ours) { emperor_row_free(row); emperor_table_close(posts); MUST(emperor_close(db)); }

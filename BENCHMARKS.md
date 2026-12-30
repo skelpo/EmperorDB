@@ -1,6 +1,6 @@
 # Benchmarks
 
-Measured on 30 December 2026 on a quiet Apple M1 (Mac mini, 8 GB, macOS 26.5). Each number is the median of several rounds in which the programs take turns. Every commit is on the disk before it counts, for every database: with `F_FULLFSYNC` on macOS, which costs about 4 ms and is what makes a single save slow. Without it, commits look a hundred times faster and can be lost.
+Measured on 30 December 2026. All but the part about Linux is from a quiet Apple M1 (Mac mini, 8 GB, macOS 26.5). Each number is the median of several rounds in which the programs take turns. Every commit is on the disk before it counts, for every database: with `F_FULLFSYNC` on macOS, which costs about 4 ms and is what makes a single save slow. Without it, commits look a hundred times faster and can be lost.
 
 Your data, your disk and your program will give other numbers. All of this can be run again; the commands are below each table.
 
@@ -121,6 +121,53 @@ The engine exists three times, line for line: in TypeScript compiled by Perry, i
 Differences of 2 or 3 % come and go between runs. For writes in groups the time on the clock depends mostly on what the disk is doing at that moment, so the table has the time of the processor.
 
     PERRY=perry DATA=<folder> BLOOD=blood bench/twins.sh 9
+
+## On Linux
+
+The same programs on a server with an AMD EPYC 7443P, Ubuntu 24.04, Linux 6.14, pinned to four cores. **All files were in memory (`/dev/shm`), so no commit waited for a disk.** That shows what the code costs, not what saves cost on your disk; for that see the tables above. The programs ran with low priority on a server that was otherwise quiet.
+
+| Whole app, only reads | Requests per second | 99 % took at most | Memory of the app |
+|---|---|---|---|
+| **EmperorDB**, TypeScript, `node:http` | 6,390 | 5.5 ms | 224 MB |
+| **EmperorDB**, TypeScript, small HTTP server | 21,800 | 3.0 ms | 211 MB |
+| The same engine and app in Rust | 19,900 | 2.3 ms | 189 MB |
+| SQLite | 1,610 | 36 ms | 248 MB |
+
+MySQL and Postgres were not measured there.
+
+| Microseconds for each | EmperorDB | LMDB | SQLite |
+|---|---|---|---|
+| Key and value: write, 4,096 for a commit | **2.0** | 2.6 | 9.9 |
+| Read | **0.55** | 0.69 | 1.28 |
+| Walk | 0.044 | **0.041** | 0.10 |
+| Write, 64 for a commit | 6.4 | **4.5** | 17.8 |
+| Write, a commit for each | **3.1** | 14.9 | 15.8 |
+| Table: insert, 1,000 for a commit | **2.2** | | 4.2 |
+| Read by id | **0.53** | | 0.77 |
+| Read by a unique text | **1.2** | | 1.8 |
+| The 20 rows from a value on, by an index | **11.7** | | 14.6 |
+| Walk all rows | **0.081** | | 0.10 |
+| Update an indexed number | **8.4** | | 20.4 |
+| Delete | **2.2** | | 7.6 |
+| Insert, a commit for each, 30,000 times | **6.9** | | 28 |
+| Insert, a commit for each, the first 200 after the deletes | 132 | | **23** |
+
+The last two lines belong together. After large changes EmperorDB brings its pages to their places bit by bit, and the next commits do a part of that work each. The first 200 pay for it, later ones do not. The 30,000 come from a run of their own (`SINGLE=30000`), without the server being kept quiet.
+
+| Nanoseconds per row | Insert | Read by id | Walk an index | Most memory |
+|---|---|---|---|---|
+| C | 1,570 | 342 | 343 | 37 MB |
+| C++ | 1,500 | 368 | 365 | 40 MB |
+| Rust | 1,510 | 386 | 393 | 38 MB |
+| TypeScript with Perry | 2,110 | 902 | 917 | 84 MB |
+| Python 3.12 | 5,930 | 4,210 | 4,000 | 47 MB |
+| JavaScript, Node.js 26 | 6,300 | 4,180 | 4,730 | 123 MB |
+
+The other languages were not measured on Linux. The engines in TypeScript and in Rust, called directly, are within 3 % of each other in every step, reading and writing.
+
+    REST=0 MODES=read PERRY=perry DATA=/dev/shm/bench app/bench.sh 3000 2 8 3 lean emperor rust sqlite
+    REST=0 PERRY=perry DATA=/dev/shm/bench bench/twins.sh 5
+    REST=0 bench/others.sh out/lib <LMDB>/libraries/liblmdb <SQLite amalgamation> /dev/shm/bench 3
 
 ## How to measure this fairly
 
