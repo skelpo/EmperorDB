@@ -1,7 +1,7 @@
 -- The library, and three small helpers. EMPERORDB says where the library is.
 local ffi = require("ffi")
 local here = arg[0]:match("^(.*)/[^/]*$") or "."
-local file = assert(io.open(here .. "/../../include/emperordb.h"))
+local file = io.open(here .. "/emperordb.h") or assert(io.open(here .. "/../../include/emperordb.h"))
 -- LuaJIT reads the declarations of the header, without the lines for the preprocessor.
 local header = file:read("*a"):gsub("/%*.-%*/", ""):gsub("\n#[^\n]*", ""):gsub('extern "C" {', ""):gsub("\n}", ""):gsub("EMPEROR_BYTES", "const char *"):gsub("EMPEROR_OUT", "char *")
 file:close()

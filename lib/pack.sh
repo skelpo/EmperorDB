@@ -14,7 +14,15 @@ for x in "$@"; do
   cmp -s include/emperordb.h "$from/emperordb.h" || { echo "the header in $from is another one"; exit 1; }
   mkdir "$to/npm/native/$system"; cp "$from/$so" "$to/npm/native/$system/"
   d=$to/emperordb-$v-$system; mkdir "$d"; cp "$from/$so" "$from/libemperordb.a" include/emperordb.h LICENSE README.md "$d/"
-  tar -C "$to" -czf "$d.tar.gz" "$(basename "$d")"; rm -rf "${d:?}"
+  # With Python: tar would write down the name of the user, and on macOS what the Finder knows about the files.
+  python3 - "$d" <<'P'
+import sys, tarfile, os
+def plain(i):
+    i.uid = i.gid = 0; i.uname = i.gname = "root"; i.mode = 0o755 if i.isdir() else 0o644
+    return i
+with tarfile.open(sys.argv[1] + ".tar.gz", "w:gz", format=tarfile.USTAR_FORMAT) as t: t.add(sys.argv[1], os.path.basename(sys.argv[1]), filter=plain)
+P
+  rm -rf "${d:?}"
 done
 mkdir "$to/npm/js"; cp js/emperordb.mjs js/emperordb.d.mts "$to/npm/js/"; cp -R src lib include "$to/npm/"; rm -f "$to"/npm/lib/*.sh
 cp README.md BENCHMARKS.md FORMATS.md LICENSE "$to/npm/"
