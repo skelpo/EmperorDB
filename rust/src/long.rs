@@ -52,8 +52,8 @@ pub unsafe fn free_old(e: &mut Engine) -> i32 {
         begin_operation(e);
         let g = fix(e, *e.old.add(2 * i + 1));
         if g == 0 { return e.status }
-        w32(e.mem, g + 24, e.free_page);
         touch(e, g);
+        w32(e.mem, g + 24, e.free_page);
         e.free_page = *e.old.add(2 * i);
     }
     e.old_count = 0;

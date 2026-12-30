@@ -31,7 +31,12 @@ export function storeStatus(e: Engine): i32 { return e.status }
 export function checkpointCount(e: Engine): u32 { return e.checkpoints }
 /** Whether the log has a group that no sync covers yet, and which of the two logs that is. */
 export function isUnsynced(e: Engine): boolean { return e.unsynced }
-export function currentLog(e: Engine): u32 { return Number(e.generation & 1n) }
+export function currentLog(e: Engine): u32 { return e.groupLog }
+/** Whether a checkpoint has begun that goes on in steps. */
+export function checkpointIsOpen(e: Engine): boolean { return e.phase !== 0 }
+export function savedEarly(e: Engine): u32 { return e.savedEarly }
+/** For tests: a checkpoint waits for its syncs, so that its steps are always at the same places. */
+export function waitForSyncs(e: Engine): void { e.waits = true }
 /** From here on `seenSeq` is the last change that whoever uses the engine may have seen or made. */
 export function startSeeing(e: Engine, from: u64): void { e.seen = from }
 export function seenSeq(e: Engine): u64 { return e.seen }

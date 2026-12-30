@@ -1,6 +1,6 @@
 "use native"
 // The files of the system. The tests put disk.sim.ts in the place of this file.
-import { type i32, type i64, type u32 } from "@perryts/native"
+import { alloc, free, i32, type i64, join, type Thread, thread, type u32 } from "@perryts/native"
 import { close, creat, F_FULLFSYNC, fcntl, fdatasync, O_RDONLY, O_RDWR, open, pread, pwrite } from "@perryts/native/c"
 
 declare const __platform__: number // of Perry: 0 is macOS, 4 is Linux
@@ -54,6 +54,35 @@ export function diskWrite(fd: i32, b: Uint8Array, from: u32, n: u32, at: i64): b
 export function diskSync(fd: i32): boolean {
   // On macOS only this waits for the disk itself.
   return __platform__ === 0 ? fcntl(fd, F_FULLFSYNC, 0) !== -1 : fdatasync(fd) === 0
+}
+
+/** A sync on a thread of its own. */
+export class SyncJob {
+  fd: i32 = -1
+  ok: boolean = false
+  done: Int32Array | null = null
+  thread: Thread | null = null
+}
+function runSync(job: SyncJob): void {
+  job.ok = diskSync(job.fd)
+  Atomics.store(job.done!, 0, 1)
+}
+/** Starts a sync. It covers what was written before; nobody may write to the file until `diskSyncEnd`. */
+export function diskSyncStart(fd: i32): SyncJob {
+  const job = new SyncJob()
+  job.fd = fd
+  job.done = alloc(i32, 1)
+  job.thread = thread(runSync, job)
+  return job
+}
+export function diskSyncIsDone(job: SyncJob): boolean { return Atomics.load(job.done!, 0) !== 0 }
+/** Waits for it, and returns what `diskSync` would have. */
+export function diskSyncEnd(job: SyncJob): boolean {
+  join(job.thread!)
+  const ok = job.ok
+  free(job.done!)
+  free(job)
+  return ok
 }
 
 /** The same for the names of the files in a folder. */

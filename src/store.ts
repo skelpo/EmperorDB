@@ -4,13 +4,14 @@
 // state of the last one, or the journal has it whole.
 import { alloc, free, type i32, type i64, type u32, type u64, u8 } from "@perryts/native"
 import { r16, r32, r64 } from "./bytes.ts"
-import { diskClose, diskCreate, diskLock, diskOpen, diskRead, diskSize, diskSync, diskSyncFolder, diskWrite } from "./disk.ts"
+import { diskClose, diskCreate, diskLock, diskOpen, diskRead, diskSize, diskSync, diskSyncEnd, diskSyncFolder, diskWrite } from "./disk.ts"
 import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, IN_USE, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "./engine.ts"
-import { claimedCount, entryCrc, entryPage, initJournal, journalHeaderIsWhole, journalHeaderSize, sealJournal, setEntry } from "./journal.ts"
+import { claimedCount, entryCrc, entryPage, journalHeaderIsWhole, journalHeaderSize } from "./journal.ts"
+import { beginCheckpoint, finishCheckpoint, logOf, oweForLog, startLog, STEP, stepCheckpoint } from "./checkpoint.ts"
 import { freeOld, pagesOf } from "./long.ts"
-import { metaIsWhole, PAGE, pageIsWhole, sealPage, setTree, TREE_LIST, TREES, writeMeta } from "./page.ts"
+import { metaIsWhole, PAGE, pageIsWhole, sealPage, TREE_LIST, TREES, writeMeta } from "./page.ts"
 import { growTable } from "./pool.ts"
-import { addChange, BLOCK, CHANGE_HEADER, changeEnd, claimedLength, DELETE, finishRecord, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, MAX_INLINE, MAX_KEY, MAX_TRANSACTION, MAX_VALUE, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "./record.ts"
+import { addChange, BLOCK, CHANGE_HEADER, changeEnd, claimedLength, DELETE, finishRecord, FIRST_OF_GROUP, logHeaderIsWhole, MAX_INLINE, MAX_KEY, MAX_TRANSACTION, MAX_VALUE, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "./record.ts"
 import { insert, remove } from "./tree.ts"
 import { takeBack, undoHasRoom } from "./undo.ts"
 
@@ -101,6 +102,9 @@ export function openStore(folder: Uint8Array, frames: u32): Engine {
   if (e.status === OK) e.status = applyJournal(e)
   if (e.status === OK) e.status = readMeta(e)
   if (e.status === OK) e.status = replay(e)
+  // A checkpoint was open, and its changes go on in the other log. It is ended first, because this log must stay until
+  // `pages` has all of it.
+  if (e.status === OK && otherLogGoesOn(e) && beginCheckpoint(e, false) === OK && finishCheckpoint(e) === OK) e.status = replay(e)
   // What a crash left after the last whole record must not be continued by new
   // records, so writing starts in a new generation.
   if (e.status === OK) checkpoint(e)
@@ -111,6 +115,7 @@ export function openStore(folder: Uint8Array, frames: u32): Engine {
 export function closeStore(e: Engine): i32 {
   if (e.inside) undo(e)
   const status = commit(e)
+  if (e.syncing !== null) diskSyncEnd(e.syncing!) // the next open ends the checkpoint
   if (e.pagesFile >= 0) diskClose(e.pagesFile)
   if (e.journalFile >= 0) diskClose(e.journalFile)
   if (e.logFile0 >= 0) diskClose(e.logFile0)
@@ -135,12 +140,22 @@ function memoryIsShort(e: Engine, vn: u32): boolean {
   return e.dirtyCount + e.oldCount + pages + FRAMES_OF_ONE >= e.frames
 }
 
+function memoryIsFull(e: Engine): boolean { return e.dirtyCount >= e.mostDirty }
+
 /** Room for one more record and the pages that a change may need. */
 function prepare(e: Engine, size: u32, vn: u32): i32 {
   if (e.status !== OK) return e.status
-  if (2 * e.dirtyCount >= e.frames || memoryIsShort(e, vn)) return checkpoint(e)
+  if (e.phase !== 0) {
+    if (e.owed >= STEP) stepCheckpoint(e)
+    if (e.phase !== 0 && (memoryIsFull(e) || memoryIsShort(e, vn))) finishCheckpoint(e) // the changes were faster
+    if (e.status !== OK) return e.status
+  }
+  if (memoryIsFull(e) || memoryIsShort(e, vn)) return checkpoint(e)
   if (e.groupEnd + size > GROUP) return commit(e)
-  return OK
+  // A commit begins a checkpoint when it is time. Without commits it is done here, before the memory is full.
+  if (e.phase !== 0 || e.dirtyCount < e.manyDirty) return OK
+  if (e.groupEnd === 0) return beginCheckpoint(e, true)
+  return e.unsynced ? OK : commit(e)
 }
 
 function record(e: Engine, t: u32, op: u32, time: u64, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): void {
@@ -257,10 +272,8 @@ export function commit(e: Engine): i32 {
   }
   const status = writeGroup(e)
   if (status !== OK || !e.unsynced) return status
-  return synced(e, e.seq, diskSync(logFile(e)))
+  return synced(e, e.seq, diskSync(e.groupLog === 0 ? e.logFile0 : e.logFile1))
 }
-
-function logFile(e: Engine): i32 { return (e.generation & 1n) === 0n ? e.logFile0 : e.logFile1 }
 
 /**
  * Commits without waiting for the disk. If `isUnsynced` says so afterwards, the caller has to sync the log of
@@ -272,11 +285,15 @@ export function writeGroup(e: Engine): i32 {
   if (e.groupEnd === 0) return OK
   const size = padGroup(e.group!, e.groupEnd)
   if (size > e.logSize - e.logEnd) return checkpoint(e) // it has the changes of the group too
-  if (!diskWrite(logFile(e), e.group!, 0, size, BigInt(e.logEnd))) return fail(e, IO_ERROR)
+  e.groupLog = Number(e.generation & 1n)
+  if (!diskWrite(logOf(e, e.generation), e.group!, 0, size, BigInt(e.logEnd))) return fail(e, IO_ERROR)
   e.logEnd += size
   e.groupEnd = 0
   e.unsynced = true
-  return OK
+  // All changes are in this log now, so the next ones can go to the other. They are written only after this group is synced.
+  if (e.phase === 0) return e.dirtyCount >= e.manyDirty || 4 * e.logEnd >= 3 * e.logSize ? beginCheckpoint(e, true) : OK
+  oweForLog(e, size)
+  return e.owed >= STEP ? stepCheckpoint(e) : OK
 }
 
 /** The sync after `writeGroup` has ended; `seq` was the last change then. */
@@ -284,78 +301,19 @@ export function synced(e: Engine, seq: u64, ok: boolean): i32 {
   e.unsynced = false
   if (e.status !== OK) return e.status
   if (!ok) return fail(e, IO_ERROR)
+  if (e.groupLog === Number(e.generation & 1n)) e.headIsSafe = true // the sync took the header with it
   if (seq > e.durable) e.durable = seq // a checkpoint may have been faster
   return OK
 }
 
-/** Brings `pages` to the state of now and starts the other log file. */
+/** Brings `pages` to the state of now, whatever it takes: ends the checkpoint that is open, then makes one at once. */
 export function checkpoint(e: Engine): i32 {
   if (e.status !== OK) return e.status
   if (e.inside) return BAD_ARGUMENT
-  const mem = e.mem!, tmp = e.tmp!, dirty = e.dirty!, table = e.table!, list = e.list!, b = e.group!
-  const count: u32 = e.dirtyCount + 1, header = journalHeaderSize(count), generation: u64 = e.generation + 1n
-  const log = (generation & 1n) === 0n ? e.logFile0 : e.logFile1
-
-  // The log comes first: the new meta page names it.
-  writeLogHeader(b, generation, e.seq + 1n)
-  if (!diskWrite(log, b, 0, BLOCK, 0n) || !diskSync(log)) return fail(e, IO_ERROR)
-
-  // All changed pages to the journal, the meta page as the first.
-  writeMeta(tmp, 0, e.seq, generation, e.pages, e.freePage)
-  for (let t: u32 = 0; t < TREES; t++) setTree(tmp, 0, t, e.roots![t], e.heights![t], e.rows![t])
-  sealPage(tmp, 0)
-  initJournal(list, count, e.seq)
-  setEntry(list, 0, 0, r32(tmp, 0))
-  b.set(tmp)
-  let gathered: u32 = PAGE, at: i64 = BigInt(header), i: u32 = 1
-  for (let p: u32 = 1; p < e.pages; p++) {
-    const frame = table[p]
-    if (frame === 0 || dirty[frame] === 0) continue
-    const g: u32 = frame * PAGE
-    sealPage(mem, g)
-    setEntry(list, i++, p, r32(mem, g))
-    if (gathered === GROUP) {
-      if (!diskWrite(e.journalFile, b, 0, gathered, at)) return fail(e, IO_ERROR)
-      at += BigInt(gathered)
-      gathered = 0
-    }
-    b.set(mem.subarray(g, g + PAGE), gathered)
-    gathered += PAGE
-  }
-  sealJournal(list, count)
-  if (!diskWrite(e.journalFile, b, 0, gathered, at) || !diskWrite(e.journalFile, list, 0, header, 0n) || !diskSync(e.journalFile)) return fail(e, IO_ERROR)
-
-  // From here on a crash cannot lose them; now to their places, neighbours together.
-  b.set(tmp)
-  gathered = PAGE
-  let first: u32 = 0
-  for (let p: u32 = 1; p < e.pages; p++) {
-    const frame = table[p]
-    if (frame === 0 || dirty[frame] === 0) continue
-    if (gathered === GROUP || first + gathered / PAGE !== p) {
-      if (!diskWrite(e.pagesFile, b, 0, gathered, BigInt(first) * 16384n)) return fail(e, IO_ERROR)
-      gathered = 0
-      first = p
-    }
-    const g: u32 = frame * PAGE
-    b.set(mem.subarray(g, g + PAGE), gathered)
-    gathered += PAGE
-    dirty[frame] = 0
-  }
-  if (!diskWrite(e.pagesFile, b, 0, gathered, BigInt(first) * 16384n) || !diskSync(e.pagesFile)) return fail(e, IO_ERROR)
-
-  e.dirtyCount = 0
-  e.groupEnd = 0
-  e.durable = e.seq
-  e.checkpoints++
-  startLog(e, generation)
-  return OK
-}
-
-function startLog(e: Engine, generation: u64): void {
-  e.generation = generation
-  e.seed = generationSeed(generation)
-  e.logEnd = BLOCK
+  if (e.phase !== 0 && finishCheckpoint(e) !== OK) return e.status
+  // The changes that are not in the log yet are in the pages, so the log does not need them.
+  if (beginCheckpoint(e, true) !== OK) return e.status
+  return finishCheckpoint(e)
 }
 
 /** If the journal is whole, a crash may have cut its pages off on their way to their places: writes them again. */
@@ -402,13 +360,22 @@ function readMeta(e: Engine): i32 {
   return OK
 }
 
+/** Whether the other log has the next generation and begins with the next change: then a checkpoint was open. */
+function otherLogGoesOn(e: Engine): boolean {
+  const b = e.group!, next: u64 = e.generation + 1n, got = diskRead(logOf(e, next), b, 0, BLOCK, 0n)
+  if (got < 0) e.status = IO_ERROR
+  return got === BLOCK && logHeaderIsWhole(b) && r64(b, 16) === next && r64(b, 24) === e.seq + 1n
+}
+
 /** Does the changes of the log again, up to the last whole record. */
 function replay(e: Engine): i32 {
-  const log = (e.generation & 1n) === 0n ? e.logFile0 : e.logFile1, b = e.group!
+  const log = logOf(e, e.generation), b = e.group!
   const size = diskSize(log)
   if (size < 0n) return IO_ERROR
   e.logSize = Number(size)
-  if (diskRead(log, b, 0, BLOCK, 0n) !== BLOCK || !logHeaderIsWhole(b) || r64(b, 16) !== e.generation || r64(b, 24) !== e.seq + 1n) return DAMAGED
+  const head = diskRead(log, b, 0, BLOCK, 0n)
+  if (head < 0) return IO_ERROR
+  if (head !== BLOCK || !logHeaderIsWhole(b) || r64(b, 16) !== e.generation || r64(b, 24) !== e.seq + 1n) return DAMAGED
   // `b` has `have` bytes of the file from `base` on. A group is not larger than `b`, so after a read its next record is there.
   let base: u32 = BLOCK, have: u32 = 0, at: u32 = 0, first = true
   while (true) {

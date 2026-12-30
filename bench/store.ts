@@ -3,7 +3,7 @@ import { type Engine } from "../src/engine.ts"
 import { newCursor } from "../src/cursor.ts"
 import { closeStore, create, openStore } from "../src/store.ts"
 import { digest, mixedStore, readRows, scanRows, writeRows } from "../src/work.ts"
-import { checkpointCount, lastSeq, pageCount, rowCount, storeStatus } from "../src/access.ts"
+import { checkpointCount, lastSeq, pageCount, rowCount, storeStatus, waitForSyncs } from "../src/access.ts"
 
 const [what, path, ...rest] = process.argv.slice(2), n = rest.map(Number)
 const folder = new Uint8Array(path.length)
@@ -11,6 +11,7 @@ for (let i = 0; i < path.length; i++) folder[i] = path.charCodeAt(i)
 function must(got: number, what: string): void { if (got !== 0) { console.log(`FAILED ${what}: ${got}`); process.exit(1) } }
 function opened(frames: number): Engine {
   const e = openStore(folder, frames)
+  waitForSyncs(e) // the twins must make the same files
   must(storeStatus(e), "open")
   return e
 }

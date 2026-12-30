@@ -134,7 +134,7 @@ pub unsafe fn digest(e: &mut Engine) -> u32 {
         begin_operation(e);
         let g = fix(e, p);
         if g == 0 { return 0 }
-        crc = crc32c(crc, e.mem, g, g + PAGE);
+        crc = crc32c(crc, e.mem, g + 4, g + PAGE);
     }
     crc
 }

@@ -145,14 +145,14 @@ export function writeRows(e: Engine, first: u32, n: u32, group: u32): i32 {
   return commit(e)
 }
 
-/** One number for all bytes of all pages. */
+/** One number for all bytes of all pages but their checksums, which are only right in the files. */
 export function digest(e: Engine): u32 {
   let crc: u32 = 0
   for (let p: u32 = 1; p < e.pages; p++) {
     beginOperation(e)
     const g = fix(e, p)
     if (g === 0) return 0
-    crc = crc32c(crc, e.mem!, g, g + PAGE)
+    crc = crc32c(crc, e.mem!, g + 4, g + PAGE)
   }
   return crc
 }

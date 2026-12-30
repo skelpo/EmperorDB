@@ -33,6 +33,8 @@ pub struct Engine {
     pub taken: u32,
     pub hand: u32,
     pub dirty_count: u32,
+    pub most_dirty: u32,
+    pub many_dirty: u32,
     pub operation: u32,
     pub capacity: u32,
 
@@ -73,18 +75,36 @@ pub struct Engine {
     pub log_size: u32,
     pub durable: u64,
     pub checkpoints: u32,
+
+    pub phase: u32,
+    pub frozen_seq: u64,
+    pub frozen_pages: u32,
+    pub frozen_count: u32,
+    pub scan: u32,
+    pub entry: u32,
+    pub gather: *mut u8,
+    pub gathered: u32,
+    pub journal_at: i64,
+    pub placed: u32,
+    pub owed: u32,
+    pub head_is_safe: bool,
+    pub syncing: Option<std::thread::JoinHandle<bool>>,
 }
 
 pub unsafe fn new_engine(frames: u32) -> Box<Engine> {
+    let all = frames + 1;
+    let most_dirty = all - (all / 2).min((all / 4).max(4096));
     Box::new(Engine {
         mem: array((frames + 1) * PAGE), tmp: array(PAGE), table: array(64), owner: array(frames + 1), stamp: array(frames + 1),
-        dirty: array(frames + 1), frames: frames + 1, taken: 1, hand: 1, dirty_count: 0, operation: 1, capacity: 64,
+        dirty: array(frames + 1), frames: frames + 1, taken: 1, hand: 1, dirty_count: 0, most_dirty, many_dirty: 2 * most_dirty / 3, operation: 1, capacity: 64,
         roots: array(TREES), heights: array(TREES), rows: array(TREES), changes: array(TREES), pages: 1, free_page: NO_PAGE,
         path: array(MAX_DEPTH), slot: array(MAX_DEPTH), upper: array(1024), lower: array(1024), child: array(4),
         long: array(LONG_CELL), old: array(2 * MOST_OLD), old_count: 0,
         seq: 0, status: OK, pages_file: -1, journal_file: -1, log_file_0: -1, log_file_1: -1, group: array(GROUP), group_end: 0,
         inside: false, refused: OK, time: 0, change_end: 0, saving: false, undo: array(GROUP), undo_end: 0,
         list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, checkpoints: 0,
+        phase: 0, frozen_seq: 0, frozen_pages: 0, frozen_count: 0, scan: 0, entry: 0, gather: array(GROUP), gathered: 0, journal_at: 0,
+        placed: 0, owed: 0, head_is_safe: false, syncing: None,
     })
 }
 impl Engine {
@@ -119,6 +139,7 @@ impl Drop for Engine {
             free_array(self.old, 2 * MOST_OLD);
             free_array(self.group, GROUP);
             free_array(self.undo, GROUP);
+            free_array(self.gather, GROUP);
             free_array(self.list, journal_header_size(self.frames));
         }
     }

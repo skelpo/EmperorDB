@@ -24,7 +24,7 @@
     "test/transactions.ts",
     "test/tables.ts",
     "test/shared.ts",
-    "test/errors.ts", "test/catalog.ts",
+    "test/errors.ts", "test/catalog.ts", "test/steps.ts",
     "test/sync.sim.ts",
     "out",
     "node_modules",

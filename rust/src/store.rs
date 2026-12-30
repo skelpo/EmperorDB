@@ -1,5 +1,5 @@
 //! Changes that last, as src/store.ts.
-use crate::{bytes::*, disk::*, engine::*, journal::*, long::*, page::*, pool::*, record::*, tree::*, undo::*};
+use crate::{bytes::*, checkpoint::*, disk::*, engine::*, journal::*, long::*, page::*, pool::*, record::*, tree::*, undo::*};
 
 const PAGES: usize = 0;
 const JOURNAL: usize = 1;
@@ -71,12 +71,14 @@ pub unsafe fn open_store(folder: &str, frames: u32) -> Box<Engine> {
     if e.status == OK { e.status = apply_journal(&mut e) }
     if e.status == OK { e.status = read_meta(&mut e) }
     if e.status == OK { e.status = replay(&mut e) }
+    if e.status == OK && other_log_goes_on(&mut e) && begin_checkpoint(&mut e, false) == OK && finish_checkpoint(&mut e) == OK { e.status = replay(&mut e) }
     if e.status == OK { checkpoint(&mut e); }
     e
 }
 pub unsafe fn close_store(mut e: Box<Engine>) -> i32 {
     if e.inside { undo(&mut e); }
     let status = commit(&mut e);
+    if let Some(job) = e.syncing.take() { let _ = job.join(); }
     for fd in [e.pages_file, e.journal_file, e.log_file_0, e.log_file_1] { if fd >= 0 { disk_close(fd) } }
     status
 }
@@ -84,16 +86,21 @@ fn fail(e: &mut Engine, status: i32) -> i32 {
     e.status = status;
     status
 }
-fn log_of(e: &Engine, generation: u64) -> i32 { if generation & 1 == 0 { e.log_file_0 } else { e.log_file_1 } }
 fn memory_is_short(e: &Engine, vn: u32) -> bool {
     let pages = if vn <= MAX_INLINE { 0 } else { pages_of(vn) };
     e.dirty_count + e.old_count + pages + FRAMES_OF_ONE >= e.frames
 }
 unsafe fn prepare(e: &mut Engine, size: u32, vn: u32) -> i32 {
     if e.status != OK { return e.status }
-    if 2 * e.dirty_count >= e.frames || memory_is_short(e, vn) { return checkpoint(e) }
+    if e.phase != 0 {
+        if e.owed >= STEP { step_checkpoint(e); }
+        if e.phase != 0 && (e.dirty_count >= e.most_dirty || memory_is_short(e, vn)) { finish_checkpoint(e); }
+        if e.status != OK { return e.status }
+    }
+    if e.dirty_count >= e.most_dirty || memory_is_short(e, vn) { return checkpoint(e) }
     if e.group_end + size > GROUP { return commit(e) }
-    OK
+    if e.phase != 0 || e.dirty_count < e.many_dirty { return OK }
+    if e.group_end == 0 { begin_checkpoint(e, true) } else { commit(e) }
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn record(e: &mut Engine, t: u32, op: u8, time: u64, k: *const u8, kn: u32, v: *const u8, vn: u32) {
@@ -195,74 +202,30 @@ pub unsafe fn commit(e: &mut Engine) -> i32 {
     if e.group_end == 0 { return OK }
     let size = pad_group(e.group, e.group_end);
     if size > e.log_size - e.log_end { return checkpoint(e) }
-    let log = log_of(e, e.generation);
-    if !disk_write(log, e.group, 0, size, e.log_end as i64) || !disk_sync(log) { return fail(e, IO_ERROR) }
+    let generation = e.generation;
+    let log = log_of(e, generation);
+    if !disk_write(log, e.group, 0, size, e.log_end as i64) { return fail(e, IO_ERROR) }
     e.log_end += size;
     e.group_end = 0;
+    let mut status = OK;
+    if e.phase == 0 {
+        if e.dirty_count >= e.many_dirty || 4 * e.log_end >= 3 * e.log_size { status = begin_checkpoint(e, true) }
+    } else {
+        owe_for_log(e, size);
+        if e.owed >= STEP { status = step_checkpoint(e) }
+    }
+    if status != OK { return status }
+    if !disk_sync(log) { return fail(e, IO_ERROR) }
+    if generation == e.generation { e.head_is_safe = true }
     e.durable = e.seq;
     OK
 }
 pub unsafe fn checkpoint(e: &mut Engine) -> i32 {
     if e.status != OK { return e.status }
     if e.inside { return BAD_ARGUMENT }
-    let (mem, tmp, dirty, table, list, b) = (e.mem, e.tmp, e.dirty, e.table, e.list, e.group);
-    let (count, generation) = (e.dirty_count + 1, e.generation + 1);
-    let (header, log) = (journal_header_size(count), log_of(e, generation));
-    write_log_header(b, generation, e.seq + 1);
-    if !disk_write(log, b, 0, BLOCK, 0) || !disk_sync(log) { return fail(e, IO_ERROR) }
-
-    write_meta(tmp, 0, e.seq, generation, e.pages, e.free_page);
-    for t in 0..TREES { set_tree(tmp, 0, t, *e.root(t), *e.height(t), *e.row_count(t)) }
-    seal_page(tmp, 0);
-    init_journal(list, count, e.seq);
-    set_entry(list, 0, 0, r32(tmp, 0));
-    copy(b, 0, tmp, 0, PAGE);
-    let (mut gathered, mut to, mut i) = (PAGE, header as i64, 1);
-    for p in 1..e.pages {
-        let frame = *table.add(p as usize);
-        if frame == 0 || *dirty.add(frame as usize) == 0 { continue }
-        let g = frame * PAGE;
-        seal_page(mem, g);
-        set_entry(list, i, p, r32(mem, g));
-        i += 1;
-        if gathered == GROUP {
-            if !disk_write(e.journal_file, b, 0, gathered, to) { return fail(e, IO_ERROR) }
-            to += gathered as i64;
-            gathered = 0;
-        }
-        copy(b, gathered, mem, g, PAGE);
-        gathered += PAGE;
-    }
-    seal_journal(list, count);
-    if !disk_write(e.journal_file, b, 0, gathered, to) || !disk_write(e.journal_file, list, 0, header, 0) || !disk_sync(e.journal_file) { return fail(e, IO_ERROR) }
-
-    copy(b, 0, tmp, 0, PAGE);
-    gathered = PAGE;
-    let mut first = 0;
-    for p in 1..e.pages {
-        let frame = *table.add(p as usize);
-        if frame == 0 || *dirty.add(frame as usize) == 0 { continue }
-        if gathered == GROUP || first + gathered / PAGE != p {
-            if !disk_write(e.pages_file, b, 0, gathered, first as i64 * P) { return fail(e, IO_ERROR) }
-            gathered = 0;
-            first = p;
-        }
-        copy(b, gathered, mem, frame * PAGE, PAGE);
-        gathered += PAGE;
-        *dirty.add(frame as usize) = 0;
-    }
-    if !disk_write(e.pages_file, b, 0, gathered, first as i64 * P) || !disk_sync(e.pages_file) { return fail(e, IO_ERROR) }
-    e.dirty_count = 0;
-    e.group_end = 0;
-    e.durable = e.seq;
-    e.checkpoints += 1;
-    start_log(e, generation);
-    OK
-}
-unsafe fn start_log(e: &mut Engine, generation: u64) {
-    e.generation = generation;
-    e.seed = generation_seed(generation);
-    e.log_end = BLOCK;
+    if e.phase != 0 && finish_checkpoint(e) != OK { return e.status }
+    if begin_checkpoint(e, true) != OK { return e.status }
+    finish_checkpoint(e)
 }
 unsafe fn apply_journal(e: &mut Engine) -> i32 {
     let b = e.group;
@@ -308,12 +271,20 @@ unsafe fn read_meta(e: &mut Engine) -> i32 {
     if capacity != e.capacity { grow_table(e, capacity) }
     OK
 }
+unsafe fn other_log_goes_on(e: &mut Engine) -> bool {
+    let (b, next) = (e.group, e.generation + 1);
+    let got = disk_read(log_of(e, next), b, 0, BLOCK, 0);
+    if got < 0 { e.status = IO_ERROR }
+    got == BLOCK as i32 && log_header_is_whole(b) && r64(b, 16) == next && r64(b, 24) == e.seq + 1
+}
 unsafe fn replay(e: &mut Engine) -> i32 {
     let (log, b) = (log_of(e, e.generation), e.group);
     let size = disk_size(log);
     if size < 0 { return IO_ERROR }
     e.log_size = size as u32;
-    if disk_read(log, b, 0, BLOCK, 0) != BLOCK as i32 || !log_header_is_whole(b) || r64(b, 16) != e.generation || r64(b, 24) != e.seq + 1 { return DAMAGED }
+    let head = disk_read(log, b, 0, BLOCK, 0);
+    if head < 0 { return IO_ERROR }
+    if head != BLOCK as i32 || !log_header_is_whole(b) || r64(b, 16) != e.generation || r64(b, 24) != e.seq + 1 { return DAMAGED }
     let (mut base, mut have, mut i, mut first) = (BLOCK, 0, 0, true);
     loop {
         if base + have < e.log_size && (i + RECORD_HEADER > have || i + claimed_length(b, i) > have) {

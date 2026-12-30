@@ -156,7 +156,7 @@ pub fn digest(mut e: Engine) -> u32 needs { std.Unsafe, C } {
         begin_operation(mut e)
         let g = fix(mut e, p)
         if g == 0 { return 0 }
-        crc = crc32c(crc, e.mem, g, g + PAGE)
+        crc = crc32c(crc, e.mem, g + 4, g + PAGE)
         p += 1
     }
     crc

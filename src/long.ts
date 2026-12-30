@@ -72,8 +72,8 @@ export function freeOld(e: Engine): i32 {
     beginOperation(e)
     const g = fix(e, old[2 * i + 1])
     if (g === 0) return e.status
-    w32(m, g + 24, e.freePage)
     touch(e, g)
+    w32(m, g + 24, e.freePage)
     e.freePage = old[2 * i]
   }
   e.oldCount = 0

@@ -53,6 +53,18 @@ Records of a group follow each other without gaps. A group starts at a block and
 ## `journal`
 Header: crc of the rest of the header (4), version 1 (4), `ENGJRNL\0`, page count (4), 0 (4), checkpoint sequence (8), then page number (4) and page crc (4) for each page, then zeros up to a multiple of 16,384. The pages follow in the same order.
 
+The first page is the meta page. The others have no fixed order.
+
+## Which file has what
+A checkpoint brings `pages` to the state after change `S`. It begins when all changes up to `S` are in the log of generation `g`, and until it has ended the next ones go to the log of generation `g + 1`, whose first sequence number is `S + 1`. It writes the journal, syncs it, writes the pages to their places and syncs `pages`. Before the header of the journal is written, the header of log `g + 1` is on the disk. Log `g` stays as it is until the checkpoint has ended, and only then can another one begin.
+
+An open therefore does this:
+
+1. If the journal is whole, with all of its pages, it writes these to their places and syncs `pages`.
+2. It reads the meta page and does the changes of the log it names again, up to the last whole group.
+3. If the other log has the next generation and begins with the next sequence number, a checkpoint was open. It makes that one again, from the state it has now, and then does the changes of the other log.
+4. It makes a checkpoint, so that nothing is ever written behind the leftovers of a crash.
+
 ## Rows
 The value of a row in the tree of a table. The fields have the order and the kinds that the version of the table says.
 

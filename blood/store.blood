@@ -93,6 +93,10 @@ pub fn open_store(folder: u64, frames: u32) -> Engine needs { std.Unsafe, C } {
         let status = replay(mut e)
         e.status = status
     }
+    if e.status == OK && other_log_goes_on(mut e) && begin_checkpoint(mut e, false) == OK && finish_checkpoint(mut e) == OK {
+        let status = replay(mut e)
+        e.status = status
+    }
     if e.status == OK {
         let _ = checkpoint(mut e)
     }
@@ -123,9 +127,19 @@ pub fn memory_is_short(e: Engine, vn: u32) -> bool {
 @overflow(wrap)
 pub fn prepare(mut e: Engine, size: u32, vn: u32) -> i32 needs { std.Unsafe, C } {
     if e.status != OK { return e.status }
-    if 2 * e.dirty_count >= e.frames || memory_is_short(e, vn) { return checkpoint(mut e) }
+    if e.phase != 0 {
+        if e.owed >= STEP_PAGES {
+            let _ = step_checkpoint(mut e)
+        }
+        if e.phase != 0 && (e.dirty_count >= e.most_dirty || memory_is_short(e, vn)) {
+            let _ = finish_checkpoint(mut e)
+        }
+        if e.status != OK { return e.status }
+    }
+    if e.dirty_count >= e.most_dirty || memory_is_short(e, vn) { return checkpoint(mut e) }
     if e.group_end + size > GROUP { return commit(mut e) }
-    OK
+    if e.phase != 0 || e.dirty_count < e.many_dirty { return OK }
+    if e.group_end == 0 { begin_checkpoint(mut e, true) } else { commit(mut e) }
 }
 @overflow(wrap)
 pub fn record(mut e: Engine, t: u32, op: u32, time: u64, k: u64, kn: u32, v: u64, vn: u32) needs { std.Unsafe, C } {
@@ -236,10 +250,21 @@ pub fn commit(mut e: Engine) -> i32 needs { std.Unsafe, C } {
     if e.group_end == 0 { return OK }
     let size = pad_group(e.group, e.group_end)
     if size > e.log_size - e.log_end { return checkpoint(mut e) }
-    let log = log_of(e, e.generation)
-    if !disk_write(log, e.group, 0, size, e.log_end.to_i64()) || !disk_sync(log) { return fail_with(mut e, IO_ERROR) }
+    let generation = e.generation
+    let log = log_of(e, generation)
+    if !disk_write(log, e.group, 0, size, e.log_end.to_i64()) { return fail_with(mut e, IO_ERROR) }
     e.log_end += size
     e.group_end = 0
+    let status: i32 = OK
+    if e.phase == 0 {
+        if e.dirty_count >= e.many_dirty || 4 * e.log_end >= 3 * e.log_size { status = begin_checkpoint(mut e, true) }
+    } else {
+        owe_for_log(mut e, size)
+        if e.owed >= STEP_PAGES { status = step_checkpoint(mut e) }
+    }
+    if status != OK { return status }
+    if !disk_sync(log) { return fail_with(mut e, IO_ERROR) }
+    if generation == e.generation { e.head_is_safe = true }
     e.durable = e.seq
     OK
 }
@@ -247,84 +272,9 @@ pub fn commit(mut e: Engine) -> i32 needs { std.Unsafe, C } {
 pub fn checkpoint(mut e: Engine) -> i32 needs { std.Unsafe, C } {
     if e.status != OK { return e.status }
     if e.inside { return BAD_ARGUMENT }
-    let mem = e.mem
-    let tmp = e.tmp
-    let dirty = e.dirty
-    let table = e.table
-    let list = e.list
-    let b = e.group
-    let count = e.dirty_count + 1
-    let generation = e.generation + 1
-    let header = journal_header_size(count)
-    let log = log_of(e, generation)
-    write_log_header(b, generation, e.seq + 1)
-    if !disk_write(log, b, 0, BLOCK, 0) || !disk_sync(log) { return fail_with(mut e, IO_ERROR) }
-
-    write_meta(tmp, 0, e.seq, generation, e.pages, e.free_page)
-    let t: u32 = 0
-    while t < TREES {
-        set_tree(tmp, 0, t, get32(e.roots, t), get32(e.heights, t), get64(e.rows, t))
-        t += 1
-    }
-    seal_page(tmp, 0)
-    init_journal(list, count, e.seq)
-    set_entry(list, 0, 0, r32(tmp, 0))
-    copy(b, 0, tmp, 0, PAGE)
-    let gathered = PAGE
-    let to = header.to_i64()
-    let i: u32 = 1
-    let p: u32 = 1
-    while p < e.pages {
-        let frame = get32(table, p)
-        if frame != 0 && at(dirty, frame) != 0 {
-            let g = frame * PAGE
-            seal_page(mem, g)
-            set_entry(list, i, p, r32(mem, g))
-            i += 1
-            if gathered == GROUP {
-                if !disk_write(e.journal_file, b, 0, gathered, to) { return fail_with(mut e, IO_ERROR) }
-                to += gathered.to_i64()
-                gathered = 0
-            }
-            copy(b, gathered, mem, g, PAGE)
-            gathered += PAGE
-        }
-        p += 1
-    }
-    seal_journal(list, count)
-    if !disk_write(e.journal_file, b, 0, gathered, to) || !disk_write(e.journal_file, list, 0, header, 0) || !disk_sync(e.journal_file) { return fail_with(mut e, IO_ERROR) }
-
-    copy(b, 0, tmp, 0, PAGE)
-    gathered = PAGE
-    let first: u32 = 0
-    p = 1
-    while p < e.pages {
-        let frame = get32(table, p)
-        if frame != 0 && at(dirty, frame) != 0 {
-            if gathered == GROUP || first + gathered / PAGE != p {
-                if !disk_write(e.pages_file, b, 0, gathered, first.to_i64() * P) { return fail_with(mut e, IO_ERROR) }
-                gathered = 0
-                first = p
-            }
-            copy(b, gathered, mem, frame * PAGE, PAGE)
-            gathered += PAGE
-            put8(dirty, frame, 0)
-        }
-        p += 1
-    }
-    if !disk_write(e.pages_file, b, 0, gathered, first.to_i64() * P) || !disk_sync(e.pages_file) { return fail_with(mut e, IO_ERROR) }
-    e.dirty_count = 0
-    e.group_end = 0
-    e.durable = e.seq
-    e.checkpoints += 1
-    start_log(mut e, generation)
-    OK
-}
-@overflow(wrap)
-pub fn start_log(mut e: Engine, generation: u64) needs { std.Unsafe, C } {
-    e.generation = generation
-    e.seed = generation_seed(generation)
-    e.log_end = BLOCK
+    if e.phase != 0 && finish_checkpoint(mut e) != OK { return e.status }
+    if begin_checkpoint(mut e, true) != OK { return e.status }
+    finish_checkpoint(mut e)
 }
 @overflow(wrap)
 pub fn apply_journal(e: Engine) -> i32 needs { std.Unsafe, C } {
@@ -383,13 +333,23 @@ pub fn read_meta(mut e: Engine) -> i32 needs { std.Unsafe, C } {
     OK
 }
 @overflow(wrap)
+pub fn other_log_goes_on(mut e: Engine) -> bool needs { std.Unsafe, C } {
+    let b = e.group
+    let next = e.generation + 1
+    let got = disk_read(log_of(e, next), b, 0, BLOCK, 0)
+    if got < 0 { e.status = IO_ERROR }
+    got == BLOCK.to_i32() && log_header_is_whole(b) && r64(b, 16) == next && r64(b, 24) == e.seq + 1
+}
+@overflow(wrap)
 pub fn replay(mut e: Engine) -> i32 needs { std.Unsafe, C } {
     let log = log_of(e, e.generation)
     let b = e.group
     let size = disk_size(log)
     if size < 0 { return IO_ERROR }
     e.log_size = size.to_u32()
-    if disk_read(log, b, 0, BLOCK, 0) != BLOCK.to_i32() || !log_header_is_whole(b) || r64(b, 16) != e.generation || r64(b, 24) != e.seq + 1 { return DAMAGED }
+    let head = disk_read(log, b, 0, BLOCK, 0)
+    if head < 0 { return IO_ERROR }
+    if head != BLOCK.to_i32() || !log_header_is_whole(b) || r64(b, 16) != e.generation || r64(b, 24) != e.seq + 1 { return DAMAGED }
     let base = BLOCK
     let have: u32 = 0
     let i: u32 = 0

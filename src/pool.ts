@@ -1,10 +1,11 @@
 "use native"
 // Pages in memory. A page is found through `table`; the clock drops unchanged
-// pages when all frames are taken. Changed pages stay until a checkpoint.
+// pages when all frames are taken. Changed pages stay until a checkpoint has ended.
 import { alloc, free, u32, type u64 } from "@perryts/native"
 import { r32, r64, w32, w64 } from "./bytes.ts"
 import { loadPage } from "./file.ts"
 import { Engine, NO_PAGE, OK, TOO_SMALL } from "./engine.ts"
+import { keepFrozen } from "./checkpoint.ts"
 import { FREE, initPage, PAGE } from "./page.ts"
 
 /** Starts an operation: the pages it uses from here on stay in memory until the next one starts. */
@@ -72,12 +73,13 @@ function takeFrame(e: Engine): u32 {
 /** Before the first change of the page at `g` in an operation. */
 export function touch(e: Engine, g: u32): void {
   const dirty = e.dirty!, frame = g / PAGE >>> 0
+  if ((dirty[frame] & 1) === 0) {
+    if (dirty[frame] === 0) e.dirtyCount++
+    if (e.phase !== 0) keepFrozen(e, frame)
+    dirty[frame] = dirty[frame] | 1
+  }
   w64(e.mem!, g + 8, e.seq)
   see(e, e.seq)
-  if (dirty[frame] === 0) {
-    dirty[frame] = 1
-    e.dirtyCount++
-  }
 }
 
 /** Makes an empty page of a type, from the free list or at the end of the file. 0 after an error. */
@@ -97,16 +99,18 @@ export function newPage(e: Engine, type: u32): u32 {
     e.pages++
     g = frame * PAGE
   }
-  initPage(mem, g, number, type)
   touch(e, g)
+  initPage(mem, g, number, type)
+  w64(mem, g + 8, e.seq)
   return g
 }
 
 export function dropPage(e: Engine, g: u32): void {
   const mem = e.mem!, number = r32(mem, g + 4)
-  initPage(mem, g, number, FREE)
-  w32(mem, g + 24, e.freePage)
   touch(e, g)
+  initPage(mem, g, number, FREE)
+  w64(mem, g + 8, e.seq)
+  w32(mem, g + 24, e.freePage)
   e.freePage = number
 }
 

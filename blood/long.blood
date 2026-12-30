@@ -69,8 +69,8 @@ pub fn free_old(mut e: Engine) -> i32 needs { std.Unsafe, C } {
         begin_operation(mut e)
         let g = fix(mut e, get32(e.old, 2 * i + 1))
         if g == 0 { return e.status }
-        w32(e.mem, g + 24, e.free_page)
         touch(mut e, g)
+        w32(e.mem, g + 24, e.free_page)
         e.free_page = get32(e.old, 2 * i)
         i += 1
     }

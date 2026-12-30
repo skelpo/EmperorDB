@@ -5,7 +5,7 @@
 // each 512-byte sector of each write since then is kept or lost on its own, in any
 // order, and sometimes torn at any byte. Rarely a write that was under way ruins the whole 4 KB
 // blocks it touches. A new name lasts after a sync of the folder.
-import { alloc, type i32, type i64, u32, u8 } from "@perryts/native"
+import { alloc, free, type i32, type i64, u32, u8 } from "@perryts/native"
 
 const ROOM = 12 << 20 // bytes a file can have
 const HEAP = 48 << 20 // bytes of writes that no sync has covered
@@ -118,6 +118,13 @@ export function simFull(left: u32): void {
 }
 export function simRoom(): void { disk!.full = false }
 export function simCalls(): u32 { return disk!.calls }
+let bytes: u32 = 0
+/** How many bytes were written since the last call of this. */
+export function simBytes(): u32 {
+  const n = bytes
+  bytes = 0
+  return n
+}
 /** For tests of damage: changes one byte of a file for good. */
 export function simDamage(file: u32, at: u32, mask: u32): void {
   const f = theFile(file)
@@ -256,6 +263,7 @@ export function diskRead(fd: i32, b: Uint8Array, from: u32, n: u32, at: i64): i3
 }
 export function diskWrite(fd: i32, b: Uint8Array, from: u32, n: u32, at: i64): boolean {
   const how = called(), d = disk!, start: u32 = Number(at)
+  bytes += n
   if (how === 2 && d.calls !== d.cutAt) return false
   // A write that fails, or that the power cut meets, may have done any part of its work.
   const f = theFile(fd & 7)
@@ -302,6 +310,22 @@ export function diskSync(fd: i32): boolean {
     d.heapEnd = 0
   }
   return how === 0
+}
+/** As in disk.ts. What it covers is safe only at its end. */
+export class SyncJob { fd: i32 = -1 }
+let slow = false
+/** Whether a sync that was started often says that it is not done yet. */
+export function simSyncIsSlow(is: boolean): void { slow = is }
+export function diskSyncStart(fd: i32): SyncJob {
+  const job = new SyncJob()
+  job.fd = fd
+  return job
+}
+export function diskSyncIsDone(job: SyncJob): boolean { return !slow || random(3) === 0 }
+export function diskSyncEnd(job: SyncJob): boolean {
+  const ok = diskSync(job.fd)
+  free(job)
+  return ok
 }
 export function diskSyncFolder(path: Uint8Array): boolean {
   if (called() !== 0) return false

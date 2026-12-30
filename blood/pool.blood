@@ -72,11 +72,13 @@ pub fn take_frame(mut e: Engine) -> u32 needs { std.Unsafe, C } {
 @overflow(wrap)
 pub fn touch(mut e: Engine, g: u32) needs { std.Unsafe, C } {
     let frame = g / PAGE
-    w64(e.mem, g + 8, e.seq)
-    if at(e.dirty, frame) == 0 {
-        put8(e.dirty, frame, 1)
-        e.dirty_count += 1
+    let was = at(e.dirty, frame)
+    if (was & 1) == 0 {
+        if was == 0 { e.dirty_count += 1 }
+        if e.phase != 0 { keep_frozen(mut e, frame) }
+        put8(e.dirty, frame, at(e.dirty, frame) | 1)
     }
+    w64(e.mem, g + 8, e.seq)
 }
 @overflow(wrap)
 pub fn new_page(mut e: Engine, kind: u32) -> u32 needs { std.Unsafe, C } {
@@ -95,16 +97,18 @@ pub fn new_page(mut e: Engine, kind: u32) -> u32 needs { std.Unsafe, C } {
         e.pages += 1
         g = frame * PAGE
     }
-    init_page(e.mem, g, number, kind)
     touch(mut e, g)
+    init_page(e.mem, g, number, kind)
+    w64(e.mem, g + 8, e.seq)
     g
 }
 @overflow(wrap)
 pub fn drop_page(mut e: Engine, g: u32) needs { std.Unsafe, C } {
     let number = r32(e.mem, g + 4)
-    init_page(e.mem, g, number, FREE)
-    w32(e.mem, g + 24, e.free_page)
     touch(mut e, g)
+    init_page(e.mem, g, number, FREE)
+    w64(e.mem, g + 8, e.seq)
+    w32(e.mem, g + 24, e.free_page)
     e.free_page = number
 }
 @overflow(wrap)

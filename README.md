@@ -7,6 +7,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
 - The database knows its tables (`src/catalog.ts`): `openTable` compares what the program says with what is there. New fields at the end that may be null are there at once, without touching a row; new indexes are built by `tidyTable` in steps between other work, and go on after a crash where they were. Anything else is refused with `OTHER_TABLE`, and nothing changes.
 - `Shared` (`src/shared.ts`) lets the requests of a server share syncs, and the server goes on while the disk works. Each request has its `request()`: it uses the engine through `run`, and answers after `saved()`, also if it only reads. That waits only if something the request has seen or changed is not on the disk yet.
 - A B+ tree of 16 KB pages, a log with group commit, and checkpoints through a journal. When `commit` returns OK, the changes survive a crash and a power failure.
+- A checkpoint goes on in small steps between the changes (`src/checkpoint.ts`), and its syncs run on a thread of their own, so no save has to wait for all of it.
 - One process at a time: a second open of the same database gives `IN_USE`. One thread for everything but the syncs of `Shared`. macOS and Linux.
 
 `FORMATS.md` describes the files. `rust/` and `blood/` have the same engine in Rust and in Blood. They are there to compare speed and files, not to be used.
@@ -23,6 +24,7 @@ A small storage engine in native TypeScript, compiled by [Perry](https://github.
     test/sim.sh out/sim && (cd out/sim && node test/transactions.ts) # several changes as one
     test/sim.sh out/sim && (cd out/sim && node test/tables.ts)       # rows with their indexes and long texts
     test/sim.sh out/sim && (cd out/sim && node test/catalog.ts)      # tables whose fields and indexes change
+    test/sim.sh out/sim && (cd out/sim && node test/steps.ts 1 6 9)  # checkpoints in steps: the power goes at every ninth call
     test/sim.sh out/sim && (cd out/sim && node test/shared.ts)       # requests that share a sync
     test/sim.sh out/sim && (cd out/sim && node test/errors.ts)       # failed reads, a full disk, a second open
     node test/plant.ts                                               # plants mistakes; the tests must catch each

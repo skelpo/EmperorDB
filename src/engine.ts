@@ -1,6 +1,7 @@
 "use native"
 // The state of one open database. All of it belongs to one thread.
-import { alloc, free, u32, type i32, u64, u8 } from "@perryts/native"
+import { alloc, free, u32, type i32, type i64, u64, u8 } from "@perryts/native"
+import { SyncJob } from "./disk.ts"
 import { journalHeaderSize } from "./journal.ts"
 import { LONG_CELL, PAGE, TREES } from "./page.ts"
 import { MAX_TRANSACTION } from "./record.ts"
@@ -34,11 +35,13 @@ export class Engine {
   table: Uint32Array | null = null // page number -> frame, 0 when it is not in memory
   owner: Uint32Array | null = null // frame -> page number
   stamp: Uint32Array | null = null // frame -> operation that last used it, 0 after the clock passed
-  dirty: Uint8Array | null = null // frame -> 1 when the page differs from the file
+  dirty: Uint8Array | null = null // frame -> 0 when the page is as in the file, else CHANGED_PAGE, FROZEN and SAVED, see checkpoint.ts
   frames: u32 = 0
   taken: u32 = 1 // frames in use, frame 0 included
   hand: u32 = 1
   dirtyCount: u32 = 0
+  mostDirty: u32 = 0 // with more, a transaction could have too little room: a checkpoint must end first
+  manyDirty: u32 = 0 // time to begin one, so that it can go on in steps
   operation: u32 = 1
   capacity: u32 = 0 // page numbers that `table` has room for
 
@@ -84,6 +87,24 @@ export class Engine {
   emptied: BigUint64Array | null = null // for each tree, the change that took its last row
   unsynced: boolean = false // a group is written, and the caller syncs its log
   checkpoints: u32 = 0
+  groupLog: u32 = 0 // which log the last written group is in
+
+  // The checkpoint that is open, see checkpoint.ts
+  phase: u32 = 0 // 0: none is
+  frozenSeq: u64 = 0n // it brings `pages` to the state after this change
+  frozenPages: u32 = 0 // how many pages the database had then
+  frozenCount: u32 = 0 // pages in the journal, the meta page is one
+  scan: u32 = 0 // the next page to look at
+  entry: u32 = 0 // the next one in the journal
+  gather: Uint8Array | null = null // pages on their way to a file
+  gathered: u32 = 0
+  journalAt: i64 = 0n // where `gather` goes
+  placed: u32 = 0 // pages of the journal that are in their places
+  owed: u32 = 0 // pages to be written before the next changes, so that it ends in time
+  headIsSafe: boolean = false // the header of the current log is on the disk
+  syncing: SyncJob | null = null
+  waits: boolean = false // a checkpoint waits for a sync that is under way: for tests, where each step must have its fixed place
+  savedEarly: u32 = 0 // pages that went to the journal because they were about to change
 }
 
 /** An empty engine without files. `frames` bounds its memory. */
@@ -95,6 +116,10 @@ export function newEngine(frames: u32): Engine {
   e.stamp = alloc(u32, frames + 1)
   e.dirty = alloc(u8, frames + 1)
   e.frames = frames + 1
+  // A transaction can change half of the pages in memory, or 64 MB, or a quarter if that is more.
+  const half: u32 = e.frames / 2 >>> 0, quarter: u32 = e.frames / 4 >>> 0, enough: u32 = quarter > 4096 ? quarter : 4096
+  e.mostDirty = e.frames - (half < enough ? half : enough)
+  e.manyDirty = 2 * e.mostDirty / 3 >>> 0
   e.capacity = 64
   e.table = alloc(u32, 64)
   e.roots = alloc(u32, TREES)
@@ -111,11 +136,13 @@ export function newEngine(frames: u32): Engine {
   e.old = alloc(u32, 2 * MOST_OLD)
   e.group = alloc(u8, GROUP)
   e.undo = alloc(u8, GROUP)
+  e.gather = alloc(u8, GROUP)
   e.list = alloc(u8, journalHeaderSize(frames + 1))
   return e
 }
 
 export function freeEngine(e: Engine): void {
+  if (e.gather !== null) free(e.gather)
   if (e.mem !== null) free(e.mem)
   if (e.tmp !== null) free(e.tmp)
   if (e.owner !== null) free(e.owner)

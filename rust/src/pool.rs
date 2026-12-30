@@ -1,5 +1,5 @@
 //! Pages in memory, as src/pool.ts.
-use crate::{bytes::*, engine::*, file::load_page, page::*};
+use crate::{bytes::*, checkpoint::keep_frozen, engine::*, file::load_page, page::*};
 
 pub unsafe fn begin_operation(e: &mut Engine) {
     e.operation = e.operation.wrapping_add(1);
@@ -58,11 +58,12 @@ unsafe fn take_frame(e: &mut Engine) -> u32 {
 }
 pub unsafe fn touch(e: &mut Engine, g: u32) {
     let d = e.dirty.add((g / PAGE) as usize);
-    w64(e.mem, g + 8, e.seq);
-    if *d == 0 {
-        *d = 1;
-        e.dirty_count += 1;
+    if *d & 1 == 0 {
+        if *d == 0 { e.dirty_count += 1 }
+        if e.phase != 0 { keep_frozen(e, g / PAGE) }
+        *d |= 1;
     }
+    w64(e.mem, g + 8, e.seq);
 }
 pub unsafe fn new_page(e: &mut Engine, kind: u8) -> u32 {
     let mut number = e.free_page;
@@ -80,15 +81,17 @@ pub unsafe fn new_page(e: &mut Engine, kind: u8) -> u32 {
         e.pages += 1;
         frame * PAGE
     };
-    init_page(e.mem, g, number, kind);
     touch(e, g);
+    init_page(e.mem, g, number, kind);
+    w64(e.mem, g + 8, e.seq);
     g
 }
 pub unsafe fn drop_page(e: &mut Engine, g: u32) {
     let number = r32(e.mem, g + 4);
-    init_page(e.mem, g, number, FREE);
-    w32(e.mem, g + 24, e.free_page);
     touch(e, g);
+    init_page(e.mem, g, number, FREE);
+    w64(e.mem, g + 8, e.seq);
+    w32(e.mem, g + 24, e.free_page);
     e.free_page = number;
 }
 pub unsafe fn grow_table(e: &mut Engine, capacity: u32) {

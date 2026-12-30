@@ -1,6 +1,7 @@
 //! The engine of ../src in Rust, function by function, for comparison only.
 #![allow(clippy::missing_safety_doc)]
 pub mod bytes;
+pub mod checkpoint;
 pub mod cursor;
 pub mod disk;
 pub mod engine;

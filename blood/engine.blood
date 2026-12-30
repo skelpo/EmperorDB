@@ -67,6 +67,28 @@ pub struct Engine {
     log_size: u32 = 0
     durable: u64 = 0
     checkpoints: u32 = 0
+    most_dirty: u32
+    many_dirty: u32
+
+    phase: u32 = 0
+    frozen_seq: u64 = 0
+    frozen_pages: u32 = 0
+    frozen_count: u32 = 0
+    scan: u32 = 0
+    entry: u32 = 0
+    gather: u64
+    gathered: u32 = 0
+    journal_at: i64 = 0
+    placed: u32 = 0
+    owed: u32 = 0
+    head_is_safe: bool = false
+}
+@overflow(wrap)
+pub fn most_dirty_of(all: u32) -> u32 {
+    let half = all / 2
+    let quarter = all / 4
+    let enough: u32 = if quarter > 4096 { quarter } else { 4096 }
+    all - (if half < enough { half } else { enough })
 }
 
 @overflow(wrap)
@@ -92,12 +114,15 @@ pub fn new_engine(frames: u32) -> Engine needs { std.Unsafe, C } {
         old: array(2 * (MAX_TRANSACTION / 8), 4)
         group: array(GROUP, 1)
         undo: array(GROUP, 1)
+        gather: array(GROUP, 1)
+        most_dirty: most_dirty_of(frames + 1)
+        many_dirty: 2 * most_dirty_of(frames + 1) / 3
         list: array(journal_header_size(frames + 1), 1)
     }
 }
 @overflow(wrap)
 pub fn free_engine(e: Engine) needs { std.Unsafe, C } {
-    for p in [e.mem, e.tmp, e.table, e.owner, e.stamp, e.dirty, e.roots, e.heights, e.rows, e.changes, e.path, e.slot, e.upper, e.lower, e.child, e.long, e.old, e.group, e.undo, e.list] {
+    for p in [e.mem, e.tmp, e.table, e.owner, e.stamp, e.dirty, e.roots, e.heights, e.rows, e.changes, e.path, e.slot, e.upper, e.lower, e.child, e.long, e.old, e.group, e.undo, e.gather, e.list] {
         C.free(p)
     }
 }
