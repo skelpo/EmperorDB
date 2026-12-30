@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #define MUST(x) do { int c_ = (x); if (c_) { fprintf(stderr, "line %d: %d\n", __LINE__, c_); exit(1); } } while (0)
 /* Guard Malloc only notices what is behind a multiple of 16 bytes, so every buffer ends at one: its first byte too many is outside. */
 static size_t pad(size_t n) { return (16 - n % 16) % 16 + (n ? 0 : 16); }
@@ -13,6 +14,15 @@ static char *exact(const char *s, size_t n) { char *p = room(n); memcpy(p, s, n)
 static unsigned x = 7; static unsigned rnd(unsigned n) { x = x * 1103515245 + 12345; return (x >> 8) % n; }
 int main(int c, char **v) {
   if (c == 3) { volatile char *p = room(strtoul(v[2], 0, 10)); p[strtoul(v[2], 0, 10)] = 1; done((char *)p, strtoul(v[2], 0, 10)); return 0; } /* must not get here */
+  if (c == 4) { /* a new database must not take all the memory it may have */
+    emperor_db *n = emperor_open(v[1], strlen(v[1]), 256, EMPEROR_CREATE); MUST(emperor_status(n)); struct rusage u; getrusage(RUSAGE_SELF, &u); MUST(emperor_close(n));
+#ifdef __APPLE__
+    double mb = u.ru_maxrss / 1e6;
+#else
+    double mb = u.ru_maxrss / 1e3;
+#endif
+    printf("a new database takes %.0f MB\n", mb); return mb > 40;
+  }
   emperor_db *db = emperor_open(v[1], strlen(v[1]), 32, EMPEROR_CREATE); MUST(emperor_status(db));
   const char *d = "id i64, slug text, body text null, raw bytes null, views i32 = 0, ok bool = true, big i64 null; unique slug; index views desc, slug; index big";
   char *dd = exact(d, strlen(d)); emperor_table *t = emperor_table_open(db, "t", 1, dd, strlen(d)); MUST(emperor_table_status(t)); done(dd, strlen(d));

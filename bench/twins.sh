@@ -15,7 +15,7 @@ wait $p; wait $q
 ts() { out/store "$@"; }; rs() { rust/target/release/store_tool "$@"; }
 tn() { out/nosync/store "$@"; }; rn() { out/nosync/rust/target/release/store_tool "$@"; }
 bl() { out/blood "$@"; }; bn() { out/nosync/tool "$@"; }
-rest() { sync; sleep "${REST:-15}"; } # a disk goes on working after a run that wrote much, and the next one would pay for it
+rest() { [ "${REST:-15}" = 0 ] && return; sync; sleep "${REST:-15}"; } # a disk goes on working after a run that wrote much, and the next one would pay for it; 0 for files in memory
 uptime
 for s in $who; do rest; mkdir "$D/$s"; $s fill "$D/$s" 1000000 4096 16384 | sed "s/^/$s /"; done
 for s in $who; do cmp "$D/ts/pages" "$D/$s/pages"; done; echo "same pages"

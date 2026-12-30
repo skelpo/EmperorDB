@@ -10,7 +10,7 @@ import { beginBackup, stepBackup } from "../src/backup.ts"
 import { Cursor, cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { Description, freeDescription, openDescribed, readDescription, takeParts } from "../src/describe.ts"
 import { diskClose, diskLock, diskMakeFolder, diskOpenForReading } from "../src/disk.ts"
-import { isUsed } from "../src/folder.ts"
+import { isUsed, openOld, PAGES } from "../src/folder.ts"
 import { Engine, BAD_ARGUMENT, CHANGED, EXISTS, IN_USE, IO_ERROR, MORE, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { readValue, valueSize } from "../src/long.ts"
 import { beginOperation, fix } from "../src/pool.ts"
@@ -110,6 +110,15 @@ export function emperor_open(folder: Uint8Array, memory_mb: u32, how: u32): empe
     db.status = BAD_ARGUMENT
     return db
   }
+  // Without a file of pages there is nothing to open, and the memory for them is not asked for twice: some systems fill what they
+  // give a second time with zeros, all of it.
+  const there = openOld(folder, PAGES, how === EMPEROR_ONLY_READ)
+  if (there < 0) {
+    if (how !== EMPEROR_CREATE) db.status = NOT_FOUND
+    else makeIn(db, folder, frames)
+    return db
+  }
+  diskClose(there)
   const e = how === EMPEROR_ONLY_READ ? openForReading(folder, frames) : openStore(folder, frames)
   if (e.status === OK || e.status === IN_USE || (e.pagesFile >= 0 && isUsed(folder))) {
     db.e = e
