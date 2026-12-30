@@ -2,9 +2,49 @@
 namespace twin
 
 pub const IN_PAGE: u32 = PAGE - PAGE_HEADER
+pub const EIGHTH: u32 = 2044
 
 @overflow(wrap)
-pub fn pages_of(vn: u32) -> u32 { (vn + IN_PAGE - 1) / IN_PAGE }
+pub fn eighths(vn: u32) -> u32 {
+    (vn % IN_PAGE + EIGHTH - 1) / EIGHTH
+}
+@overflow(wrap)
+pub fn pages_of(vn: u32) -> u32 {
+    let more: u32 = if eighths(vn) > 6 { 1 } else { 0 }
+    vn / IN_PAGE + more
+}
+@overflow(wrap)
+pub fn pieces_of(vn: u32) -> u32 {
+    let n = eighths(vn)
+    if n > 6 { 0 } else { n }
+}
+@overflow(wrap)
+pub fn long_cell(vn: u32) -> u32 {
+    let pieces = pieces_of(vn)
+    LONG_CELL + 4 * ((pieces & 1) + ((pieces >> 1) & 1) + (pieces >> 2))
+}
+@overflow(wrap)
+pub fn slots_of(kind: u32) -> u32 {
+    if kind == 0 { 255 } else if kind == 1 { 15 } else { 3 }
+}
+@overflow(wrap)
+pub fn room_of(kind: u32) -> u32 {
+    if kind == 0 { EIGHTH } else if kind == 1 { 2 * EIGHTH } else { 4 * EIGHTH }
+}
+@overflow(wrap)
+pub fn bit_of(kind: u32) -> u32 {
+    if kind == 0 { 1 } else if kind == 1 { 2 } else { 4 }
+}
+@overflow(wrap)
+pub fn slot_bit(slot: u32) -> u32 {
+    let bit: u32 = 1
+    let i: u32 = 0
+    while i < slot {
+        bit = bit * 2
+        i += 1
+    }
+    bit
+}
 @overflow(wrap)
 pub fn value_size(m: u64, c: u32) -> u32 needs { std.Unsafe, C } {
     let vn = r16(m, c + 2)
@@ -21,16 +61,116 @@ pub fn read_value(mut e: Engine, c: u32, out: u64) -> bool needs { std.Unsafe, C
     }
     let size = r32(m, v)
     let page = r32(m, v + 4)
+    let piece: u32 = if vn > LONG + LONG_CELL { r32(m, v + 12) } else { 0 }
+    let two: u32 = if vn > LONG + LONG_CELL + 4 { r32(m, v + 16) } else { 0 }
     let i: u32 = 0
-    while i < size {
+    let left = pages_of(size)
+    while left > 0 {
         begin_operation(mut e)
         let g = fix(mut e, page)
         if g == 0 { return false }
-        copy(out, i, m, g + PAGE_HEADER, if size - i < IN_PAGE { size - i } else { IN_PAGE })
+        let n: u32 = if size - i < IN_PAGE { size - i } else { IN_PAGE }
+        copy(out, i, m, g + PAGE_HEADER, n)
         page = r32(m, g + 24)
-        i += IN_PAGE
+        i += n
+        left -= 1
+    }
+    let k: u32 = 3
+    while k > 0 {
+        k -= 1
+        if (pieces_of(size) & bit_of(k)) != 0 {
+            begin_operation(mut e)
+            let g = fix(mut e, piece / 8)
+            if g == 0 { return false }
+            let room = room_of(k)
+            let n: u32 = if size - i < room { size - i } else { room }
+            copy(out, i, m, g + PAGE_HEADER + (piece & 7) * room, n)
+            i += n
+            piece = two
+        }
     }
     true
+}
+@overflow(wrap)
+pub fn put_into_list(mut e: Engine, g: u32, kind: u32) -> bool needs { std.Unsafe, C } {
+    let m = e.mem
+    let next = get32(e.with_room, kind)
+    let number = r32(m, g + 4)
+    if next != NO_PAGE {
+        let h = fix(mut e, next)
+        if h == 0 { return false }
+        touch(mut e, h)
+        w32(m, h + 28, number)
+    }
+    w32(m, g + 24, next)
+    w32(m, g + 28, NO_PAGE)
+    set32(e.with_room, kind, number)
+    true
+}
+@overflow(wrap)
+pub fn take_from_list(mut e: Engine, g: u32, kind: u32) -> bool needs { std.Unsafe, C } {
+    let m = e.mem
+    let next = r32(m, g + 24)
+    let before = r32(m, g + 28)
+    if next != NO_PAGE {
+        let h = fix(mut e, next)
+        if h == 0 { return false }
+        touch(mut e, h)
+        w32(m, h + 28, before)
+    }
+    if before == NO_PAGE {
+        set32(e.with_room, kind, next)
+    } else {
+        let h = fix(mut e, before)
+        if h == 0 { return false }
+        touch(mut e, h)
+        w32(m, h + 24, next)
+    }
+    w32(m, g + 24, NO_PAGE)
+    w32(m, g + 28, NO_PAGE)
+    true
+}
+@overflow(wrap)
+pub fn write_piece(mut e: Engine, kind: u32, v: u64, from: u32, n: u32) -> u32 needs { std.Unsafe, C } {
+    let m = e.mem
+    let first = get32(e.with_room, kind)
+    let g: u32 = 0
+    if first == NO_PAGE {
+        g = new_page(mut e, SHARED)
+        if g == 0 { return 0 }
+        put8(m, g + 19, kind)
+        if !put_into_list(mut e, g, kind) { return 0 }
+    } else {
+        g = fix(mut e, first)
+        if g == 0 { return 0 }
+        touch(mut e, g)
+    }
+    let used = at(m, g + 18)
+    let slot: u32 = 0
+    while (used & slot_bit(slot)) != 0 { slot += 1 }
+    used = used | slot_bit(slot)
+    put8(m, g + 18, used)
+    if used == slots_of(kind) && !take_from_list(mut e, g, kind) { return 0 }
+    copy(m, g + PAGE_HEADER + slot * room_of(kind), v, from, n)
+    r32(m, g + 4) * 8 + slot
+}
+@overflow(wrap)
+pub fn free_piece(mut e: Engine, piece: u32) -> bool needs { std.Unsafe, C } {
+    begin_operation(mut e)
+    let m = e.mem
+    let g = fix(mut e, piece / 8)
+    if g == 0 { return false }
+    touch(mut e, g)
+    let kind = at(m, g + 19)
+    let was = at(m, g + 18)
+    let left = was - slot_bit(piece & 7)
+    put8(m, g + 18, left)
+    if left == 0 {
+        if !take_from_list(mut e, g, kind) { return false }
+        drop_page(mut e, g)
+        return true
+    }
+    was != slots_of(kind) || put_into_list(mut e, g, kind)
 }
 @overflow(wrap)
 pub fn write_long(mut e: Engine, v: u64, vn: u32) -> bool needs { std.Unsafe, C } {
@@ -39,41 +179,80 @@ pub fn write_long(mut e: Engine, v: u64, vn: u32) -> bool needs { std.Unsafe, C 
     let last: u32 = 0
     let i: u32 = 0
     w32(long, 0, vn)
-    while i < vn {
+    w32(long, 4, NO_PAGE)
+    let left = pages_of(vn)
+    while left > 0 {
         let g = new_page(mut e, VALUE)
         if g == 0 { return false }
         let number = r32(m, g + 4)
+        let n: u32 = if vn - i < IN_PAGE { vn - i } else { IN_PAGE }
         if last == 0 { w32(long, 4, number) } else { w32(m, last + 24, number) }
-        copy(m, g + PAGE_HEADER, v, i, if vn - i < IN_PAGE { vn - i } else { IN_PAGE })
+        copy(m, g + PAGE_HEADER, v, i, n)
         last = g
-        i += IN_PAGE
+        i += n
+        left -= 1
     }
-    w32(long, 8, r32(m, last + 4))
+    w32(long, 8, if last == 0 { NO_PAGE } else { r32(m, last + 4) })
+    let to = LONG_CELL
+    let k: u32 = 3
+    while k > 0 {
+        k -= 1
+        if (pieces_of(vn) & bit_of(k)) != 0 {
+            let room = room_of(k)
+            let n: u32 = if vn - i < room { vn - i } else { room }
+            let piece = write_piece(mut e, k, v, i, n)
+            if piece == 0 { return false }
+            w32(long, to, piece)
+            to += 4
+            i += n
+        }
+    }
     true
 }
 @overflow(wrap)
 pub fn leave_old(mut e: Engine, c: u32) needs { std.Unsafe, C } {
     let m = e.mem
-    if r16(m, c + 2) >= LONG {
+    let vn = r16(m, c + 2)
+    if vn >= LONG {
         let v = c + 4 + r16(m, c)
-        let n = e.old_count
-        set32(e.old, 2 * n, r32(m, v + 4))
-        set32(e.old, 2 * n + 1, r32(m, v + 8))
-        e.old_count = n + 1
+        let n = 4 * e.old_count
+        let first = r32(m, v + 4)
+        set32(e.old, n, first)
+        set32(e.old, n + 1, r32(m, v + 8))
+        set32(e.old, n + 2, 0)
+        set32(e.old, n + 3, 0)
+        if first != NO_PAGE { e.old_pages += 1 }
+        if vn > LONG + LONG_CELL {
+            set32(e.old, n + 2, r32(m, v + 12))
+            e.old_pages += 3
+        }
+        if vn > LONG + LONG_CELL + 4 {
+            set32(e.old, n + 3, r32(m, v + 16))
+            e.old_pages += 3
+        }
+        e.old_count += 1
     }
 }
 @overflow(wrap)
 pub fn free_old(mut e: Engine) -> i32 needs { std.Unsafe, C } {
     let i: u32 = 0
-    while i < e.old_count {
-        begin_operation(mut e)
-        let g = fix(mut e, get32(e.old, 2 * i + 1))
-        if g == 0 { return e.status }
-        touch(mut e, g)
-        w32(e.mem, g + 24, e.free_page)
-        e.free_page = get32(e.old, 2 * i)
-        i += 1
+    while i < 4 * e.old_count {
+        let first = get32(e.old, i)
+        if first != NO_PAGE {
+            begin_operation(mut e)
+            let g = fix(mut e, get32(e.old, i + 1))
+            if g == 0 { return e.status }
+            touch(mut e, g)
+            w32(e.mem, g + 24, e.free_page)
+            e.free_page = first
+        }
+        let one = get32(e.old, i + 2)
+        let two = get32(e.old, i + 3)
+        if one != 0 && !free_piece(mut e, one) { return e.status }
+        if two != 0 && !free_piece(mut e, two) { return e.status }
+        i += 4
     }
     e.old_count = 0
+    e.old_pages = 0
     OK
 }

@@ -1,7 +1,7 @@
 // Several changes as one, on the simulated disk: fixed cases, then random ones against a model.
 import { BAD_ARGUMENT, CHANGED, DAMAGED, type Engine, IO_ERROR, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { begin, checkpoint, closeStore, commit, create, del, end, openStore, put, undo } from "../src/store.ts"
-import { copyCellOut, copyValueOut, pageCount, valueLength, durableSeq, lastSeq, rowCount, storeStatus, treeHeight } from "../src/access.ts"
+import { checkpointCount, copyCellOut, copyValueOut, pageCount, valueLength, durableSeq, lastSeq, rowCount, storeStatus, treeHeight } from "../src/access.ts"
 import { cursorStatus, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
 import { find } from "../src/tree.ts"
@@ -227,7 +227,7 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
   closeStore(e)
 }
 { // long values: every size around an end of a page, after a crash and from the pages
-  const sizes = [4096, 4097, 16352, 16353, 32704, 32705, 100000, 262144]
+  const sizes = [4096, 4097, 6132, 6133, 8177, 10221, 12264, 12265, 16352, 16353, 18397, 32704, 32705, 100000, 262144]
   const e = start(400, 1024 * BLOCK)
   sizes.forEach((n, i) => check(set(e, i, n, i + 1) === OK, "a value of " + n))
   check(set(e, 99, 262145, 1) === BAD_ARGUMENT, "one that is too long")
@@ -237,7 +237,7 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
   let f = openStore(folder, 400)
   check(storeStatus(f) === OK && right(f), "and after a crash")
   closeStore(f)
-  f = openStore(folder, 40)
+  f = openStore(folder, 56)
   check(storeStatus(f) === OK && right(f), "and from the pages, in little memory")
   const c = newCursor() // reading a long value in a scan does not disturb the scan
   let n = 0
@@ -256,7 +256,7 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
   }
   check(pageCount(e) <= pages + 17 && treeProblem(e) === 0, `${pageCount(e)} pages after 100 changes, ${pages} before`)
   set(e, 2, 262144, 5)
-  check(checkpoint(e) === OK && del(e, 0, keyOf(2), 3, 0n) === OK && checkpoint(e) === OK && simByte(1, 16) === 3, `deleting it writes ${simByte(1, 16)} pages: meta, leaf and one more`)
+  check(checkpoint(e) === OK && del(e, 0, keyOf(2), 3, 0n) === OK && checkpoint(e) === OK && simByte(1, 16) === 4, `deleting it writes ${simByte(1, 16)} pages: meta, leaf, its last page and the one with its rest`)
   closeStore(e)
 }
 { // taken back: long to long, long to short, short to long, twice in a row, deleted and new
@@ -283,10 +283,10 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
   closeStore(f)
 }
 { // the longest value in the least memory, again and again
-  const e = start(40, 1024 * BLOCK)
+  const e = start(56, 1024 * BLOCK)
   for (let i = 0; i < 60; i++) {
     set(e, 100 + i, 3000, 1)
-    check(set(e, i % 4, 262144, i) === OK, "the longest value in 40 frames: " + storeStatus(e))
+    check(set(e, i % 4, 262144, i) === OK, "the longest value in 56 frames: " + storeStatus(e))
   }
   begin(e, 0n)
   let s = OK
@@ -296,7 +296,7 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
 }
 { // 4,096 bytes are the most that a leaf takes
   const e = start()
-  check(set(e, 1, 4096, 1) === OK && pageCount(e) === 2 && set(e, 2, 4097, 1) === OK && pageCount(e) === 3, "a page of its own from 4,097 bytes on")
+  check(set(e, 1, 4096, 1) === OK && pageCount(e) === 2 && set(e, 2, 4097, 1) === OK && pageCount(e) === 4, "two pieces in shared pages from 4,097 bytes on")
   closeStore(e)
 }
 { // little memory, most of it with changed pages, and then a long value is read or written
@@ -309,7 +309,7 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
   let tight = 0
   for (let many = 0; many < 24; many++) {
     for (const reading of [true, false]) {
-      e = openStore(folder, 40) // no page is changed
+      e = openStore(folder, 56) // no page is changed
       check(begin(e, 0n) === OK, "begin")
       let s = OK
       for (let i = 0; i < many && s === OK; i++) s = set(e, i * 130 + 5, 4096, 2) // each splits another leaf
@@ -321,7 +321,7 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
       closeStore(e)
     }
   }
-  e = openStore(folder, 40)
+  e = openStore(folder, 56)
   check(tight > 5 && get(e, 5000) === 262144 * 256 + 5 && treeProblem(e) === 0, tight + " times too large")
   closeStore(e)
 }
@@ -341,7 +341,7 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
   closeStore(e)
   let tight = 0
   for (let many = 0; many < 24; many++) {
-    e = openStore(folder, 40)
+    e = openStore(folder, 56)
     begin(e, 0n)
     let s = OK
     for (let i = 0; i < many && s === OK; i++) s = set(e, i * 80, 3000, 2) // changes one page each
@@ -353,11 +353,47 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
   check(tight > 5, tight + " times too large")
 }
 { // many long values deleted in one transaction, more than memory could hold
-  const e = start(400, 1024 * BLOCK)
+  const e = start(700, 1024 * BLOCK)
   for (let i = 0; i < 100; i++) check(set(e, i, 100000, i) === OK, "100 of them")
   check(begin(e, 0n) === OK, "begin")
   for (let i = 0; i < 100; i++) check(del(e, 0, keyOf(i), 3, 0n) === OK, "delete " + i)
   check(end(e) === OK && Number(rowCount(e, 0)) === 0 && treeProblem(e) === 0, "all in one")
+  closeStore(e)
+}
+{ // little memory: many long values deleted in one transaction are too many, which is an answer; a few are fine, again and again
+  let e = start(400, 1024 * BLOCK)
+  for (let i = 0; i < 300; i++) check(set(e, i, i % 2 === 0 ? 12000 : 30000, i) === OK, "300 of them")
+  check(checkpoint(e) === OK, "a checkpoint")
+  closeStore(e)
+  e = openStore(folder, 100)
+  let refused = 0
+  for (let many = 5; many < 60; many += 3) {
+    check(checkpoint(e) === OK && begin(e, 0n) === OK, "begin")
+    let s = OK
+    for (let i = 0; i < many && s === OK; i++) s = del(e, 0, keyOf(i * 37 % 300), 3, 0n)
+    if (s === TOO_LARGE) refused++
+    const status = s === OK && many > 5 ? end(e) : undo(e)
+    check((s === OK || s === TOO_LARGE) && status === OK && storeStatus(e) === OK, `${many} deleted: ${s}, ${status}, ${storeStatus(e)}`)
+    if (s === OK) for (let i = 0; i < many; i++) set(e, i * 37 % 300, 12000, i)
+  }
+  check(refused > 5, `${refused} times too many`)
+  for (const back of [true, false]) for (let round = 0; round < 60; round++) {
+    check(begin(e, 0n) === OK && set(e, round, 9000 + round, 1) === OK && set(e, round + 1, 5000, 1) === OK && (back ? undo(e) : end(e)) === OK, `round ${round}, ${back ? "taken back" : "kept"}: ${storeStatus(e)}`)
+  }
+  const before = checkpointCount(e)
+  for (let i = 0; i < 40; i++) check(set(e, 200, 10, i) === OK, "small ones")
+  check(checkpointCount(e) - before <= 1 && treeProblem(e) === 0, `${checkpointCount(e) - before} checkpoints for nothing`)
+  closeStore(e)
+}
+{ // 4 MB of memory are enough for a transaction that replaces eight long texts, whatever came before it
+  const e = start(256, 256 * BLOCK)
+  for (let i = 0; i < 400; i++) check(set(e, i, 5000 + i * 131 % 11000, i) === OK, "400 of them")
+  for (let round = 0; round < 600; round++) {
+    let s = begin(e, 0n)
+    for (let i = 0; i < 8 && s === OK; i++) s = set(e, (round * 97 + i * 53) % 400, 4097 + (round * 389 + i * 1777) % 12000, round)
+    check(s === OK && end(e) === OK && (round % 5 !== 0 || commit(e) === OK), `round ${round}: ${s}, ${storeStatus(e)}`)
+  }
+  check(treeProblem(e) === 0, "tree problem")
   closeStore(e)
 }
 { // random ones against a model, no disk between

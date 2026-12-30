@@ -37,6 +37,11 @@ pub fn begin_checkpoint(mut e: Engine, new_log: bool) -> i32 needs { std.Unsafe,
         set_tree(b, 0, t, get32(e.roots, t), get32(e.heights, t), get64(e.rows, t))
         t += 1
     }
+    let kind: u32 = 0
+    while kind < 3 {
+        set_with_room(b, 0, kind, get32(e.with_room, kind))
+        kind += 1
+    }
     seal_page(b, 0)
     init_journal(e.list, count, e.seq)
     set_entry(e.list, 0, 0, r32(b, 0))

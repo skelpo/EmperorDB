@@ -17,6 +17,7 @@ fn pages() -> Vec<u8> {
         set_tree(b, 0, 0, 2, 2, 4);
         set_tree(b, 0, 7, 1, 1, (1 << 40) + 1);
         set_tree(b, 0, 999, 0xfffffffe, 3, 5);
+        for (kind, page) in [0, 77, 0xfffffffe].into_iter().enumerate() { set_with_room(b, 0, kind as u32, page) }
         init_page(b, PAGE, 1, LEAF);
         w64(b, PAGE + 8, 9);
         let rows: [(&[u8], &[u8]); 4] = [(b"a", b""), (b"ab", b"value"), (b"b\0c", &big()), (&long(), b"x")];

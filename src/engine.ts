@@ -20,8 +20,8 @@ export const OTHER_TABLE = 10 // the table in the database is not the one that t
 export const MORE = 11 // there is more to do
 
 // One operation changes up to 20 pages, and up to 17 more for a long value.
-export const LEAST_FRAMES = 40
-export const FRAMES_OF_ONE = 20
+export const LEAST_FRAMES = 56
+export const FRAMES_OF_ONE = 32 // pages that one change can change, without those that a long value has alone
 export const GROUP = 1 << 20 // most bytes of a group; also the buffer that pages are gathered in
 
 export const MAX_DEPTH = 16
@@ -52,14 +52,16 @@ export class Engine {
   changes: BigUint64Array | null = null // cursors compare it
   pages: u32 = 1
   freePage: u32 = NO_PAGE
+  withRoom: Uint32Array | null = null // the first shared page with a free slot, for pieces of an eighth, a quarter and half a page
   path: Uint32Array | null = null // page numbers from the root, of the last descent
   slot: Uint32Array | null = null // which child was taken in each
   upper: Uint8Array | null = null // key that a split sends to the parent
   lower: Uint8Array | null = null // the one before it
   child: Uint8Array | null = null // 4 bytes: the page number beside that key
-  long: Uint8Array | null = null // the 12 bytes in the cell of a long value
-  old: Uint32Array | null = null // first and last page of each long value that this record replaced or removed
+  long: Uint8Array | null = null // what the cell of a long value gets
+  old: Uint32Array | null = null // first and last page and two pieces of each long value that this record replaced or removed
   oldCount: u32 = 0
+  oldPages: u32 = 0 // at most so many pages change when they are freed
 
   // Log and files
   seq: u64 = 0n // of the last change
@@ -132,8 +134,9 @@ export function newEngine(frames: u32): Engine {
   e.upper = alloc(u8, 1024)
   e.lower = alloc(u8, 1024)
   e.child = alloc(u8, 4)
-  e.long = alloc(u8, LONG_CELL)
-  e.old = alloc(u32, 2 * MOST_OLD)
+  e.long = alloc(u8, LONG_CELL + 8)
+  e.old = alloc(u32, 4 * MOST_OLD)
+  e.withRoom = alloc(u32, 3)
   e.group = alloc(u8, GROUP)
   e.undo = alloc(u8, GROUP)
   e.gather = alloc(u8, GROUP)
@@ -161,6 +164,7 @@ export function freeEngine(e: Engine): void {
   if (e.child !== null) free(e.child)
   if (e.long !== null) free(e.long)
   if (e.old !== null) free(e.old)
+  if (e.withRoom !== null) free(e.withRoom)
   if (e.group !== null) free(e.group)
   if (e.undo !== null) free(e.undo)
   if (e.list !== null) free(e.list)

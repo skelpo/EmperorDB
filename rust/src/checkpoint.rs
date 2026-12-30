@@ -34,6 +34,7 @@ pub unsafe fn begin_checkpoint(e: &mut Engine, new_log: bool) -> i32 {
     }
     write_meta(b, 0, e.seq, generation, e.pages, e.free_page);
     for t in 0..TREES { set_tree(b, 0, t, *e.root(t), *e.height(t), *e.row_count(t)) }
+    for kind in 0..3 { set_with_room(b, 0, kind, e.with_room[kind as usize]) }
     seal_page(b, 0);
     init_journal(e.list, count, e.seq);
     set_entry(e.list, 0, 0, r32(b, 0));

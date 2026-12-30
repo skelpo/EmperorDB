@@ -29,7 +29,8 @@ function makeKey(kind: number): number {
   for (let i = 0; i < n; i++) key[i] = i < 2 ? random(256) : (i * 31) & 255
   return n
 }
-const LONG = [4096, 4097, 16352, 16353, 32704, 32705, 60000, 262144] // around the ends of a cell and of the pages of a long value
+// Around the ends of a cell, of the pages of a long value and of the pieces that its rest gets.
+const LONG = [4096, 4097, 6132, 6133, 8176, 8177, 10220, 10221, 12264, 12265, 16352, 16353, 18396, 18397, 32704, 32705, 60000, 262143, 262144]
 let longOnes = 0
 function makeValue(kind: number): number {
   const isLong = random(40) === 0
@@ -152,4 +153,34 @@ for (const [name, kn, vn, rows, least] of [["small rows", 8, 20, 40000, 95], ["r
   freeCursor(c)
   freeEngine(e)
 }
-console.log(`tree: ${seeds} seeds of ${steps} steps, at most ${most} pages, height ${highest}, ${longOnes} long values; keys in order: pages ${fullness.join(", ")}% full`)
+{ // Long values share pages: replaced again and again they need little more room than their bytes, and none when they are gone.
+  const e: Engine = newEngine(6000), sizes = new Map<number, number>()
+  rng = 77
+  let seq = 0n, bytes = 0
+  const put = (i: number, n: number): void => {
+    key[0] = i >>> 8; key[1] = i & 255
+    value.fill(i + n & 255, 0, n)
+    setSeq(e, ++seq)
+    if (insert(e, 5, key, 2, value, n) !== OK || freeOld(e) !== OK) fail(0, i, "insert of a long value")
+    bytes += n - (sizes.get(i) ?? 0)
+    sizes.set(i, n)
+  }
+  for (let i = 0; i < 1000; i++) put(i, 4097 + random(16000))
+  for (let i = 0; i < 6000; i++) put(random(1000), 4097 + random(16000))
+  const full = 100 * bytes / 16352 / (pageCount(e) - 1), problem = treeProblem(e)
+  if (problem !== 0 || full < 78) fail(0, 0, `long values: pages ${full.toFixed(1)}% full, tree problem ${problem}`)
+  fullness.push(full.toFixed(1))
+  for (const [i, n] of sizes) {
+    key[0] = i >>> 8; key[1] = i & 255
+    const at = find(e, 5, key, 2)
+    if (at === 0 || valueLength(e, at) !== n || !copyValueOut(e, at, long)) fail(0, i, "a long value is not readable")
+    for (let j = 0; j < n; j++) if (long[j] !== (i + n & 255)) fail(0, i, `byte ${j} of ${n}`)
+  }
+  const before = pageCount(e)
+  for (const i of sizes.keys()) { key[0] = i >>> 8; key[1] = i & 255; setSeq(e, ++seq); if (remove(e, 5, key, 2) !== OK || freeOld(e) !== OK) fail(0, i, "remove of a long value") }
+  if (treeProblem(e) !== 0) fail(0, 0, "tree problem after the last long value")
+  for (let i = 0; i < 40000; i++) { key[0] = i >>> 8; key[1] = i & 255; setSeq(e, ++seq); if (insert(e, 6, key, 2, value, 300) !== OK) fail(0, i, "insert") } // all pages can be used for rows
+  if (pageCount(e) > before) fail(0, 0, `${pageCount(e)} pages, there were ${before} before`)
+  freeEngine(e)
+}
+console.log(`tree: ${seeds} seeds of ${steps} steps, at most ${most} pages, height ${highest}, ${longOnes} long values; pages ${fullness.join(", ")}% full with keys in order and with long values`)

@@ -6,6 +6,7 @@ extern "C" {
     fn close(fd: c_int) -> c_int;
     fn pread(fd: c_int, b: *mut c_void, n: usize, at: i64) -> isize;
     fn pwrite(fd: c_int, b: *const c_void, n: usize, at: i64) -> isize;
+    fn ftruncate(fd: c_int, n: i64) -> c_int;
     fn lseek(fd: c_int, at: i64, from: c_int) -> i64;
     #[cfg(target_os = "macos")]
     fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
@@ -20,6 +21,7 @@ pub unsafe fn disk_create(path: *const u8) -> i32 {
     if fd < 0 || close(fd) != 0 { return -1 }
     disk_open(path)
 }
+pub unsafe fn disk_empty(fd: i32) -> bool { ftruncate(fd, 0) == 0 }
 pub unsafe fn disk_close(fd: i32) { close(fd); }
 pub unsafe fn disk_size(fd: i32) -> i64 { lseek(fd, 0, 2) }
 pub unsafe fn disk_read(fd: i32, b: *mut u8, from: u32, n: u32, at: i64) -> i32 {

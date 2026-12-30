@@ -1,4 +1,4 @@
-// plant.ts [name]: puts one mistake at a time into a copy of the sources; the named test must fail each time.
+// plant.ts [name] [file]: puts one mistake at a time into a copy of the sources; the named test must fail each time.
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { availableParallelism, tmpdir } from "node:os"
@@ -7,13 +7,13 @@ import { join, resolve } from "node:path"
 type Plant = [test: string, file: string, from: string, to: string]
 const plants: Plant[] = JSON.parse(readFileSync("test/plants.json", "utf8"))
 const root = mkdtempSync(join(tmpdir(), "plant-"))
-const chosen = plants.filter(p => !process.argv[2] || p[0] === process.argv[2])
+const chosen = plants.filter(p => !process.argv[2] || p[0] === process.argv[2]).filter(p => !process.argv[3] || p[1] === process.argv[3])
 // Without a mistake each test must pass, or its failures say nothing.
-const clean: Plant[] = [...new Set(chosen.map(p => p[0]))].map(test => [test, "src/page.ts", "const VERSION = 1", "const VERSION = 1 "])
+const clean: Plant[] = [...new Set(chosen.map(p => p[0]))].map(test => [test, "src/page.ts", "export const PAGE = 16384", "export const PAGE = 16384 "])
 const wanted = [...clean, ...chosen]
 let missed = 0, next = 0, endless = 0
 const limit = new Map<string, number>() // ten times what a test needs without a mistake
-const ARGS: Record<string, string[]> = { crash: ["1", "24"], tree: ["1", "12", "3000"], tables: ["1", "4"], catalog: ["1", "12"], steps: ["1", "6", "97"], "long-sim": ["d", "3", "15", "3000", "70", "512"] }
+const ARGS: Record<string, string[]> = { crash: ["1", "24"], tree: ["1", "12", "3000"], tables: ["1", "4"], catalog: ["1", "12"], steps: ["1", "6", "97"], "long-sim": ["d", "3", "15", "3000", "90", "512"] }
 
 function run(i: number): Promise<void> {
   const [test, file, from, to] = wanted[i], dir = join(root, String(i))

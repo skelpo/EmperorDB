@@ -1,7 +1,7 @@
 "use native"
 // The files of the system. The tests put disk.sim.ts in the place of this file.
 import { alloc, free, i32, type i64, join, type Thread, thread, type u32 } from "@perryts/native"
-import { close, creat, F_FULLFSYNC, fcntl, fdatasync, O_RDONLY, O_RDWR, open, pread, pwrite } from "@perryts/native/c"
+import { close, creat, F_FULLFSYNC, fcntl, fdatasync, ftruncate, O_RDONLY, O_RDWR, open, pread, pwrite } from "@perryts/native/c"
 
 declare const __platform__: number // of Perry: 0 is macOS, 4 is Linux
 declare function lseek(fd: i32, at: i64, from: i32): i64
@@ -22,6 +22,9 @@ export function diskCreate(path: Uint8Array): i32 {
   if (fd < 0 || close(fd) !== 0) return -1
   return diskOpen(path)
 }
+
+/** Leaves nothing in a file. */
+export function diskEmpty(fd: i32): boolean { return ftruncate(fd, 0n) === 0 }
 
 export function diskClose(fd: i32): void { close(fd) }
 

@@ -8,12 +8,14 @@ pub const LEAF: u32 = 2
 pub const INNER: u32 = 3
 pub const FREE: u32 = 4
 pub const VALUE: u32 = 5
+pub const SHARED: u32 = 6
 pub const LONG: u32 = 0x8000
 pub const LONG_CELL: u32 = 12
 pub const SIZE: u32 = 0x7fff
 pub const TREES: u32 = 1000
 pub const TREE_LIST: u32 = 64
-pub const PAGE_VERSION: u32 = 1
+pub const WITH_ROOM: u32 = 16064 // TREE_LIST + 16 * TREES
+pub const PAGE_VERSION: u32 = 2
 pub const PAGE_MAGIC: u64 = 0x5345474150474e45 // ENGPAGES
 
 @overflow(wrap)
@@ -65,6 +67,8 @@ pub fn set_tree(b: u64, g: u32, t: u32, root: u32, height: u32, rows: u64) needs
     w32(b, i + 4, height)
     w64(b, i + 8, rows)
 }
+@overflow(wrap)
+pub fn set_with_room(b: u64, g: u32, kind: u32, page: u32) needs { std.Unsafe, C } { w32(b, g + WITH_ROOM + 4 * kind, page) }
 @overflow(wrap)
 pub fn meta_is_whole(b: u64, g: u32) -> bool needs { std.Unsafe, C } {
     page_is_whole(b, g, 0) && at(b, g + 16) == META && r64(b, g + 32) == PAGE_MAGIC

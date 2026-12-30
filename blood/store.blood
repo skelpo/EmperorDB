@@ -42,6 +42,16 @@ pub fn create_with(b: u64, folder: u64, log_size: u32) -> i32 needs { std.Unsafe
         disk_close(there)
         if used { return EXISTS }
     }
+    let before = LOG_0
+    while before <= LOG_1 {
+        let log = open_file(folder, before, false)
+        if log >= 0 {
+            let used = disk_read(log, b, 0, BLOCK, 0) == BLOCK.to_i32() && log_header_is_whole(b) && r64(b, 16) > 1
+            disk_close(log)
+            if used { return EXISTS }
+        }
+        before += 1
+    }
     fill(b, 0, 0, PAGE)
     let file = LOG_0
     while file <= LOG_1 {
@@ -98,6 +108,7 @@ pub fn open_store(folder: u64, frames: u32) -> Engine needs { std.Unsafe, C } {
         e.status = status
     }
     if e.status == OK {
+        e.generation += 2
         let _ = checkpoint(mut e)
     }
     e
@@ -108,6 +119,9 @@ pub fn close_store(mut e: Engine) -> i32 needs { std.Unsafe, C } {
         let _ = undo(mut e)
     }
     let status = commit(mut e)
+    if status == OK && e.phase == 0 {
+        let _ = disk_empty(e.journal_file)
+    }
     for fd in [e.pages_file, e.journal_file, e.log_file_0, e.log_file_1] {
         if fd >= 0 { disk_close(fd) }
     }
@@ -122,7 +136,7 @@ pub fn log_of(e: Engine, generation: u64) -> i32 { if (generation & 1) == 0 { e.
 @overflow(wrap)
 pub fn memory_is_short(e: Engine, vn: u32) -> bool {
     let pages: u32 = if vn <= MAX_INLINE { 0 } else { pages_of(vn) }
-    e.dirty_count + e.old_count + pages + FRAMES_OF_ONE >= e.frames
+    e.dirty_count + e.old_pages + pages + FRAMES_OF_ONE >= e.frames
 }
 @overflow(wrap)
 pub fn prepare(mut e: Engine, size: u32, vn: u32) -> i32 needs { std.Unsafe, C } {
@@ -325,6 +339,11 @@ pub fn read_meta(mut e: Engine) -> i32 needs { std.Unsafe, C } {
         set32(e.heights, t, r32(b, i + 4))
         set64(e.rows, t, r64(b, i + 8))
         t += 1
+    }
+    let kind: u32 = 0
+    while kind < 3 {
+        set32(e.with_room, kind, r32(b, WITH_ROOM + 4 * kind))
+        kind += 1
     }
     start_log(mut e, r64(b, 48))
     let capacity = e.capacity

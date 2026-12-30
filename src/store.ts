@@ -4,12 +4,12 @@
 // state of the last one, or the journal has it whole.
 import { alloc, free, type i32, type i64, type u32, type u64, u8 } from "@perryts/native"
 import { r16, r32, r64 } from "./bytes.ts"
-import { diskClose, diskCreate, diskLock, diskOpen, diskRead, diskSize, diskSync, diskSyncEnd, diskSyncFolder, diskWrite } from "./disk.ts"
+import { diskClose, diskCreate, diskEmpty, diskLock, diskOpen, diskRead, diskSize, diskSync, diskSyncEnd, diskSyncFolder, diskWrite } from "./disk.ts"
 import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP, IN_USE, IO_ERROR, LEAST_FRAMES, newEngine, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "./engine.ts"
 import { claimedCount, entryCrc, entryPage, journalHeaderIsWhole, journalHeaderSize } from "./journal.ts"
 import { beginCheckpoint, finishCheckpoint, logOf, oweForLog, startLog, STEP, stepCheckpoint } from "./checkpoint.ts"
 import { freeOld, pagesOf } from "./long.ts"
-import { metaIsWhole, PAGE, pageIsWhole, sealPage, TREE_LIST, TREES, writeMeta } from "./page.ts"
+import { metaIsWhole, PAGE, pageIsWhole, sealPage, TREE_LIST, TREES, WITH_ROOM, writeMeta } from "./page.ts"
 import { growTable } from "./pool.ts"
 import { addChange, BLOCK, CHANGE_HEADER, changeEnd, claimedLength, DELETE, finishRecord, FIRST_OF_GROUP, logHeaderIsWhole, MAX_INLINE, MAX_KEY, MAX_TRANSACTION, MAX_VALUE, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "./record.ts"
 import { insert, remove } from "./tree.ts"
@@ -61,6 +61,15 @@ export function create(folder: Uint8Array, logSize: u32): i32 {
     diskClose(journalThere)
     if (used) return EXISTS
   }
+  // A close empties the journal. If the meta page is damaged after that, a log still says that there was a database:
+  // `create` makes generation 1, and every open a higher one.
+  for (let file: u32 = LOG_0; file <= LOG_1; file++) {
+    const log = openFile(folder, file, false)
+    if (log < 0) continue
+    const opened = diskRead(log, b, 0, BLOCK, 0n) === BLOCK && logHeaderIsWhole(b) && r64(b, 16) > 1n
+    diskClose(log)
+    if (opened) return EXISTS
+  }
   b.fill(0, 0, PAGE)
   for (let file: u32 = LOG_0; file <= LOG_1; file++) {
     const fd = openFile(folder, file, true)
@@ -106,8 +115,12 @@ export function openStore(folder: Uint8Array, frames: u32): Engine {
   // `pages` has all of it.
   if (e.status === OK && otherLogGoesOn(e) && beginCheckpoint(e, false) === OK && finishCheckpoint(e) === OK) e.status = replay(e)
   // What a crash left after the last whole record must not be continued by new
-  // records, so writing starts in a new generation.
-  if (e.status === OK) checkpoint(e)
+  // records, so writing starts in a new generation. The other log may have records of the next one that never counted, because
+  // its header was lost: two generations are left out, so that none is used twice and the log is still the other one.
+  if (e.status === OK) {
+    e.generation = e.generation + 2n
+    checkpoint(e)
+  }
   return e
 }
 
@@ -116,6 +129,8 @@ export function closeStore(e: Engine): i32 {
   if (e.inside) undo(e)
   const status = commit(e)
   if (e.syncing !== null) diskSyncEnd(e.syncing!) // the next open ends the checkpoint
+  // `pages` has all that a finished checkpoint wrote to the journal. If this fails, the file only stays as large as it is.
+  if (status === OK && e.phase === 0) diskEmpty(e.journalFile)
   if (e.pagesFile >= 0) diskClose(e.pagesFile)
   if (e.journalFile >= 0) diskClose(e.journalFile)
   if (e.logFile0 >= 0) diskClose(e.logFile0)
@@ -137,7 +152,7 @@ function badChange(e: Engine): i32 {
 /** Whether a change with a value of `vn` bytes may need more pages than are left for it. */
 function memoryIsShort(e: Engine, vn: u32): boolean {
   const pages: u32 = vn <= MAX_INLINE ? 0 : pagesOf(vn)
-  return e.dirtyCount + e.oldCount + pages + FRAMES_OF_ONE >= e.frames
+  return e.dirtyCount + e.oldPages + pages + FRAMES_OF_ONE >= e.frames
 }
 
 function memoryIsFull(e: Engine): boolean { return e.dirtyCount >= e.mostDirty }
@@ -353,6 +368,7 @@ function readMeta(e: Engine): i32 {
     e.heights![t] = r32(b, at + 4)
     e.rows![t] = r64(b, at + 8)
   }
+  for (let kind: u32 = 0; kind < 3; kind++) e.withRoom![kind] = r32(b, WITH_ROOM + 4 * kind)
   startLog(e, r64(b, 48))
   let capacity = e.capacity
   while (capacity <= e.pages) capacity *= 2

@@ -41,7 +41,7 @@ part kill-catalog node test/kill.ts out/kill-catalog "$DATA/changes" $n $((n > 2
 part catalog-slow node test/kill.ts out/catalog-slow "$DATA/changes-slow" $n $((n > 200 ? 4 : 2)) & a+=($!)
 if [ "${1:-}" = long ]; then
   part long2 out/long "$DATA/long2" 2 60 100000 2000 32768 memory & a+=($!)
-  part crash3 sim crash 1000 420 & a+=($!); part crash4 sim crash 2000 420 & a+=($!); part tables2 sim tables 1000 600 & a+=($!); part catalog2 sim catalog 1000 600 & a+=($!); part steps4 sim steps 100 30 & a+=($!); part steps5 sim steps 200 30 & a+=($!)
+  part crash3 sim crash 1000 1200 & a+=($!); part crash4 sim crash 5000 1200 & a+=($!); part tables2 sim tables 1000 600 & a+=($!); part catalog2 sim catalog 1000 600 & a+=($!); part steps4 sim steps 100 30 & a+=($!); part steps5 sim steps 200 30 & a+=($!)
 fi
 all "${a[@]}"
 [ $bad = 0 ] && echo "ALL PASSED" || echo "SOMETHING FAILED"

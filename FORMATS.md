@@ -10,22 +10,26 @@ Page `n` starts at byte `n * 16384`.
 | 0-3 | crc of bytes 4 to 16,383 |
 | 4-7 | page number |
 | 8-15 | sequence number of the last change |
-| 16 | type: 1 meta, 2 leaf, 3 inner, 4 free, 5 part of a long value |
-| 17 | format version, 1 |
-| 18-19 | slot count |
+| 16 | type: 1 meta, 2 leaf, 3 inner, 4 free, 5 part of a long value, 6 shared by pieces of long values |
+| 17 | format version, 2 |
+| 18-19 | slot count; in a page of type 6 the mask of its slots in use (1) and their kind (1) |
 | 20-21 | start of the cell area, 16,384 when it is empty |
 | 22-23 | unused bytes inside the cell area |
-| 24-27 | next page of the free list or of the long value; 0 is the end of the list. In the last page of a value it has no meaning |
-| 28-31 | 0 |
+| 24-27 | next page of the free list or of the long value; 0 is the end of the list. In the last page of a value it has no meaning. In a page of type 6 the next page of its list |
+| 28-31 | 0; in a page of type 6 the page before it in its list |
 | 32- | slots of 2 bytes: where the cell starts in the page |
 
 A cell is key length (2), value length (2), key, value. Cells grow down from the end of the page. In an inner page a value is the number of the child (4), and the first key is empty.
 
-A value of 4,097 to 262,144 bytes is long: it has pages of its own. Its cell has 32,780 (0x8000 + 12) as value length, and as value the length (4), the first page (4) and the last page (4). Each page of type 5 has the next 16,352 bytes of the value from byte 32 on, the last one what is left; what comes after that has no meaning.
+A value of 4,097 to 262,144 bytes is long: it is not in the cell. It fills as many pages of its own as it can. Its rest is counted in eighths of a page, 2,044 bytes, rounded up. A rest of seven or eight eighths gets a page of its own too. A smaller one is cut into at most two pieces, the larger one first: half a page (kind 2), a quarter (kind 1), an eighth (kind 0), each at most once.
 
-When a long value goes, its last page gets the first free page as next page, and its first page becomes the first free page. So the free list has pages of type 4 and 5.
+The cell has 0x8000 + 12 + 4 for each piece as value length, and as value the length (4), the first and the last page of its own (4 each, 0 when it has none), then for each piece its page * 8 + its slot (4). Each page of type 5 has the next 16,352 bytes of the value from byte 32 on. A page of type 6 has 8, 4 or 2 slots from byte 32 on, all of the same kind. In both, what comes after the end of the value has no meaning, nor has a slot that is not in use.
 
-Page 0 is the meta page. From byte 32: `ENGPAGES`, checkpoint sequence (8), log generation (8), page count (4), first free page (4). From byte 64 the 1,000 trees, 16 bytes each: root (4), height (4), row count (8). A tree without rows has no page, and zeros here.
+The pages of type 6 with a slot that is free are in a list, one for each kind. The meta page has the first page of each. A page without a free slot is in none and has 0 as next page and as the one before; a page whose last slot becomes free goes to the free list. A new piece gets the first free slot of the first page in its list, and a page comes to the front when it gets into a list.
+
+When a long value goes, the last page of its own gets the first free page as next page, and its first page becomes the first free page. So the free list has pages of type 4 and 5.
+
+Page 0 is the meta page. From byte 32: `ENGPAGES`, checkpoint sequence (8), log generation (8), page count (4), first free page (4). From byte 64 the 1,000 trees, 16 bytes each: root (4), height (4), row count (8). A tree without rows has no page, and zeros here. From byte 16,064 the first page of type 6 with a free slot, for the kinds 0, 1 and 2 (4 each).
 
 ## `log-0`, `log-1`
 Generation `g` is in `log-(g % 2)`. Block 0: crc of bytes 4 to 4,095 (4), version 1 (4), `ENGLOG\0\0`, generation (8), first sequence number (8), zeros.
@@ -51,7 +55,7 @@ A change: tree (4), less than 1,000, operation 1 put or 2 delete (1), 0 (1), key
 Records of a group follow each other without gaps. A group starts at a block and is padded with zeros to the end of its last block.
 
 ## `journal`
-Header: crc of the rest of the header (4), version 1 (4), `ENGJRNL\0`, page count (4), 0 (4), checkpoint sequence (8), then page number (4) and page crc (4) for each page, then zeros up to a multiple of 16,384. The pages follow in the same order.
+Header: crc of the rest of the header (4), version 1 (4), `ENGJRNL\0`, page count (4), 0 (4), checkpoint sequence (8), then page number (4) and page crc (4) for each page, then zeros up to a multiple of 16,384. After a close the file may be empty: `pages` has everything. The pages follow in the same order.
 
 The first page is the meta page. The others have no fixed order.
 
@@ -63,7 +67,7 @@ An open therefore does this:
 1. If the journal is whole, with all of its pages, it writes these to their places and syncs `pages`.
 2. It reads the meta page and does the changes of the log it names again, up to the last whole group.
 3. If the other log has the next generation and begins with the next sequence number, a checkpoint was open. It makes that one again, from the state it has now, and then does the changes of the other log.
-4. It makes a checkpoint, so that nothing is ever written behind the leftovers of a crash.
+4. It makes a checkpoint, so that nothing is ever written behind the leftovers of a crash. Its generation is higher by three, not by one: the other log can have records of the next generation whose header was lost. They never counted, and must not be taken for new ones later.
 
 ## Rows
 The value of a row in the tree of a table. The fields have the order and the kinds that the version of the table says.

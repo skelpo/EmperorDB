@@ -10,12 +10,14 @@ export const LEAF = 2
 export const INNER = 3
 export const FREE = 4
 export const VALUE = 5 // a part of a long value
+export const SHARED = 6 // pieces of long values; long.ts
 export const LONG = 0x8000 // added to the value length of a cell when the value has pages of its own
-export const LONG_CELL = 12 // what the cell has then
+export const LONG_CELL = 12 // what the cell has then, and 4 for each piece
 export const SIZE = 0x7fff // the bytes of the value in the cell itself
 export const TREES = 1000 // as many as the meta page has room for
 export const TREE_LIST = 64 // where they start in it: root (4), height (4), rows (8) each
-const VERSION = 1
+export const WITH_ROOM = TREE_LIST + 16 * TREES // behind them: the first shared page with a free slot (4), for each of the three sizes
+const VERSION = 2
 const MAGIC = 0x5345474150474e45n // ENGPAGES
 
 /** Makes an empty page. All bytes that no field uses are 0. */
@@ -66,6 +68,8 @@ export function setTree(b: Uint8Array, g: u32, t: u32, root: u32, height: u32, r
   w32(b, at + 4, height)
   w64(b, at + 8, rows)
 }
+
+export function setWithRoom(b: Uint8Array, g: u32, kind: u32, page: u32): void { w32(b, g + WITH_ROOM + 4 * kind, page) }
 
 export function metaIsWhole(b: Uint8Array, g: u32): boolean {
   return pageIsWhole(b, g, 0) && b[g + 16] === META && r64(b, g + 32) === MAGIC

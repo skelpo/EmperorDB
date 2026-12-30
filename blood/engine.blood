@@ -10,8 +10,8 @@ pub const CHANGED: i32 = 5
 pub const TOO_SMALL: i32 = 6
 pub const EXISTS: i32 = 7
 pub const TOO_LARGE: i32 = 8
-pub const LEAST_FRAMES: u32 = 40
-pub const FRAMES_OF_ONE: u32 = 20
+pub const LEAST_FRAMES: u32 = 56
+pub const FRAMES_OF_ONE: u32 = 32
 pub const GROUP: u32 = 1048576
 pub const MAX_DEPTH: u32 = 16
 pub const NO_PAGE: u32 = 0
@@ -44,6 +44,8 @@ pub struct Engine {
     long: u64
     old: u64
     old_count: u32 = 0
+    old_pages: u32 = 0
+    with_room: u64
 
     seq: u64 = 0
     status: i32 = 0
@@ -110,8 +112,9 @@ pub fn new_engine(frames: u32) -> Engine needs { std.Unsafe, C } {
         upper: array(1024, 1)
         lower: array(1024, 1)
         child: array(4, 1)
-        long: array(LONG_CELL, 1)
-        old: array(2 * (MAX_TRANSACTION / 8), 4)
+        long: array(LONG_CELL + 8, 1)
+        with_room: array(3, 4)
+        old: array(4 * (MAX_TRANSACTION / 8), 4)
         group: array(GROUP, 1)
         undo: array(GROUP, 1)
         gather: array(GROUP, 1)
@@ -122,7 +125,7 @@ pub fn new_engine(frames: u32) -> Engine needs { std.Unsafe, C } {
 }
 @overflow(wrap)
 pub fn free_engine(e: Engine) needs { std.Unsafe, C } {
-    for p in [e.mem, e.tmp, e.table, e.owner, e.stamp, e.dirty, e.roots, e.heights, e.rows, e.changes, e.path, e.slot, e.upper, e.lower, e.child, e.long, e.old, e.group, e.undo, e.gather, e.list] {
+    for p in [e.mem, e.tmp, e.table, e.owner, e.stamp, e.dirty, e.roots, e.heights, e.rows, e.changes, e.path, e.slot, e.upper, e.lower, e.child, e.long, e.old, e.with_room, e.group, e.undo, e.gather, e.list] {
         C.free(p)
     }
 }

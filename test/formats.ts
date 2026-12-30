@@ -1,6 +1,6 @@
 // The formats against the files of golden.py, and every damaged byte noticed.
 import { readFileSync } from "node:fs"
-import { addCell, FREE, initPage, INNER, LEAF, metaIsWhole, PAGE, PAGE_HEADER, pageCrc, pageIsWhole, sealPage, setTree, TREES, writeMeta } from "../src/page.ts"
+import { addCell, FREE, initPage, INNER, LEAF, metaIsWhole, PAGE, PAGE_HEADER, pageCrc, pageIsWhole, sealPage, setTree, setWithRoom, TREES, writeMeta } from "../src/page.ts"
 import { addChange, BLOCK, DELETE, finishRecord, FIRST_OF_GROUP, generationSeed, logHeaderIsWhole, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "../src/record.ts"
 import { claimedCount, entryCrc, entryPage, initJournal, journalHeaderIsWhole, journalHeaderSize, sealJournal, setEntry } from "../src/journal.ts"
 import { newEngine } from "../src/engine.ts"
@@ -35,6 +35,7 @@ writeMeta(pages, 0, 12n, 5n, 4, 3)
 setTree(pages, 0, 0, 2, 2, 4n)
 setTree(pages, 0, 7, 1, 1, 2n ** 40n + 1n)
 setTree(pages, 0, 999, 0xfffffffe, 3, 5n)
+;[0, 77, 0xfffffffe].forEach((page, kind) => setWithRoom(pages, 0, kind, page))
 initPage(pages, PAGE, 1, LEAF)
 w64(pages, PAGE + 8, 9n)
 const rows: [Uint8Array, Uint8Array][] = [[bytes("a"), none], [bytes("ab"), bytes("value")], [bytes("b\0c"), big], [long, bytes("x")]]
@@ -60,10 +61,10 @@ for (let i = 0; i < PAGE; i += i < 64 ? 1 : 97) {
 }
 
 // A value with pages of its own.
-const engine = newEngine(40), longValue = new Uint8Array(20000), three = new Uint8Array(3 * PAGE)
+const engine = newEngine(60), longValue = new Uint8Array(20000), three = new Uint8Array(3 * PAGE)
 for (let i = 0; i < 20000; i++) longValue[i] = (i * 11) & 255
 setSeq(engine, 9n)
-check(insert(engine, 0, bytes("long"), 4, longValue, 20000) === 0 && pageCount(engine) === 4, "a long value takes two pages beside the leaf")
+check(insert(engine, 0, bytes("long"), 4, longValue, 20000) === 0 && pageCount(engine) === 4, "a long value takes a page and a piece of another beside the leaf")
 if (pageCount(engine) === 4) for (let p = 0; p < 3; p++) {
   copyPageOut(engine, p + 1, three.subarray(p * PAGE, (p + 1) * PAGE))
   sealPage(three, p * PAGE)

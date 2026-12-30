@@ -8,7 +8,7 @@ import { checkpointCount, checkpointIsOpen, copyValueOut, durableSeq, lastSeq, s
 import { find } from "../src/tree.ts"
 import { treeProblem } from "../src/check.ts"
 import { beginCheckpoint, finishCheckpoint } from "../src/checkpoint.ts"
-import { simByte, simBytes, simCalls, simCrash, simPlan, simReset, simSyncIsSlow } from "../src/disk.ts"
+import { simByte, simBytes, simCalls, simCrash, simPlan, simReset, simSize, simSyncIsSlow } from "../src/disk.ts"
 
 let checks = 0, failed = 0, place = "fixed", rng = 1
 function check(ok: boolean, what: string): void { checks++; if (!ok) { failed++; if (failed < 20) console.log(`FAILED ${place}: ${what}`) } }
@@ -128,6 +128,61 @@ function fixedCases(): void {
     check(checkpoint(e) === OK && durableSeq(e) === lastSeq(e) && simByte(1, 16) > 3 && checkpoint(e) === OK && simByte(1, 16) === 1, `${simByte(1, 16)} pages`)
     closeStore(e)
   }
+  { // The power goes before the second log is safe: its header is lost and its records are there. They must never count again,
+    // not after the next crash either: a new log must not have the same number. Found by crash.ts, seed 2028.
+    place = "leftovers of a log"
+    let lost = 0
+    for (let seed = 0; seed < 600 && failed === 0; seed++) {
+      simReset(seed + 1); create(folder, 4096 * 400)
+      let e = openStore(folder, 400)
+      const one = (k: number, fill: number): void => { value.fill(fill, 0, 3000); check(put(e, 1, keyOf(k), 8, value, 3000, 0n) === OK, "put") }
+      for (let k = 0; k < 20; k++) one(k, 1)
+      check(commit(e) === OK && beginCheckpoint(e, true) === OK, "begin")
+      for (let k = 100; k < 106; k++) one(k, 2)
+      simPlan(2, 0) // the group is written, its sync does not come
+      check(commit(e) !== OK, "a commit without power")
+      closeStore(e); simCrash(); simPlan(0, 0)
+      e = openStore(folder, 400)
+      const seq = Number(lastSeq(e))
+      check(storeStatus(e) === OK && seq >= 20, `status ${storeStatus(e)}, ${seq} of 20`)
+      if (seq === 20) lost++
+      const mine = seed % 2 // one change of this life is safe, or none
+      if (mine === 1) { one(200, 3); check(commit(e) === OK, "commit") }
+      closeStore(e); simCrash()
+      e = openStore(folder, 400)
+      check(storeStatus(e) === OK && Number(lastSeq(e)) === seq + mine, `seed ${seed}: status ${storeStatus(e)}, change ${lastSeq(e)}, there were ${seq + mine}`)
+      for (let k = 100; k < 106; k++) check((find(e, 1, keyOf(k), 8) !== 0) === (k < 100 + seq - 20), `seed ${seed}: key ${k} came back`)
+      closeStore(e)
+    }
+    check(lost > 20, `${lost} times all of them were lost`)
+  }
+  { // a close leaves no journal, unless a checkpoint is open or something has failed: then the next open needs it
+    place = "the journal after a close"
+    for (const how of ["closed", "open", "failed", "cut"]) for (let seed = 0; seed < 12 && failed === 0; seed++) {
+      simReset(seed + 1); create(folder, 4096 * 400)
+      let e = openStore(folder, 400)
+      for (let n = 1; n <= 200; n++) make(e, 5, n, 100)
+      check(commit(e) === OK && checkpoint(e) === OK && simSize(1) > 3 * 16384, "a journal")
+      for (let n = 201; n <= 260; n++) make(e, 5, n, 100)
+      check(commit(e) === OK, "commit")
+      if (how === "open") {
+        check(beginCheckpoint(e, true) === OK, "begin")
+        for (let i = 0; i < 40; i++) make(e, 5, 261 + i, 100)
+        commit(e)
+      }
+      if (how === "failed") { make(e, 5, 261, 100); simPlan(0, 1); check(commit(e) === IO_ERROR, "a commit that fails"); simPlan(0, 0) }
+      if (how === "cut") simPlan(1, 0)
+      const sure = Number(durableSeq(e))
+      closeStore(e)
+      check((simSize(1) === 0) === (how === "closed"), `${how}: ${simSize(1)} bytes`)
+      if (how === "cut" || seed % 3 !== 0) simCrash()
+      simPlan(0, 0)
+      e = openStore(folder, 400)
+      check(storeStatus(e) === OK && Number(lastSeq(e)) >= sure, `${how}: status ${storeStatus(e)}, ${lastSeq(e)} of ${sure}`)
+      if (failed === 0) compare(e, 5, 100)
+      closeStore(e)
+    }
+  }
   { // a crash while two logs are in use, and another in the middle of the open: the first log must stay until nobody needs it
     let twoLogs = 0
     for (let i = 0; i < 180 && failed === 0; i++) {
@@ -155,7 +210,7 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
   for (const how of ["cut", "fail", "fail and cut"]) for (let at = 1, last = 0; failed === 0; at += every) {
     place = `seed ${seed} ${how} ${at}`
     rng = Math.imul(seed, 0x9e3779b1) | 1
-    const small = seed % 3 === 0, frames = small ? 50 + random(40) : 60 + random(400), keys = small ? 1500 : 100 + random(1500), log = 4096 * (20 + random(300)), group = random(3) === 0 ? 300 : 1 + random(12), changes = 1500, full = random(2) === 0 ? 400 : 60
+    const small = seed % 3 === 0, frames = small ? 56 + random(40) : 60 + random(400), keys = small ? 1500 : 100 + random(1500), log = 4096 * (20 + random(300)), group = random(3) === 0 ? 300 : 1 + random(12), changes = 1500, full = random(2) === 0 ? 400 : 60
     simReset(seed * 1000 + at); simSyncIsSlow(random(2) === 0)
     check(create(folder, log) === OK, "create")
     let e = openStore(folder, frames), n = 0

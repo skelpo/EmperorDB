@@ -8,12 +8,14 @@ pub const LEAF: u8 = 2;
 pub const INNER: u8 = 3;
 pub const FREE: u8 = 4;
 pub const VALUE: u8 = 5;
+pub const SHARED: u8 = 6;
 pub const LONG: u32 = 0x8000;
 pub const LONG_CELL: u32 = 12;
 pub const SIZE: u32 = 0x7fff;
 pub const TREES: u32 = 1000;
 pub const TREE_LIST: u32 = 64;
-const VERSION: u8 = 1;
+pub const WITH_ROOM: u32 = TREE_LIST + 16 * TREES;
+const VERSION: u8 = 2;
 const MAGIC: u64 = 0x5345474150474e45; // ENGPAGES
 
 pub unsafe fn init_page(b: *mut u8, g: u32, number: u32, kind: u8) {
@@ -57,6 +59,7 @@ pub unsafe fn set_tree(b: *mut u8, g: u32, t: u32, root: u32, height: u32, rows:
     w32(b, i + 4, height);
     w64(b, i + 8, rows);
 }
+pub unsafe fn set_with_room(b: *mut u8, g: u32, kind: u32, page: u32) { w32(b, g + WITH_ROOM + 4 * kind, page) }
 pub unsafe fn meta_is_whole(b: *const u8, g: u32) -> bool {
     page_is_whole(b, g, 0) && at(b, g + 16) == META && r64(b, g + 32) == MAGIC
 }

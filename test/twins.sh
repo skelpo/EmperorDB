@@ -16,6 +16,6 @@ one() { # seed frames log-blocks
   run "$R" "$a" "$T" "$b" "$(($1 + 50))" "$2" "$3"; same "$a" "$b"
   rm -rf "$a" "$b"; echo "seed $1: same files, twice"
 }
-one 1 60 300 & p1=$!; one 2 200 40 & p2=$!; one 3 45 1000 & p3=$!; one 4 400 2000 & p4=$!
+one 1 60 300 & p1=$!; one 2 200 40 & p2=$!; one 3 58 1000 & p3=$!; one 4 400 2000 & p4=$!
 bad=0; for p in $p1 $p2 $p3 $p4; do wait $p || bad=1; done
 exit $bad

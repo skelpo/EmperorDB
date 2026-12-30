@@ -81,7 +81,7 @@ for (let seed = first; seed < first + seeds; seed++) {
   place = "seed " + seed
   simReset(seed)
   // Three sizes: all in memory, more than the memory, and many changed pages in one checkpoint.
-  const kind = seed % 3, frames = kind === 0 ? 40 + random(60) : kind === 1 ? 40 + random(8) : 200 + random(100)
+  const kind = seed % 3, frames = kind === 0 ? 56 + random(60) : kind === 1 ? 56 + random(8) : 200 + random(100)
   const logSize = 4096 * (2 + random(kind === 2 ? 600 : 40)), keys = kind === 0 ? 20 + random(400) : 500 + random(400), group = 1 + random(20)
   const large = kind === 0 ? 6 : 2
   // Making the database can be cut off too; then it is made again.

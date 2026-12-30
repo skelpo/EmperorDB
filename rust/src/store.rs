@@ -31,6 +31,13 @@ pub unsafe fn create(folder: &str, log_size: u32) -> i32 {
         disk_close(there);
         if used { return EXISTS }
     }
+    for file in LOG_0..=LOG_1 {
+        let log = open_file(folder, file, false);
+        if log < 0 { continue }
+        let used = disk_read(log, b, 0, BLOCK, 0) == BLOCK as i32 && log_header_is_whole(b) && r64(b, 16) > 1;
+        disk_close(log);
+        if used { return EXISTS }
+    }
     fill(b, 0, 0, PAGE);
     for file in LOG_0..=LOG_1 {
         let fd = open_file(folder, file, true);
@@ -72,13 +79,17 @@ pub unsafe fn open_store(folder: &str, frames: u32) -> Box<Engine> {
     if e.status == OK { e.status = read_meta(&mut e) }
     if e.status == OK { e.status = replay(&mut e) }
     if e.status == OK && other_log_goes_on(&mut e) && begin_checkpoint(&mut e, false) == OK && finish_checkpoint(&mut e) == OK { e.status = replay(&mut e) }
-    if e.status == OK { checkpoint(&mut e); }
+    if e.status == OK {
+        e.generation += 2;
+        checkpoint(&mut e);
+    }
     e
 }
 pub unsafe fn close_store(mut e: Box<Engine>) -> i32 {
     if e.inside { undo(&mut e); }
     let status = commit(&mut e);
     if let Some(job) = e.syncing.take() { let _ = job.join(); }
+    if status == OK && e.phase == 0 { disk_empty(e.journal_file); }
     for fd in [e.pages_file, e.journal_file, e.log_file_0, e.log_file_1] { if fd >= 0 { disk_close(fd) } }
     status
 }
@@ -88,7 +99,7 @@ fn fail(e: &mut Engine, status: i32) -> i32 {
 }
 fn memory_is_short(e: &Engine, vn: u32) -> bool {
     let pages = if vn <= MAX_INLINE { 0 } else { pages_of(vn) };
-    e.dirty_count + e.old_count + pages + FRAMES_OF_ONE >= e.frames
+    e.dirty_count + e.old_pages + pages + FRAMES_OF_ONE >= e.frames
 }
 unsafe fn prepare(e: &mut Engine, size: u32, vn: u32) -> i32 {
     if e.status != OK { return e.status }
@@ -265,6 +276,7 @@ unsafe fn read_meta(e: &mut Engine) -> i32 {
         *e.height(t) = r32(b, i + 4);
         *e.row_count(t) = r64(b, i + 8);
     }
+    for kind in 0..3 { e.with_room[kind as usize] = r32(b, WITH_ROOM + 4 * kind) }
     start_log(e, r64(b, 48));
     let mut capacity = e.capacity;
     while capacity <= e.pages { capacity *= 2 }

@@ -1,10 +1,10 @@
 "use native"
 // For tests: whether all pages in use make correct trees.
-import { alloc, free, u32, u8 } from "@perryts/native"
+import { alloc, free, type i32, u32, u8 } from "@perryts/native"
 import { r16, r32 } from "./bytes.ts"
 import { Engine, NO_PAGE } from "./engine.ts"
-import { pagesOf } from "./long.ts"
-import { FREE, INNER, LEAF, LONG, LONG_CELL, PAGE, PAGE_HEADER, SIZE, TREES, VALUE } from "./page.ts"
+import { allSlots, longCell, pagesOf, piecesOf } from "./long.ts"
+import { FREE, INNER, LEAF, LONG, PAGE, PAGE_HEADER, SHARED, SIZE, TREES, VALUE } from "./page.ts"
 import { MAX_INLINE, MAX_VALUE } from "./record.ts"
 import { beginOperation, fix } from "./pool.ts"
 import { cellAt, childPage, compare, find } from "./tree.ts"
@@ -13,17 +13,19 @@ import { isNull, isOutside, layoutOf, textLength, upgradeRow } from "./row.ts"
 import { COPY_ROOM, covers, entryId, indexKey, ROW_AT, rowId, Table, textKey } from "./table.ts"
 import { valueSize } from "./long.ts"
 
-class Found { rows: u32 = 0; pages: u32 = 0; problem: u32 = 0 }
+class Found { rows: u32 = 0; pages: u32 = 0; problem: u32 = 0; pieces: Uint8Array | null = null } // pieces: page -> its slots that were found
 
 /** The number of the first problem found, 0 for none:
  * 1 a page that cannot be read, 2 wrong type, 3 page reached twice, 4 keys out of order or outside of
  * the parent's range, 5 the space of a page is counted wrong, 6 cells that overlap, 7 wrong number of rows,
  * 8 a page in no tree and no list, 9 an inner page whose first key is not empty, 10 a sequence number
- * from the future, 11 a long value whose length, pages or last page are wrong. */
+ * from the future, 11 a long value whose length, pages or last page are wrong, 12 a shared page whose slots in use
+ * are not the pieces that were found, or which is in the wrong list or in none. */
 export function treeProblem(e: Engine): u32 {
   using seen = alloc(u8, e.pages)
   using none = alloc(u8, 1)
   const f = new Found()
+  f.pieces = alloc(u8, e.pages)
   for (let t: u32 = 0; t < TREES && f.problem === 0; t++) {
     f.rows = 0
     if (e.roots![t] !== NO_PAGE) visit(e, e.roots![t], 1, e.heights![t], none, 0, none, 0, seen, f)
@@ -43,15 +45,17 @@ export function treeProblem(e: Engine): u32 {
       p = r32(e.mem!, g + 24)
     }
   }
+  sharedPages(e, seen, f)
   if (f.problem === 0 && f.pages + 1 !== e.pages) f.problem = 8
   const problem = f.problem
+  free(f.pieces!)
   free(f)
   return problem
 }
 
 /** The pages of the long value whose 12 bytes are at `v` of a leaf. */
 function longValue(e: Engine, leaf: Uint8Array, v: u32, seen: Uint8Array, f: Found): void {
-  const size = r32(leaf, v), last = r32(leaf, v + 8)
+  const size = r32(leaf, v), last = r32(leaf, v + 8), pieces = piecesOf(size)
   let p = r32(leaf, v + 4)
   if (size <= MAX_INLINE || size > MAX_VALUE) { f.problem = 11; return }
   for (let left = pagesOf(size); left > 0; left--) {
@@ -63,6 +67,45 @@ function longValue(e: Engine, leaf: Uint8Array, v: u32, seen: Uint8Array, f: Fou
     if (g === 0) { f.problem = 1; return }
     if (e.mem![g + 16] !== VALUE || (left === 1 && p !== last)) { f.problem = 11; return }
     p = r32(e.mem!, g + 24)
+  }
+  if (pagesOf(size) === 0 && (r32(leaf, v + 4) !== NO_PAGE || last !== NO_PAGE)) { f.problem = 11; return }
+  let at = v + 12
+  for (let kind: i32 = 2; kind >= 0; kind--) {
+    if ((pieces >>> kind & 1) === 0) continue
+    const piece = r32(leaf, at), page: u32 = piece >>> 3, bit: u32 = 1 << (piece & 7), found = f.pieces!
+    at += 4
+    if (page === NO_PAGE || page >= e.pages || (seen[page] !== 0 && seen[page] !== 2) || (found[page] & bit) !== 0) { f.problem = 3; return }
+    if (seen[page] === 0) f.pages++
+    seen[page] = 2
+    found[page] = found[page] | bit
+    beginOperation(e)
+    const g = fix(e, page)
+    if (g === 0) { f.problem = 1; return }
+    if (e.mem![g + 16] !== SHARED || e.mem![g + 19] !== kind) { f.problem = 11; return }
+  }
+}
+/** After all values: each shared page has the slots in use that were found, and is in its list if it has room and only then. */
+function sharedPages(e: Engine, seen: Uint8Array, f: Found): void {
+  const m = e.mem!, found = f.pieces!
+  for (let kind: u32 = 0; kind < 3; kind++) {
+    let before: u32 = NO_PAGE
+    for (let p = e.withRoom![kind]; p !== NO_PAGE && f.problem === 0; ) {
+      if (p >= e.pages || seen[p] !== 2 || found[p] === allSlots(kind)) { f.problem = 12; return }
+      seen[p] = 3
+      beginOperation(e)
+      const g = fix(e, p)
+      if (g === 0) { f.problem = 1; return }
+      if (m[g + 19] !== kind || r32(m, g + 28) !== before) { f.problem = 12; return }
+      before = p
+      p = r32(m, g + 24)
+    }
+  }
+  for (let p: u32 = 1; p < e.pages && f.problem === 0; p++) {
+    if (seen[p] < 2) continue
+    beginOperation(e)
+    const g = fix(e, p)
+    if (g === 0) f.problem = 1
+    else if (m[g + 18] !== found[p] || (seen[p] === 2 && found[p] !== allSlots(m[g + 19]))) f.problem = 12
   }
 }
 
@@ -93,7 +136,7 @@ function visit(e: Engine, number: u32, level: u32, height: u32, low: Uint8Array,
     bytes += size
     const kn = r16(page, c)
     if (r16(page, c + 2) >= LONG) {
-      if (!leaf || r16(page, c + 2) !== LONG + LONG_CELL) { f.problem = 11; return }
+      if (!leaf || r16(page, c + 2) !== LONG + longCell(r32(page, c + 4 + kn))) { f.problem = 11; return }
       longValue(e, page, c + 4 + kn, seen, f)
       if (f.problem !== 0) return
     }

@@ -10,6 +10,8 @@ pub fn disk_create(path: u64) -> i32 needs { std.Unsafe, C } {
     disk_open(path)
 }
 @overflow(wrap)
+pub fn disk_empty(fd: i32) -> bool needs { std.Unsafe, C } { C.ftruncate(fd, 0) == 0 }
+@overflow(wrap)
 pub fn disk_close(fd: i32) needs { std.Unsafe, C } {
     let _ = C.close(fd)
 }

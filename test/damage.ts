@@ -29,6 +29,13 @@ function reopened(frames = 100): number {
   closeStore(e)
   return s
 }
+/** A close that cannot empty the journal, as if the program had ended without one. */
+function closeWithJournal(e: Engine): void {
+  check(commit(e) === OK, "commit")
+  simPlan(0, 1)
+  check(closeStore(e) === OK && simSize(JOURNAL) > PAGE, "there is a journal")
+  simPlan(0, 0)
+}
 function openAndClose(): void { check(reopened() === OK, "open again") }
 // The generation of the first open is 2, so its records are in log-0, file 2.
 const LOG = 2
@@ -71,16 +78,41 @@ const LOG = 2
 { // damaged pages
   const e = start(400, 50)
   check(checkpoint(e) === OK, "checkpoint")
-  closeStore(e)
-  check(simSize(JOURNAL) > PAGE, "there is a journal")
+  closeWithJournal(e)
   simDamage(PAGES, 40, 1)
-  check(reopened() === OK, "the journal repairs the meta page")
+  const again = openStore(folder, 100)
+  check(storeStatus(again) === OK, "the journal repairs the meta page")
+  closeWithJournal(again)
   simDamage(PAGES, 40, 1)
+  simDamage(2, 100, 1)
+  simDamage(3, 100, 1)
   check(create(folder, 256 * BLOCK) === EXISTS, "create where only the journal is whole")
+  simDamage(2, 100, 1)
+  simDamage(3, 100, 1)
   simDamage(JOURNAL, 20, 1)
   check(reopened() === DAMAGED, "a damaged meta page without a journal")
   simDamage(PAGES, 40, 1)
   check(reopened() === OK, "the same without the damage")
+}
+{ // after a close the journal is empty, and a log is what says that a database was here
+  for (const opens of [0, 1, 2]) {
+    closeStore(start(3, 1))
+    for (let i = 0; i < opens; i++) openAndClose() // the newest log is log-0 or log-1
+    check(simSize(JOURNAL) === 0, "no journal")
+    simDamage(PAGES, 40, 1)
+    check(reopened() === DAMAGED && create(folder, 256 * BLOCK) === EXISTS, "create where only a log is whole")
+    if (opens > 0) { // both logs were in use: each says it alone
+      for (const log of [2, 3]) {
+        simDamage(log, 100, 1)
+        check(create(folder, 256 * BLOCK) === EXISTS, "create where only the other log is whole")
+        simDamage(log, 100, 1)
+      }
+    }
+    simDamage(PAGES, 40, 1)
+    const e = openStore(folder, 100)
+    check(storeStatus(e) === OK && Number(rowCount(e, 0)) === 3, "nothing was destroyed")
+    closeStore(e)
+  }
 }
 { // each damage is noticed by the checksum itself, in bytes that nothing else looks at
   const e = start(400, 50)
@@ -89,7 +121,6 @@ const LOG = 2
   simDamage(3, 100, 1)
   check(reopened() === DAMAGED, "a damaged header of the log")
   simDamage(3, 100, 1)
-  simDamage(JOURNAL, 20, 1)
   simDamage(PAGES, 56, 1)
   check(reopened() === DAMAGED, "a damaged count of pages")
   simDamage(PAGES, 56, 1)
@@ -108,7 +139,6 @@ const LOG = 2
   check(put(e, 0, keyOf(1), 3, long, 40000, 0n) === OK && checkpoint(e) === OK, "a long value")
   closeStore(e)
   openAndClose()
-  simDamage(JOURNAL, 20, 1)
   simDamage(PAGES, 2 * PAGE + 5000, 1) // it was written first, so it has the pages 1 to 3
   const d = openStore(folder, 100), at = find(d, 0, keyOf(1), 3)
   check(at !== 0 && valueLength(d, at) === 40000, "its length is there")
@@ -131,21 +161,21 @@ const LOG = 2
 }
 { // too little memory for the log's changes is an answer, not a crash
   const e = start(0, 1, 400)
-  for (let i = 0; i < 240; i++) put(e, 0, keyOf(i * 77 % 240), 3, value, 4000 - (i & 7), 0n), i % 20 === 0 && commit(e) // not in order: that would fill the pages
+  for (let i = 0; i < 360; i++) put(e, 0, keyOf(i * 77 % 360), 3, value, 4000 - (i & 7), 0n), i % 20 === 0 && commit(e) // not in order: that would fill the pages
   closeStore(e)
-  check(reopened(40) === TOO_SMALL, "opened with 40 frames")
-  check(reopened(39) === BAD_ARGUMENT, "39 frames are too few for any use")
+  check(reopened(56) === TOO_SMALL, "opened with 56 frames")
+  check(reopened(55) === BAD_ARGUMENT, "55 frames are too few for any use")
   check(reopened(400) === OK, "and again with 400")
 }
 { // no page of an operation leaves memory before its end
-  closeStore(start(12000, 1000))
-  const e = openStore(folder, 40)
-  check(storeStatus(e) === OK && pageCount(e) > 45, "more pages than frames")
+  closeStore(start(30000, 1000))
+  const e = openStore(folder, 56)
+  check(storeStatus(e) === OK && pageCount(e) > 60, "more pages than frames")
   beginOperation(e)
   let all = true
-  for (let p = 1; p <= 40; p++) all = fix(e, p) !== 0 && all
-  check(all, "40 pages in 40 frames")
-  check(fix(e, 41) === 0 && storeStatus(e) === TOO_SMALL, "no room for number 41")
+  for (let p = 1; p <= 56; p++) all = fix(e, p) !== 0 && all
+  check(all, "56 pages in 56 frames")
+  check(fix(e, 57) === 0 && storeStatus(e) === TOO_SMALL, "no room for number 57")
   closeStore(e)
 }
 { // the order of the calls: a commit is one write and one sync

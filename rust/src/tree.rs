@@ -164,7 +164,7 @@ unsafe fn plant(e: &mut Engine, t: u32) -> bool {
 }
 pub unsafe fn insert(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8, vn: u32) -> i32 {
     if vn <= MAX_INLINE { return put_cell(e, t, k, kn, v, vn) }
-    if write_long(e, v, vn) { put_cell(e, t, k, kn, e.long, LONG + LONG_CELL) } else { e.status }
+    if write_long(e, v, vn) { put_cell(e, t, k, kn, e.long, LONG + long_cell(vn)) } else { e.status }
 }
 pub unsafe fn put_cell(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8, vn: u32) -> i32 {
     begin_operation(e);

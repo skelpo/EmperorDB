@@ -9,7 +9,7 @@ import { begin, checkpoint, create, end, openStore, undo } from "../src/store.ts
 import { addIndex, copyRow, copyText, entryId, findEntry, insertRow, newTable, startsWith, type Table, updateRow } from "../src/table.ts"
 import type { Column, Content, ContentType, Data, ListQuery, Loader, Menu, MenuItem, Relation, Revision, Role, Saved, Session, User } from "./data.ts"
 
-const LOG = 64 << 20
+const LOG = 32 << 20
 const encoder = new TextEncoder()
 // One request at a time runs between two waits, so all share these.
 const row = new Uint8Array(1_100_000), got = Buffer.alloc(4096), text = Buffer.alloc(262_144), spots = new Int32Array(3 * 20), key = new Uint8Array(2048)

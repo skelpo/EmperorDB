@@ -28,31 +28,31 @@ function has(e: Engine, n: number): boolean {
   }
   return true
 }
-const ROWS = 5000 // more pages than the memory has
+const ROWS = 7500 // more pages than the memory has
 function filled(): void {
   simReset(5)
   check(create(folder, 4096 * 64) === OK, "create")
-  const e = openStore(folder, 40)
+  const e = openStore(folder, 56)
   for (let i = 0; i < ROWS; i++) if (add(e, i) !== OK) check(false, "fill")
   check(closeStore(e) === OK, "close")
 }
 
 { // one database, one user
   filled()
-  const e = openStore(folder, 40), two = openStore(folder, 40)
+  const e = openStore(folder, 56), two = openStore(folder, 56)
   check(storeStatus(e) === OK && storeStatus(two) === IN_USE, `a second open gives ${storeStatus(two)}`)
   check(add(two, ROWS) === IN_USE && commit(two) === IN_USE, "and it can change nothing")
   check(create(folder, 4096 * 64) !== OK, "nor can it be made again")
   closeStore(two)
-  const three = openStore(folder, 40)
+  const three = openStore(folder, 56)
   check(storeStatus(three) === IN_USE, "the close of the second one frees nothing")
   closeStore(three)
   check(add(e, ROWS) === OK && commit(e) === OK && has(e, ROWS + 1), "the first one goes on")
   closeStore(e)
-  const four = openStore(folder, 40)
+  const four = openStore(folder, 56)
   check(storeStatus(four) === OK && has(four, ROWS + 1), "after its close another one can")
   simCrash()
-  const five = openStore(folder, 40)
+  const five = openStore(folder, 56)
   check(storeStatus(five) === OK && has(five, ROWS + 1), "and after a crash")
   closeStore(five)
 }
@@ -62,7 +62,7 @@ let readErrors = 0, openErrors = 0
   filled()
   for (let fail = 1; ; fail++) {
     simPlanReads(fail)
-    let e = openStore(folder, 40)
+    let e = openStore(folder, 56)
     if (storeStatus(e) !== OK) {
       openErrors++
       check(storeStatus(e) === IO_ERROR, `open with read ${fail} failing gives ${storeStatus(e)}`)
@@ -89,7 +89,7 @@ let readErrors = 0, openErrors = 0
     closeStore(e)
     simPlanReads(0)
     if (fail % 40 !== 0) continue
-    e = openStore(folder, 40)
+    e = openStore(folder, 56)
     check(storeStatus(e) === OK && has(e, ROWS), "nothing is lost by a failed read")
     closeStore(e)
   }

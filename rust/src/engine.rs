@@ -11,8 +11,8 @@ pub const CHANGED: i32 = 5;
 pub const TOO_SMALL: i32 = 6;
 pub const EXISTS: i32 = 7;
 pub const TOO_LARGE: i32 = 8;
-pub const LEAST_FRAMES: u32 = 40;
-pub const FRAMES_OF_ONE: u32 = 20;
+pub const LEAST_FRAMES: u32 = 56;
+pub const FRAMES_OF_ONE: u32 = 32;
 pub const GROUP: u32 = 1 << 20;
 pub const MAX_DEPTH: u32 = 16;
 pub const NO_PAGE: u32 = 0;
@@ -52,6 +52,8 @@ pub struct Engine {
     pub long: *mut u8,
     pub old: *mut u32,
     pub old_count: u32,
+    pub old_pages: u32,
+    pub with_room: [u32; 3],
 
     pub seq: u64,
     pub status: i32,
@@ -99,7 +101,7 @@ pub unsafe fn new_engine(frames: u32) -> Box<Engine> {
         dirty: array(frames + 1), frames: frames + 1, taken: 1, hand: 1, dirty_count: 0, most_dirty, many_dirty: 2 * most_dirty / 3, operation: 1, capacity: 64,
         roots: array(TREES), heights: array(TREES), rows: array(TREES), changes: array(TREES), pages: 1, free_page: NO_PAGE,
         path: array(MAX_DEPTH), slot: array(MAX_DEPTH), upper: array(1024), lower: array(1024), child: array(4),
-        long: array(LONG_CELL), old: array(2 * MOST_OLD), old_count: 0,
+        long: array(LONG_CELL + 8), old: array(4 * MOST_OLD), old_count: 0, old_pages: 0, with_room: [NO_PAGE; 3],
         seq: 0, status: OK, pages_file: -1, journal_file: -1, log_file_0: -1, log_file_1: -1, group: array(GROUP), group_end: 0,
         inside: false, refused: OK, time: 0, change_end: 0, saving: false, undo: array(GROUP), undo_end: 0,
         list: array(journal_header_size(frames + 1)), generation: 0, seed: 0, log_end: 0, log_size: 0, durable: 0, checkpoints: 0,
@@ -135,8 +137,8 @@ impl Drop for Engine {
             free_array(self.upper, 1024);
             free_array(self.lower, 1024);
             free_array(self.child, 4);
-            free_array(self.long, LONG_CELL);
-            free_array(self.old, 2 * MOST_OLD);
+            free_array(self.long, LONG_CELL + 8);
+            free_array(self.old, 4 * MOST_OLD);
             free_array(self.group, GROUP);
             free_array(self.undo, GROUP);
             free_array(self.gather, GROUP);

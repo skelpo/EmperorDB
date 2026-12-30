@@ -4,7 +4,7 @@
 import { type i32, type u32 } from "@perryts/native"
 import { be64, r16, r32, w16, w32 } from "./bytes.ts"
 import { Engine, NO_PAGE, NOT_FOUND, OK } from "./engine.ts"
-import { leaveOld, writeLong } from "./long.ts"
+import { leaveOld, longCell, writeLong } from "./long.ts"
 import { addCell, INNER, LEAF, LONG, LONG_CELL, PAGE, PAGE_HEADER, SIZE } from "./page.ts"
 import { beginOperation, dropPage, fix, fixed, newPage, touch, see } from "./pool.ts"
 import { MAX_INLINE } from "./record.ts"
@@ -208,7 +208,7 @@ function plant(e: Engine, t: u32): boolean {
 /** Puts a key, or replaces its value. The arguments are valid and `seq` is the number of this change. `freeOld` comes after it. */
 export function insert(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
   if (vn <= MAX_INLINE) return putCell(e, t, k, kn, v, vn)
-  return writeLong(e, v, vn) ? putCell(e, t, k, kn, e.long!, LONG + LONG_CELL) : e.status
+  return writeLong(e, v, vn) ? putCell(e, t, k, kn, e.long!, LONG + longCell(vn)) : e.status
 }
 
 /** The same with what the cell gets: a value, or with LONG in `vn` where it is. */

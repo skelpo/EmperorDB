@@ -8,7 +8,7 @@ import { r32 } from "./bytes.ts"
 import { diskRead, diskSync, diskSyncEnd, diskSyncIsDone, diskSyncStart, diskWrite } from "./disk.ts"
 import { type Engine, GROUP, IO_ERROR, OK } from "./engine.ts"
 import { entryPage, initJournal, journalHeaderSize, sealJournal, setEntry } from "./journal.ts"
-import { PAGE, sealPage, setTree, TREES, writeMeta } from "./page.ts"
+import { PAGE, sealPage, setTree, setWithRoom, TREES, writeMeta } from "./page.ts"
 import { BLOCK, generationSeed, writeLogHeader } from "./record.ts"
 
 // What `dirty` says of a page that is not as in `pages`
@@ -51,6 +51,7 @@ export function beginCheckpoint(e: Engine, newLog: boolean): i32 {
   }
   writeMeta(b, 0, e.seq, generation, e.pages, e.freePage)
   for (let t: u32 = 0; t < TREES; t++) setTree(b, 0, t, e.roots![t], e.heights![t], e.rows![t])
+  for (let kind: u32 = 0; kind < 3; kind++) setWithRoom(b, 0, kind, e.withRoom![kind])
   sealPage(b, 0)
   const count: u32 = e.dirtyCount + 1
   initJournal(e.list!, count, e.seq)

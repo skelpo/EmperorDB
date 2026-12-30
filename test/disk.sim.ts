@@ -238,6 +238,15 @@ export function diskCreate(path: Uint8Array): i32 {
   for (let w: u32 = 0; w < d.writes; w++) if (d.file![w] === i) d.file![w] = 4
   return newNumber(i)
 }
+/** Leaves nothing in a file. Whether that lasts is certain after a sync. */
+export function diskEmpty(fd: i32): boolean {
+  const i: u32 = fd & 7, f = theFile(i), d = disk!
+  if (called() !== 0) return false
+  f.emptied = true
+  f.size = 0
+  for (let w: u32 = 0; w < d.writes; w++) if (d.file![w] === i) d.file![w] = 4
+  return true
+}
 export function diskClose(fd: i32): void {
   const f = theFile(fd & 7)
   if (f.lock === fd) f.lock = 0

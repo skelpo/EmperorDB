@@ -8,7 +8,7 @@ import { find } from "../src/tree.ts"
 import { newCursor, next, seek, cursorStatus, freeCursor } from "../src/cursor.ts"
 import { checkpointCount, copyValueOut, lastSeq, pageCount, rowCount, setOperation, setSeq, storeStatus, valueLength } from "../src/access.ts"
 import { treeProblem } from "../src/check.ts"
-import { pagesOf } from "../src/long.ts"
+import { pagesOf, piecesOf } from "../src/long.ts"
 
 const path = process.argv[2], [seed, rounds, KEYS, frames, logSize] = process.argv.slice(3).map(Number)
 const folder = new Uint8Array(path.length)
@@ -58,7 +58,7 @@ must(checkpoint(e), "checkpoint")
 
 /** Key i has its value from change c now. */
 function set(i: number, c: number): void {
-  for (const [one, sign] of [[last[i], -1], [c, 1]]) if (one !== 0 && sizeOf(one) > 4096) long += sign * pagesOf(sizeOf(one))
+  for (const [one, sign] of [[last[i], -1], [c, 1]]) if (one !== 0 && sizeOf(one) > 4096) long += sign * (pagesOf(sizeOf(one)) + piecesOf(sizeOf(one)) / 8)
   last[i] = c
   if (long > mostLong) mostLong = long
 }
@@ -143,7 +143,7 @@ for (round = 1; round <= rounds; round++) {
   if (random(2) === 0) reopen()
   verify()
   pages.push(pageCount(e))
-  others.push(pageCount(e) - mostLong)
+  others.push(Math.round(pageCount(e) - mostLong))
   memory.push(Math.round(process.memoryUsage().rss / 1048576))
   // From the third cycle on nothing may grow any more, but for the pages that the long values once needed at the same time:
   // how many of these there are is chance. A transaction keeps the pages it frees until it has ended.

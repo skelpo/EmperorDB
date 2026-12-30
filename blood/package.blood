@@ -2,7 +2,7 @@
 Package {
     name: "twin"
     ffi: Ffi {
-        symbols: ["calloc", "free", "memmove", "memset", "memcmp", "open", "creat", "close", "pread", "pwrite", "lseek", "fcntl", "fdatasync", "clock_gettime", "twin_crc32c"]
+        symbols: ["calloc", "free", "memmove", "memset", "memcmp", "open", "creat", "close", "pread", "pwrite", "lseek", "ftruncate", "fcntl", "fdatasync", "clock_gettime", "twin_crc32c"]
         common: Link { c_sources: ["crc.c"], c_flags: ["-O3"] }
     }
 }

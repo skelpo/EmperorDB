@@ -215,7 +215,7 @@ pub fn insert(mut e: Engine, t: u32, k: u64, kn: u32, v: u64, vn: u32) -> i32 ne
     if vn <= MAX_INLINE { return put_cell(mut e, t, k, kn, v, vn) }
     if !write_long(mut e, v, vn) { return e.status }
     let long = e.long
-    put_cell(mut e, t, k, kn, long, LONG + LONG_CELL)
+    put_cell(mut e, t, k, kn, long, LONG + long_cell(vn))
 }
 @overflow(wrap)
 pub fn put_cell(mut e: Engine, t: u32, k: u64, kn: u32, v: u64, vn: u32) -> i32 needs { std.Unsafe, C } {
