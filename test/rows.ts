@@ -1,6 +1,6 @@
 // Rows against the file of golden.py and against random ones; keys: their bytes must sort as the values do.
 import { readFileSync } from "node:fs"
-import { BOOL, getBool, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newLayout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, readFields, rowEnd, startRow, TEXT, textLength, textStart } from "../src/row.ts"
+import { BOOL, getBool, getI32, getI64, I32, I64, isNull, isOutside, type Layout, newLayout, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, readFields, rowEnd, startRow, TEXT, textLength, textStart, upgradeRow } from "../src/row.ts"
 import { idAt, keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "../src/key.ts"
 import { compare } from "../src/tree.ts"
 
@@ -75,6 +75,35 @@ for (let round = 0; round < 400; round++) { // rows of any fields, at any place,
     }
   }
 }
+
+let grown = 0
+for (let round = 0; round < 1500; round++) { // a row of an older version with fewer fields becomes, byte for byte, the row that today's version writes
+  const count = 1 + random(random(5) === 0 ? 256 : 20), had = 1 + random(count), kinds = new Uint8Array(count)
+  for (let f = 0; f < count; f++) kinds[f] = 1 + random(4)
+  const from = newLayout(round, kinds.slice(0, had)), to = newLayout(round + 1, kinds)
+  const old = new Uint8Array(9000).fill(0xee), want = new Uint8Array(9000), u = newWriter(from, old), w = newWriter(to, want)
+  startRow(u, BigInt(round) << 33n); startRow(w, BigInt(round) << 33n)
+  for (let f = 0; f < count; f++) {
+    const kind = kinds[f], none = f >= had || random(4) === 0, v = i64(), t = randomText(random(8) === 0 ? 200 : 9), n = random(9000)
+    for (const x of f < had ? [u, w] : [w]) {
+      if (none) putNull(x, f)
+      else if (kind === BOOL) putBool(x, f, (v & 1n) === 1n)
+      else if (kind === I32) putI32(x, f, Number(BigInt.asIntN(32, v)))
+      else if (kind === I64) putI64(x, f, v)
+      else if (n % 6 === 0) putOutside(x, f, n)
+      else putText(x, f, t, t.length)
+    }
+  }
+  const r = random(300), n = rowEnd(u), m = new Uint8Array(r + n + 5).fill(0xdd), out = new Uint8Array(9000).fill(0xcc)
+  m.set(old.subarray(0, n), r)
+  const size = upgradeRow(from, to, m, r, n, out)
+  let i = 0
+  while (i < size && out[i] === want[i]) i++
+  check(size === rowEnd(w) && i === size, `round ${round}: ${had} of ${count} fields, ${size} bytes, not ${rowEnd(w)}, the first other one is ${i}`)
+  check(out[size] === 0xcc, `round ${round}: nothing is written behind the row`)
+  if (count > had) grown++
+}
+check(grown > 800, "too few rows got fields")
 
 // Keys. A field is a kind, whether it may be null, and whether it goes down.
 const order = (a: Value, b: Value): number => {

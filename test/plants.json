@@ -246,5 +246,11 @@
   ["errors", "src/file.ts", "if (got < 0) return IO_ERROR\n  return got === PAGE && pageIsWhole(e.mem!, g, number) ? OK : DAMAGED", "if (got < 0) return OK\n  return got === PAGE && pageIsWhole(e.mem!, g, number) ? OK : DAMAGED"],
   ["errors", "src/store.ts", "if (!diskWrite(logFile(e), e.group!, 0, size, BigInt(e.logEnd))) return fail(e, IO_ERROR)", "diskWrite(logFile(e), e.group!, 0, size, BigInt(e.logEnd))"],
   ["errors", "src/store.ts", "  if (!diskWrite(e.pagesFile, b, 0, gathered, BigInt(first) * 16384n) || !diskSync(e.pagesFile)) return fail(e, IO_ERROR)", "  diskWrite(e.pagesFile, b, 0, gathered, BigInt(first) * 16384n)\n  if (!diskSync(e.pagesFile)) return fail(e, IO_ERROR)"],
-  ["errors", "src/store.ts", "  if (!diskWrite(e.journalFile, b, 0, gathered, at) || ", "  diskWrite(e.journalFile, b, 0, gathered, at)\n  if ("]
+  ["errors", "src/store.ts", "  if (!diskWrite(e.journalFile, b, 0, gathered, at) || ", "  diskWrite(e.journalFile, b, 0, gathered, at)\n  if ("],
+  ["rows", "src/row.ts", "  w16(out, 0, to.version)\n", "  w16(out, 0, from.version)\n"],
+  ["rows", "src/row.ts", "  out.set(b.subarray(r + 4, r + 12), 4)\n", ""],
+  ["rows", "src/row.ts", "HEADER + ((from.count + 7) >>> 3)), HEADER)", "HEADER + (from.count >>> 3)), HEADER)"],
+  ["rows", "src/row.ts", "w32(out, at, r32(out, at) + more)", "w32(out, at, r32(out, at))"],
+  ["rows", "src/row.ts", "    out[i] = out[i] | (1 << (f & 7))\n    if (to.texts![f] === 1) w32(out, at, size)", "    if (to.texts![f] === 1) w32(out, at, size)"],
+  ["rows", "src/row.ts", "if (to.texts![f] === 1) w32(out, at, size)", "if (to.texts![f] === 1) w32(out, at, to.fixed)"]
 ]

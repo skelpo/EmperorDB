@@ -116,6 +116,32 @@ export function textLength(l: Layout, b: Uint8Array, r: u32, f: u32): u32 {
 }
 export function isOutside(l: Layout, b: Uint8Array, r: u32, f: u32): boolean { return r32(b, r + l.place![f]) >= OUTSIDE }
 
+/**
+ * Writes the row of an older version, `n` bytes at `r`, to `out` as today's version has it, and returns how many bytes that are.
+ * Today's version has the fields of the older one first; those behind them become null. The row can grow by 8 bytes for each
+ * of them and 1 for each eight.
+ */
+export function upgradeRow(from: Layout, to: Layout, b: Uint8Array, r: u32, n: u32, out: Uint8Array): u32 {
+  const more: u32 = to.fixed - from.fixed, size: u32 = n + more
+  out.fill(0, 0, to.fixed)
+  w16(out, 0, to.version)
+  out.set(b.subarray(r + 4, r + 12), 4)
+  out.set(b.subarray(r + HEADER, r + HEADER + ((from.count + 7) >>> 3)), HEADER)
+  out.set(b.subarray(r + from.place![0], r + from.fixed), to.place![0])
+  out.set(b.subarray(r + from.fixed, r + n), to.fixed)
+  for (let f: u32 = 0; f < to.count; f++) {
+    const at = to.place![f]
+    if (f < from.count) {
+      if (to.texts![f] === 1) w32(out, at, r32(out, at) + more) // the bit of a text outside stays
+      continue
+    }
+    const i: u32 = HEADER + (f >>> 3)
+    out[i] = out[i] | (1 << (f & 7))
+    if (to.texts![f] === 1) w32(out, at, size)
+  }
+  return size
+}
+
 /** All fields at once, three numbers for each: 0 for null, 1, or 2 for a text outside; then the low and the high half of the value,
  *  or where a text starts in `b` (0 for one outside) and how many bytes it has. */
 export function readFields(l: Layout, b: Uint8Array, r: u32, out: Int32Array): void {
