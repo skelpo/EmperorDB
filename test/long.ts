@@ -1,12 +1,14 @@
-// long.ts <folder> <seed> <rounds> <keys> <frames> <size of a log in KB>: long use in one run. The database fills up, shrinks almost to nothing and
+// long.ts <folder> <seed> <rounds> <keys> <frames> <size of a log in KB> [memory]: long use in one run. The database fills up, shrinks almost to nothing and
 // is half replaced, again and again, with long values, transactions, some taken back, and new opens. After each round everything
 // is compared with a record of what must be there. Neither the files nor the memory may grow from one such cycle to the next.
 // The numbers of changes and of operations pass 2^32 on the way.
+// `memory` checks the memory too, for the compiled program: that of Node also grows while nothing is kept.
 import { closeStore, begin, checkpoint, commit, create, del, end, openStore, put, undo } from "../src/store.ts"
 import { find } from "../src/tree.ts"
 import { newCursor, next, seek, cursorStatus, freeCursor } from "../src/cursor.ts"
 import { checkpointCount, copyValueOut, lastSeq, pageCount, rowCount, setOperation, setSeq, storeStatus, valueLength } from "../src/access.ts"
 import { treeProblem } from "../src/check.ts"
+import { pagesOf } from "../src/long.ts"
 
 const path = process.argv[2], [seed, rounds, KEYS, frames, logSize] = process.argv.slice(3).map(Number)
 const folder = new Uint8Array(path.length)
@@ -34,14 +36,19 @@ function keyOf(i: number): number {
   for (let b = 0; b < 4; b++) { k[b] = (h >>> (24 - 8 * b)) & 255; k[4 + b] = (i >>> (8 * b)) & 255 }
   return n
 }
+function sizeOf(c: number): number {
+  const r = mix(c ^ 0x5bd1e995)
+  return r % 50 === 0 ? 4097 + (r >>> 8) % (LONGEST - 4097) : r % 10 === 0 ? (r >>> 8) % 3000 : (r >>> 8) % 200
+}
 /** The value of change c. */
 function valueOf(c: number): number {
-  const r = mix(c ^ 0x5bd1e995), n = r % 50 === 0 ? 4097 + (r >>> 8) % (LONGEST - 4097) : r % 10 === 0 ? (r >>> 8) % 3000 : (r >>> 8) % 200
+  const n = sizeOf(c)
   for (let i = 0; i < n; i++) v[i] = (c + i * 3) & 255
   return n
 }
 
 const last = new Uint32Array(KEYS) // the change that key i has its value from, 0: it is not there
+let long = 0, mostLong = 0 // pages of long values now, and the most there have been
 let there = 0, change = 0, round = 0, undone = 0, opens = 0, checkpoints = 0
 must(create(folder, logSize * 1024), "create")
 let e = openStore(folder, frames)
@@ -49,6 +56,12 @@ must(storeStatus(e), "open")
 setSeq(e, 4294967296n - BigInt(KEYS)) // the numbers pass 2^32 in the first round
 must(checkpoint(e), "checkpoint")
 
+/** Key i has its value from change c now. */
+function set(i: number, c: number): void {
+  for (const [one, sign] of [[last[i], -1], [c, 1]]) if (one !== 0 && sizeOf(one) > 4096) long += sign * pagesOf(sizeOf(one))
+  last[i] = c
+  if (long > mostLong) mostLong = long
+}
 function reopen(): void {
   const seq = lastSeq(e)
   checkpoints += checkpointCount(e)
@@ -96,17 +109,17 @@ function step(goal: number, kept: number[] | null): void {
   const kn = keyOf(i)
   if (remove) {
     must(del(e, i % TREES, k, kn, 0n), "del")
-    last[i] = 0
+    set(i, 0)
     there--
   } else {
     const c = ++change
     must(put(e, i % TREES, k, kn, v, valueOf(c), 0n), "put")
     if (last[i] === 0) there++
-    last[i] = c
+    set(i, c)
   }
 }
 
-const pages: number[] = [], memory: number[] = []
+const pages: number[] = [], others: number[] = [], memory: number[] = []
 for (round = 1; round <= rounds; round++) {
   const goal = Math.floor(KEYS * FULL[(round - 1) % 3] / 100)
   // First to the goal, then as many changes again around it.
@@ -119,7 +132,7 @@ for (round = 1; round <= rounds; round++) {
       for (let j = 0; j < n; j++) step(goal, kept)
       if (random(4) === 0) {
         must(undo(e), "undo")
-        for (let j = kept.length - 2; j >= 0; j -= 2) last[kept[j]] = kept[j + 1]
+        for (let j = kept.length - 2; j >= 0; j -= 2) set(kept[j], kept[j + 1])
         there = before
         undone++
       } else must(end(e), "end")
@@ -130,21 +143,23 @@ for (round = 1; round <= rounds; round++) {
   if (random(2) === 0) reopen()
   verify()
   pages.push(pageCount(e))
+  others.push(pageCount(e) - mostLong)
   memory.push(Math.round(process.memoryUsage().rss / 1048576))
-  // From the third cycle on nothing may grow any more.
+  // From the third cycle on nothing may grow any more, but for the pages that the long values once needed at the same time:
+  // how many of these there are is chance. A transaction keeps the pages it frees until it has ended.
   if (round > 9) {
-    const had = Math.max(...pages.slice(0, 6))
-    if (pages[round - 1] > 1.1 * had) fail(`${pages[round - 1]} pages, there were ${had} in the first two cycles`)
+    const had = Math.max(...others.slice(0, 6)), now = others[round - 1]
+    if (now > 1.05 * had + 20) fail(`${now} pages without those of long values, there were ${had} in the first two cycles`)
   }
 }
 round = rounds
 reopen()
 verify()
 if (lastSeq(e) <= 4294967296n) fail("the numbers did not pass 2^32")
-if (rounds >= 30) {
+if (process.argv[8] === "memory") { // needs 15 rounds
   const had = Math.max(...memory.slice(6, 12)), now = Math.max(...memory.slice(-3))
   if (now > 1.15 * had + 8) fail(`memory grew from ${had} to ${now} MB`)
 }
 must(closeStore(e), "close")
 const some = (a: number[]): string => a.filter((_, i) => i % Math.ceil(a.length / 12) === 0).join(" ")
-console.log(`long: ${rounds} rounds, ${change} puts, ${undone} transactions taken back, ${opens} opens, ${checkpoints} checkpoints, pages ${some(pages)}, memory ${some(memory)} MB, 0 failed`)
+console.log(`long: ${rounds} rounds, ${change} puts, ${undone} transactions taken back, ${opens} opens, ${checkpoints} checkpoints, pages ${some(pages)}, without long values ${some(others)}, memory ${some(memory)} MB, 0 failed`)
