@@ -1,0 +1,4 @@
+module CEmperorDB {
+  header "../../../include/emperordb.h"
+  link "emperordb"
+}
