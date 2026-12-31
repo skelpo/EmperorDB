@@ -11,11 +11,12 @@
 import { connect as dial } from "node:net"
 import { connect as dialTls } from "node:tls"
 import { identity, keyIn, keyOf } from "./keys.mjs"
-import { bytes, EmperorError, kindsOf, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
+import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
+import { amount, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, totalsOf, waysOf } from "./find.mjs"
 import { OP, Reader, Writer } from "./wire.mjs"
 export { EmperorError }
 
-const GREETING = 8, MOST = 16 << 20, OTHER_TABLE = 10, NOT_ALLOWED = 13, BAD = 2
+const GREETING = 8, MOST = 128 << 20, OTHER_TABLE = 10, NOT_ALLOWED = 13, BAD = 2
 
 /** The connection was lost. A change that was under way may have been made or not. */
 export class ConnectionError extends Error { constructor(why, cause) { super(`EmperorDB: ${why}`, cause === undefined ? undefined : { cause }); this.name = "ConnectionError" } }
@@ -40,7 +41,10 @@ class Connection {
   static async open(where) {
     for (let wait = 5; ; wait *= 2) {
       try { return await Connection.#once(where) } catch (error) {
-        if (where.path === undefined || wait > 400 || !(error instanceof ConnectionError) || !(error.early || ["ECONNREFUSED", "ECONNRESET", "EAGAIN"].includes(error.cause?.code))) throw error
+        if (wait > 400 || !(error instanceof ConnectionError)) throw error
+        const local = where.path !== undefined && (error.early || ["ECONNREFUSED", "ECONNRESET", "EAGAIN"].includes(error.cause?.code))
+        const reset = error.cause?.syscall === "connect" && error.cause.code === "ECONNRESET"
+        if (!local && !reset) throw error
       }
       await new Promise(done => setTimeout(done, wait + Math.random() * wait))
     }
@@ -86,7 +90,7 @@ class Connection {
     try {
       out.start(number, what)
       build(out)
-      if (out.n - from - 4 > MOST) throw new RangeError("EmperorDB: a request can have 16 MB")
+      if (out.n - from - 4 > MOST) throw new RangeError("EmperorDB: a request can have 128 MiB")
       out.end()
     } catch (error) { out.n = from; return Promise.reject(error) }
     if (!this.#planned) { this.#planned = true; queueMicrotask(() => this.#send()) }
@@ -149,6 +153,8 @@ export async function connect(where, { connections = 1 } = {}) {
   return db
 }
 
+const changes = new Set([OP.table, OP.insert, OP.update, OP.add, OP.delete, OP.put, OP.remove, OP.transaction])
+
 export class Client {
   #dial
   #all
@@ -170,7 +176,19 @@ export class Client {
     return this.#all[best].made ?? this.#all[best].coming
   }
   /** Asks something about tables and buckets: `of` are those whose numbers `build` needs. */
-  async ask(what, of, build) {
+  ask(what, of, build) {
+    const answer = this.#ask(what, of, build)
+    if (changes.has(what)) {
+      this.#saving.add(answer)
+      const done = () => this.#saving.delete(answer)
+      answer.then(done, done)
+    }
+    return answer
+  }
+  #saving = new Set()
+  /** Wait for durable replies to all writes already requested across the pool. Each write reports its own status. */
+  async saved() { await Promise.all(this.#saving) }
+  async #ask(what, of, build) {
     const c = this.#pick() ?? await this.#connection(), numbers = []
     for (const x of of) { const n = c.numbers.get(x); numbers.push(typeof n === "number" ? n : await this.#number(c, x)) }
     const a = await c.ask(what, w => build(w, numbers))
@@ -295,6 +313,8 @@ export class Table {
   #db
   #name
   #description
+  #indexes
+  #kinds
   #fields = null // [name, kind]
   constructor(db, name, description) { this.#db = db; this.#name = name; this.#description = description }
   async open(c) {
@@ -305,6 +325,8 @@ export class Table {
     }
     const number = r.u32(), kinds = kindsOf(this.#description), fields = []
     for (let n = r.u16(); n > 0; n--) { const name = r.text(r.short()); r.u8(); fields.push([name, kinds.get(name)]) }
+    this.#kinds = kinds
+    this.#indexes = indexesOf(this.#description)
     this.#fields = fields
     return number
   }
@@ -349,7 +371,136 @@ export class Table {
   }
   /** Whether the row was there. */
   async delete(id) { const key = this.idOf(id), { status } = await this.#db.ask(OP.delete, [this], (w, [t]) => w.u32(t).i64(key)); if (status !== NOT_FOUND) must(status, "delete"); return status === OK }
-  async count() { const { status, r } = await this.#db.ask(OP.count, [this], (w, [t]) => w.u32(t)); must(status, "count"); return Number(r.i64()) }
+  #number(name) { const f = this.#fields.findIndex(x => x[0] === name); if (f < 0) throw new TypeError(`EmperorDB: there is no field ${name}`); return f }
+  // Plan with the same description as the embedded table. A new index may still be under construction on the server.
+  #plan(how, order, indexes = this.#indexes) {
+    return planOf(this.#fields[0][0], indexes, conditionsOf(this.#kinds, how), order, how.limit !== undefined)
+  }
+  #conditions(w, plan) {
+    const give = ({ kind, op, v }) => w.value(kind, op === IS_NULL ? null : v)
+    const ways = waysOf(plan.keys)
+    if (ways.length > 65535) throw new RangeError("EmperorDB: too many index alternatives")
+    w.short(plan.index).u32(ways.length)
+    for (const way of ways) {
+      w.u16(way.length)
+      way.forEach(give)
+      w.u8((plan.until === null ? 0 : 1) | (plan.from === null ? 0 : 2))
+      if (plan.until !== null) give(plan.until)
+      if (plan.from !== null) give(plan.from)
+    }
+    w.u32(plan.left.reduce((n, group) => n + group.length, 0))
+    plan.left.forEach((group, i) => {
+      for (const c of group) {
+        w.u32(i).u16(this.#number(c.name)).u8(c.op)
+        if (c.op !== IS_NULL && c.op !== NOT_NULL) give(c)
+      }
+    })
+  }
+  /** One request per portion. Sorted rows and groups have no index cursor, so the next portion uses an offset. */
+  async #find(how, order, names, group) {
+    const mode = names === undefined ? 1 : group === undefined ? 0 : 2
+    // Return projected fields in table order, like the embedded reader.
+    if (names !== undefined) names = this.#fields.map(([name]) => name).filter(name => names.includes(name))
+    const fields = names?.map(name => this.#number(name)), rows = []
+    const skip = how.skip === undefined ? 0n : amount("skip", how.skip), limit = how.limit === undefined ? -1n : amount("limit", how.limit)
+    const question = mode === 2 ? { where: how.where, any: how.any, all: how.all } : how
+    let indexes = this.#indexes, plan = this.#plan(question, order, indexes)
+    for (;;) {
+      if (plan.left.some(g => g.length === 0)) return mode === 1 ? 0 : []
+      const { status, r } = await this.#db.ask(OP.find, [this], (w, [t]) => {
+        this.#conditions(w.u32(t).u8(mode), plan)
+        if (mode === 1) return
+        if (mode === 0) w.short(plan.ordered ? "" : order.text)
+        else {
+          w.short(group.parts.text).i64(group.per).u16(group.wanted.length)
+          for (const name of group.wanted) w.u16(this.#number(name))
+        }
+        const offset = BigInt(rows.length)
+        w.i64(skip + offset).i64(limit < 0n ? -1n : limit - offset).u16(fields.length)
+        for (const f of fields) w.u8(f)
+      })
+      if (status === MORE && plan.index !== "") {
+        indexes = indexes.filter(parts => parts.text !== plan.index)
+        plan = this.#plan(question, order, indexes)
+        rows.length = 0
+        continue
+      }
+      must(status, mode === 1 ? "count" : mode === 2 ? "group" : "find")
+      if (mode === 1) return Number(r.i64())
+      const n = r.u32(), more = r.u8()
+      for (let i = 0; i < n; i++) {
+        const row = {}
+        for (const name of names) row[name] = r.packed(this.#kinds.get(name), name)
+        if (group !== undefined) this.#totals(r, row, names, group)
+        rows.push(row)
+      }
+      if (!more) return rows
+      if (!n) throw new ConnectionError("empty continuation of a query")
+    }
+  }
+  #totals(r, row, names, { all, per, wanted }) {
+    const count = Number(r.i64()), values = wanted.map(() => [r.i64(), r.i64(), r.i64(), r.i64()])
+    if (per > 1n) for (const name of names) if (typeof row[name] === "bigint") row[name] -= (row[name] % per + per) % per
+    for (const [as, name, what] of all) {
+      if (name === null) { row[as] = count; continue }
+      const total = values[wanted.indexOf(name)], kind = this.#kinds.get(name), v = total[what]
+      row[as] = what === 3 ? Number(v) : what === 0 ? v : total[3] === 0n ? null : kind === "i64" ? v : kind === "bool" ? v === 1n : Number(v)
+    }
+  }
+  #order(text) {
+    if (text === undefined) return NO_PARTS
+    const parts = partsOf(String(text))
+    for (const [name] of parts) this.#number(name)
+    return parts
+  }
+
+  /**
+   * The rows that fit, as a list: `where`, `any` and `all` say which, `order` in which order, `skip` and `limit` how many, `fields` what of
+   * each, and `with` brings rows of other tables along, by `other.by(field)` and `other.of(field)`.
+   */
+  async find(how = {}) {
+    const { join, only } = selectionOf(this.#kinds, this.#fields[0][0], how), order = this.#order(how.order)
+    const rows = await this.#find(how, order, only ?? this.#fields.map(([name]) => name))
+    for (const [as, bring] of join) await bring.bring(rows, as, this.#fields[0][0])
+    return projectRows(rows, how.fields, join)
+  }
+  /** The first of them, or null. */
+  async findOne(how = {}) { return (await this.find({ ...how, limit: 1 }))[0] ?? null }
+  /** For `with`: the row here whose id is in this field of the other row, or null. `key` names another field here than the id, a unique one. */
+  by(field, how = {}) { return this.#relation(field, how, false) }
+  /** For `with`: the rows here that have the id of the other row in this field, as a list. `key` names another field there than the id. */
+  of(field, how = {}) { return this.#relation(field, how, true) }
+  #relation(field, how, many) {
+    return relationOf(this.#kinds, this.#fields[0][0], field, how, many, async (lookup, attach) => attach(await this.find(lookup)))
+  }
+  /** How many rows fit. `limit`, `skip`, `order`, `fields` and `with` change nothing, so it takes the same question as `find`. */
+  async count(how = {}) {
+    knows(how, "where", "any", "all", "order", "limit", "skip", "fields", "with")
+    if (Object.keys(how.where ?? {}).length === 0 && how.any === undefined && how.all === undefined) {
+      const { status, r } = await this.#db.ask(OP.count, [this], (w, [t]) => w.u32(t))
+      must(status, "count")
+      return Number(r.i64())
+    }
+    return this.#find({ where: how.where, any: how.any, all: how.all }, NO_PARTS)
+  }
+  /** The sum of a field over all rows that fit, as a bigint; a null counts as 0. */
+  async sum(field, how = {}) { knows(how, "where", "any", "all"); return (await this.group([], { sum: `sum ${field}` }, how))[0]?.sum ?? 0n }
+  /**
+   * One row for each group: the fields in `by`, and the totals, like { orders: "count", revenue: "sum total", last: "max createdAt" }.
+   * A sum is a bigint. With `per` an i64 in `by` is rounded down to a multiple of it, so 86400000 makes days of milliseconds.
+   */
+  async group(by, totals = { count: "count" }, how = {}) {
+    knows(how, "where", "any", "all", "limit", "skip", "per")
+    const parts = by.length === 0 ? NO_PARTS : this.#order(Array.isArray(by) ? by.join(", ") : by), names = parts.map(p => p[0]), all = totalsOf(this.#kinds, totals), per = how.per === undefined ? 0n : amount("per", how.per)
+    for (const [as] of all) if (names.includes(as)) throw new TypeError(`EmperorDB: ${as} is a field and a total`)
+    const wanted = [...new Set(all.map(a => a[1]).filter(name => name !== null))]
+    return this.#find(how, NO_PARTS, [...new Set(names)], { all, parts, per, wanted })
+  }
+  /** Which index `find` would use, how many of its fields have a value, and whether it still has to sort: to see why something is slow. */
+  how(how = {}) {
+    const order = this.#order(how.order), plan = this.#plan(how, order)
+    return explain(plan, order)
+  }
 
   async #some(index, equal, from, most, after) {
     const fields = index === "" ? [this.#fields[0][0]] : index.split(",").map(f => f.trim().split(/\s+/)[0]), values = from === undefined ? equal : [...equal, from]

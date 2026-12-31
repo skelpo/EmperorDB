@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { createHash } from "node:crypto"
 
 const out = process.argv[2] ?? "out/site", root = join(import.meta.dirname, ".."), read = f => readFileSync(join(root, f), "utf8")
-const SITE = "https://emperordb.dev", REPO = "https://github.com/skelpo/EmperorDB", VERSION = "0.2.0"
+const SITE = "https://emperordb.dev", REPO = "https://github.com/skelpo/EmperorDB", VERSION = "0.3.0"
 const INSTALL = "npm install emperordb"
 const WHAT = "EmperorDB encodes objects as binary rows. No SQL to write or parse. Use the same database calls in a local app or in your own web server."
 

@@ -6,10 +6,11 @@ import { r16, r32, r64, w16, w32, w64 } from "../src/bytes.ts"
 import { BAD_ARGUMENT, CHANGED, EXISTS, MORE, NOT_FOUND, OK, OTHER_TABLE, READ_ONLY, TOO_LARGE } from "../src/engine.ts"
 import { MAX_KEY } from "../src/record.ts"
 import { BOOL, I32, I64, TEXT } from "../src/row.ts"
+import { emperor_get_row, emperor_group_by, emperor_group_rows, emperor_group_total, emperor_group_value, emperor_match_bool, emperor_match_i32, emperor_match_i64, emperor_match_null, emperor_match_text, emperor_query_count, emperor_query_limit, emperor_query_order, emperor_where_or, emperor_where_until } from "../lib/emperordb.ts"
 import { emperor_begin, emperor_bucket, emperor_db, emperor_delete, emperor_delete_row, emperor_end, emperor_get, emperor_get_bool, emperor_get_i32, emperor_get_i64, emperor_get_text, emperor_insert, emperor_is_null, emperor_put, emperor_query, emperor_query_free, emperor_query_new, emperor_query_next, emperor_read, emperor_row, emperor_row_clear, emperor_row_free, emperor_row_id, emperor_row_new, emperor_scan_free, emperor_scan_key, emperor_scan_new, emperor_scan_next, emperor_scan_value, emperor_set_bool, emperor_set_i32, emperor_set_i64, emperor_set_null, emperor_set_text, emperor_status, emperor_table, emperor_table_close, emperor_table_mistake, emperor_table_open, emperor_table_rows, emperor_table_status, emperor_table_tidy, emperor_undo, emperor_update, emperor_where_bool, emperor_where_from, emperor_where_i32, emperor_where_i64, emperor_where_null, emperor_where_text } from "../lib/emperordb.ts"
 
 export const PING = 1, TABLE = 2, INSERT = 3, UPDATE = 4, DELETE = 5, GET = 6, QUERY = 7, COUNT = 8
-export const BUCKET = 9, PUT = 10, REMOVE = 11, VALUE = 12, SCAN = 13, TRANSACTION = 14, BACKUP = 15, ADD = 16, LIMIT = 17
+export const BUCKET = 9, PUT = 10, REMOVE = 11, VALUE = 12, SCAN = 13, TRANSACTION = 14, BACKUP = 15, ADD = 16, LIMIT = 17, FIND = 18
 // What a client may do. `NOT_ALLOWED` is a status that only the server has.
 export const READING = 1, WRITING = 2, MANAGING = 3, NOT_ALLOWED = 13
 const FULL: u32 = 8 << 20 // an answer with more than this says that there is more
@@ -380,7 +381,7 @@ function get(s: Service): i32 {
 function where(s: Service, q: emperor_query): i32 {
   const kind = get8(s)
   if (kind === 0) return emperor_where_null(q)
-  if (kind === BOOL) return emperor_where_bool(q, get8(s) !== 0)
+  if (kind === BOOL) { const v = get8(s); return v > 1 ? BAD_ARGUMENT : emperor_where_bool(q, v !== 0) }
   if (kind === I32) return emperor_where_i32(q, get32(s) | 0)
   if (kind === I64) return emperor_where_i64(q, get64(s))
   const n = get32(s), at = skip(s, n)
@@ -390,6 +391,138 @@ function where(s: Service, q: emperor_query): i32 {
   }
   return emperor_where_text(q, s.b!.subarray(at, at + n))
 }
+/** One condition outside the index. Consecutive conditions with the same group number are alternatives. */
+function match(s: Service, q: emperor_query): i32 {
+  const group = get32(s), f = get16(s), op = get8(s)
+  if (op === 9 || op === 10) return emperor_match_null(q, group, f, op === 9)
+  if (op < 1 || op > 8) return BAD_ARGUMENT
+  const kind = get8(s)
+  if (kind === BOOL) {
+    const v = get8(s)
+    return v > 1 ? BAD_ARGUMENT : emperor_match_bool(q, group, f, op, v !== 0)
+  }
+  if (kind === I32) return emperor_match_i32(q, group, f, op, get32(s) | 0)
+  if (kind === I64) return emperor_match_i64(q, group, f, op, get64(s))
+  const n = get32(s), at = skip(s, n)
+  if (!s.ok || kind !== TEXT) return BAD_ARGUMENT
+  return emperor_match_text(q, group, f, op, s.b!.subarray(at, at + n))
+}
+
+/** Each way into an index has an equal prefix and optional inclusive ends in index order. */
+function conditions(s: Service, q: emperor_query): i32 {
+  const ways = get32(s)
+  if (ways === 0 || ways > 65535) return BAD_ARGUMENT
+  let status = OK
+  for (let i: u32 = 0; i < ways; i++) {
+    if (i > 0) status = emperor_where_or(q)
+    const equal = get16(s)
+    for (let j: u32 = 0; j < equal && status === OK && s.ok; j++) status = where(s, q)
+    const ends = get8(s)
+    if (!s.ok || ends > 3) return BAD_ARGUMENT
+    if (status === OK && (ends & 1) !== 0) {
+      status = where(s, q)
+      if (status === OK) status = emperor_where_until(q)
+    }
+    if (status === OK && (ends & 2) !== 0) {
+      status = where(s, q)
+      if (status === OK) status = emperor_where_from(q)
+    }
+    if (!s.ok || status !== OK) return s.ok ? status : BAD_ARGUMENT
+  }
+  const checks = get32(s)
+  if (checks > 1 << 20) return TOO_LARGE
+  for (let i: u32 = 0; i < checks; i++) {
+    status = match(s, q)
+    if (!s.ok || status !== OK) return s.ok ? status : BAD_ARGUMENT
+  }
+  return s.ok ? OK : BAD_ARGUMENT
+}
+
+/** Project directly into the answer in the packed format of emperor_get_row. An empty projection gives just the row count. */
+function project(s: Service, r: emperor_row, fields: Uint8Array): i32 {
+  if (fields.length === 0) return OK
+  let n = emperor_get_row(r, fields, s.out!.subarray(s.n))
+  if (n > 0 && (n >>> 0) > s.out!.length - s.n) {
+    room(s, n >>> 0)
+    n = emperor_get_row(r, fields, s.out!.subarray(s.n))
+  }
+  if (n < 0) return failure(s)
+  s.n += n >>> 0
+  return OK
+}
+
+function findRows(s: Service, q: emperor_query, r: emperor_row, mode: u32): i32 {
+  if (q.status !== OK) return q.status
+  let status = conditions(s, q)
+  if (status !== OK) return status
+  if (mode === 1) {
+    if (!whole(s)) return BAD_ARGUMENT
+    const n = emperor_query_count(q)
+    if (n < 0n) return q.status === OK ? failure(s) : q.status
+    put64(s, n)
+    return OK
+  }
+  const n = get16(s), at = skip(s, n)
+  if (!s.ok) return BAD_ARGUMENT
+  const order = s.b!.subarray(at, at + n)
+  let totals: u32 = 0
+  if (mode === 2) {
+    status = emperor_group_by(q, order, get64(s))
+    if (status !== OK) return status
+    totals = get16(s)
+    for (let i: u32 = 0; i < totals; i++) {
+      if (emperor_group_total(q, get16(s)) !== (i | 0) || !s.ok) return BAD_ARGUMENT
+    }
+  } else if (n > 0) {
+    status = emperor_query_order(q, order)
+    if (status !== OK) return status
+  }
+  const offset = get64(s), most = get64(s), count = get16(s), start = skip(s, count)
+  if (!whole(s)) return BAD_ARGUMENT
+  // No repeated fields: a single large value must fit in the answer only once.
+  const fields = s.b!.subarray(start, start + count)
+  using seen = alloc(u8, 256)
+  seen.fill(0)
+  for (let i: u32 = 0; i < count; i++) {
+    const f: u32 = fields[i]
+    if (f >= r.table!.d!.count || seen[f] !== 0) return BAD_ARGUMENT
+    seen[f] = 1
+  }
+  status = emperor_query_limit(q, offset, most)
+  if (status !== OK) return status
+  const head = s.n
+  put32(s, 0)
+  put8(s, 0)
+  let rows: u32 = 0
+  while (s.n - head < FULL && rows < 65536) {
+    status = emperor_query_next(q, r)
+    if (status === NOT_FOUND) break
+    if (status !== OK) return status
+    status = project(s, r, fields)
+    if (status !== OK) return status
+    if (mode === 2) {
+      put64(s, emperor_group_rows(q))
+      for (let i: u32 = 0; i < totals; i++) {
+        for (let j: u32 = 0; j < 4; j++) put64(s, emperor_group_value(q, i, j))
+      }
+    }
+    rows++
+  }
+  w32(s.out!, head, rows)
+  if (status === OK && BigInt(rows) !== most) s.out![head + 4] = 1
+  return OK
+}
+
+function find(s: Service): i32 {
+  const o = openOf(s, get32(s)), mode = get8(s), n = get16(s), index = skip(s, n)
+  if (!s.ok || mode > 2) return BAD_ARGUMENT
+  if (o === null) return OTHER_TABLE
+  const q = emperor_query_new(o!.t!, s.b!.subarray(index, index + n))
+  const status = findRows(s, q, o!.row!, mode)
+  emperor_query_free(q)
+  return status
+}
+
 /** Up to so many rows; when there may be more, the answer ends with the place where to go on. */
 function query(s: Service): i32 {
   const o = openOf(s, get32(s)), n = get16(s), index = skip(s, n)
@@ -486,6 +619,7 @@ function act(s: Service, what: u32, start: u32): i32 {
   if (emperor_status(s.db!) !== OK) return emperor_status(s.db!)
   if (what === GET) return get(s)
   if (what === QUERY) return query(s)
+  if (what === FIND) return find(s)
   if (what === VALUE) return value(s)
   if (what === SCAN) return scan(s)
   if (what === TRANSACTION) return transaction(s, start)
@@ -520,7 +654,7 @@ function act(s: Service, what: u32, start: u32): i32 {
 }
 /** What is not named here needs all rights, so that nobody gets something new by accident. */
 export function allowed(right: u32, what: u32): boolean {
-  if (what === PING || what === LIMIT || what === TABLE || what === GET || what === QUERY || what === COUNT || what === BUCKET || what === VALUE || what === SCAN) return right >= READING
+  if (what === PING || what === LIMIT || what === TABLE || what === GET || what === QUERY || what === FIND || what === COUNT || what === BUCKET || what === VALUE || what === SCAN) return right >= READING
   if (what === INSERT || what === UPDATE || what === DELETE || what === ADD || what === PUT || what === REMOVE || what === TRANSACTION) return right >= WRITING
   return right >= MANAGING
 }

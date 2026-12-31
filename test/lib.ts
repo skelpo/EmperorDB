@@ -27,7 +27,7 @@ function whole(r: Row, kinds: string): void {
     if (k === "t") { const n = L.emperor_get_text(r, f, out); return n < 0 ? ["unreadable"] : [1, n & 255, (n >> 8) & 255, (n >> 16) & 255, n >>> 24, ...out.slice(0, n)] }
     const v = k === "n" ? BigInt(L.emperor_get_i32(r, f)) : L.emperor_get_i64(r, f); return [1, ...Array.from({ length: k === "n" ? 4 : 8 }, (_, i) => Number((v >> BigInt(8 * i)) & 255n))]
   })
-  const some = [...kinds].map((_, f) => f).reverse().filter(f => (Number(L.emperor_row_id(r) & 7n) + f) % 3 !== 0), want = (fields: number[]): string => fields.flatMap(f => parts[f]).join()
+  const some = [...kinds].map((_, f) => f).reverse().filter(f => (Number(L.emperor_row_id(r) & 7n) + f) % 3 !== 0), want = (fields: number[]): string => fields.flatMap<number | string>(f => parts[f]).join()
   for (const [fields, list] of [[none, [...kinds].map((_, f) => f)], [new Uint8Array(some), some]] as const) {
     if (fields.length === 0 && list.length === 0) continue
     const wanted = list.length === 0 ? want([...kinds].map((_, f) => f)) : want(list), n = L.emperor_get_row(r, fields, out)

@@ -49,6 +49,43 @@ let db = await connect(WAY)
 const ABOUT = "id i64, slug text, views i32 = 0, live bool = true, big i64 null, raw bytes null; unique slug; index views desc, slug"
 let posts = await db.table("posts", ABOUT)
 
+{ // The same questions as on embedded tables, including keys needed only for a relation.
+  const people = await db.table("people", "id i64, external text, name text; unique external")
+  const notes = await db.table("notes", "id i64, person text null, at i64, price i32 null, live bool, body text; index person, at desc")
+  await db.transaction(t => {
+    t.insert(people, { external: "a", name: "Anna" })
+    t.insert(people, { external: "b", name: "Bob" })
+    for (const [person, at, price, live, body] of [["a", -1, 10, true, "Apple"], ["a", 9, 20, true, "Tea"], ["b", 13, null, false, "Tea"], [null, 16, 5, true, "Cup"]])
+      t.insert(notes, { person, at, price, live, body })
+  })
+  const range = { where: { person: "a", at: { ">=": -1, "<": 10 } }, order: "at desc", fields: ["at"] }
+  same(notes.how(range), { index: "person, at desc", equal: 1, list: 0, range: true, checks: 1, sorts: false }, "the descending range")
+  same(await notes.find(range), [{ at: 9n }, { at: -1n }], "both ends of a range")
+  const how = { where: { person: ["a", "b"], price: { "!=": [null, 1] } }, all: [{ any: [{ body: { starts: "app" } }, { live: true, body: { has: "ea" } }] }] }
+  same([await notes.count({ ...how, limit: 1 }), await notes.sum("price", how)], [2, 30n], "filtered totals")
+  same(await notes.find({ ...how, order: "price", skip: 1, limit: 1, fields: [] }), [{}], "empty projection")
+  same([await notes.findOne({ where: { person: [] } }), await notes.sum("price", { any: [] })], [null, 0n], "none")
+  same(await notes.findOne({ where: { person: null }, fields: ["body"], with: { author: people.by("person", { key: "external" }) } }), { body: "Cup", author: null }, "no related row")
+  const author = people.by("person", { key: "external", fields: ["name"] })
+  const related = notes.of("person", { key: "external", fields: ["body"], order: "at desc", with: { author } })
+  same(await people.findOne({ where: { external: "a" }, fields: [], with: { related } }), { related: [{ body: "Tea", author: { name: "Anna" } }, { body: "Apple", author: { name: "Anna" } }] }, "two levels of text keys")
+  same(await notes.group("at", { n: "count", total: "sum price", high: "max at", allLive: "min live" }, { per: 10, skip: 1, limit: 2 }),
+    [{ at: 0n, n: 1, total: 20n, high: 9n, allLive: true }, { at: 10n, n: 2, total: 5n, high: 16n, allLive: false }], "time buckets and totals")
+  same(await notes.group([], { n: "count price", low: "min price", high: "max price" }, { where: { person: "b" } }), [{ n: 0, low: null, high: null }], "all null")
+  await fails(() => notes.find({ fields: ["missing"] }), /no field/, "unknown projection")
+  await fails(() => notes.find({ where: { price: { has: "2" } } }), /only a text/, "wrong operator")
+  const pool = await connect(WAY, { connections: 3 }), entries = await pool.table("entries", "id i64, n i32, raw bytes null")
+  const writes = Array.from({ length: 15 }, (_, n) => entries.insert({ n }))
+  await pool.saved()
+  same(await entries.count(), 15, "wait for durable answers on all connections")
+  await Promise.all(writes)
+  const raw = new Uint8Array(1 << 20).fill(42)
+  await pool.transaction(t => { for (let n = 15; n < 33; n++) t.insert(entries, { n, raw }) })
+  const page = await entries.find({ order: "n desc", skip: 1, limit: 17, fields: ["n", "raw"] })
+  same(page.map(r => [r.n, r.raw.length, r.raw[0]]), Array.from({ length: 17 }, (_, i) => [31 - i, raw.length, 42]), "sorted query across three answers")
+  await pool.close()
+}
+
 { // the calls of the client
   same(await posts.insert({ slug: "a" }), 1n, "insert"); same(await posts.get(1), { id: 1n, slug: "a", views: 0, live: true, big: null, raw: null }, "get")
   const full = { id: -9223372036854775808n, slug: "\ufeff\ud834\udd1e", views: -2147483648, live: false, big: 9223372036854775807n, raw: new Uint8Array([0, 255]) }
@@ -73,7 +110,7 @@ let posts = await db.table("posts", ABOUT)
   same([await things.getText("\u00e4"), await things.get("none"), (await things.get("big")).length, await things.delete("big"), await things.delete("big")], ["\u20ac", null, 262144, true, false], "a bucket")
   await Promise.all(Array.from({ length: 200 }, (_, i) => things.put("k" + String(i).padStart(3, "0"), "v" + i)))
   const keys = []; for await (const [k, v] of things.entries("k100")) keys.push(new TextDecoder().decode(k) + new TextDecoder().decode(v)); same([keys.length, keys[0], keys[99]], [101, "k100v100", "k199v199"], "entries"); await fails(() => things.put("", "x"), 2, "no key")
-  const huge = new Uint8Array(12 << 20).map((_, i) => i * 7 >>> 3); await things.put("huge", huge); same(Buffer.compare(Buffer.from(await things.get("huge")), Buffer.from(huge)), 0, "a value of 12 MB"); same(await things.delete("huge"), true, "and gone")
+  const huge = new Uint8Array(16 << 20).map((_, i) => i * 7 >>> 3); await things.put("huge", huge); same(Buffer.compare(Buffer.from(await things.get("huge")), Buffer.from(huge)), 0, "a value of 16 MiB"); same(await things.delete("huge"), true, "and gone")
   // Answers of many megabytes, more than anybody wants at a time: 300 values of 256 KB.
   await things.put("big", big); same((await Promise.all(Array.from({ length: 300 }, () => things.get("big")))).every(b => b.length === big.length && b[5] === 7), true, "75 MB of answers")
 }
@@ -174,6 +211,7 @@ if (NET) { // the gate: which keys come in, and what they may do
   const secretOf = a => /:([A-Za-z0-9_-]{43})@/.exec(a)[1], kept = readFileSync(file, "utf8"); same([reads, writes, manages].some(a => kept.includes(secretOf(a))), false, "the secret of an app is not kept")
   same(await start("g"), "ready", "start"); const m = await connect(manages), about = "id i64, n i32", mt = await m.table("t", about); await mt.insert({ n: 1 })
   const w = await connect(writes), wt = await w.table("t", about), r = await connect(reads), rt = await r.table("t", about); await wt.insert({ n: 2 }); same([await rt.count(), (await rt.get(2)).n], [2, 2], "one writes, one reads")
+  same([await rt.count({ where: { n: 2 } }), await rt.sum("n"), await rt.findOne({ order: "n desc" })], [1, 3n, { id: 2n, n: 2 }], "query as a reader")
   await fails(() => rt.insert({ n: 3 }), 13, "read: insert"); await fails(() => rt.delete(1), 13, "read: delete"); await fails(() => r.transaction(t => t.delete(rt, 1)), 13, "read: transaction"); await fails(() => r.table("new", about), 13, "read: a new table"); await fails(() => w.table("new", about), 13, "write: a new table"); await fails(() => w.backup("x"), 13, "write: backup"); await fails(() => m.backup("x"), 2, "manage: no folder for backups")
   // Everybody whose key is not one of these. TLS checks who has the secret; what follows, the gate.
   const port1 = port, knock = o => new Promise(done => { let got = ""; const c = dialTls({ port: port1, host: "127.0.0.1", rejectUnauthorized: false, ...o }), t = setTimeout(() => c.destroy(), 3000); c.on("data", b => { got += b.toString("latin1") }); c.on("error", () => {}); c.on("close", () => { clearTimeout(t); done(got) }); c.on("secureConnect", () => { const x = new Writer(); x.start(1, OP.ping).end(); c.write(x.bytes()) }) })

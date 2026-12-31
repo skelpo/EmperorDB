@@ -70,7 +70,23 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   const plan = (): number[] => [open(s).status, open(s, "new").status, open(s, "posts", ABOUT + "; index yes").status, ask(s, OP.bucket, w => w.short("b")).status, ask(s, OP.bucket, w => w.short("c")).status]
   is(plan(), [OK, NO, OTHER, OK, NO], "tables and buckets that are there, and none else"); is(open(s).t, t, "the table stays open for the others"); is(ask(s, OP.update, w => { w.u32(t).i64(1); fields(w, { views: 4 }) }).status, OK, "a change")
   is(ask(s, OP.limit, w => w.u8(1)).status, OK, "read"); is(plan(), [OK, NO, OTHER, OK, NO], "the same"); is([rows(), all(s, t, "", [], false, 9).length, ask(s, OP.get, w => w.u32(t).i64(1)).status, ask(s, OP.ping).status, ask(s, OP.scan, w => w.u32(bucket).short("").u8(0).u32(5)).status], [1n, 1, OK, OK, OK], "reading")
-  const seq = lastSeq(engineOf(db)); is([OP.insert, OP.update, OP.delete, OP.add, OP.put, OP.remove, OP.transaction, OP.backup, 0, 18, 255].map(x => ask(s, x, one).status), Array(11).fill(NO), "no change, and nothing unknown"); is([lastSeq(engineOf(db)), isReadOnly(engineOf(db)), rows()], [seq, false, 1n], "nothing has happened")
+  const prefix = (w: any, mode: number): any => w.u32(t).u8(mode).short("").u32(1).u16(0).u8(0)
+  const filtered = (w: any): any => prefix(w, 1).u32(1).u32(0).u16(2).u8(1).value("i32", 4)
+  const result = ask(s, OP.find, filtered)
+  is([result.status, result.r.i64()], [OK, 1n], "read-only filtered count")
+  const selection = (w: any): any => prefix(w, 0).u32(0).short("").i64(0).i64(-1)
+  const sample = selection(new Writer()).u16(2).u8(0).u8(2).bytes()
+  for (let n = 0; n < sample.length; n++) is(ask(s, OP.find, w => w.raw(sample.subarray(0, n))).status, BAD, "truncated query")
+  for (const invalid of [
+    (w: any) => filtered(w).u8(0), (w: any) => prefix(w, 3).u32(0),
+    (w: any) => prefix(w, 1).u32(1).u32(0).u16(2).u8(7).value("i32", 4),
+    (w: any) => prefix(w, 1).u32(1).u32(0).u16(3).u8(1).u8(1).u8(2),
+    (w: any) => prefix(w, 2).u32(0).short("").i64(0).u16(1).u16(1).i64(0).i64(-1).u16(0),
+    (w: any) => selection(w).u16(1).u8(5), (w: any) => selection(w).u16(2).u8(4).u8(4)
+  ]) is(ask(s, OP.find, invalid).status, BAD, "invalid query")
+  const packed = ask(s, OP.find, w => w.raw(sample)).r
+  is([packed.u32(), packed.u8(), packed.packed("i64"), packed.packed("i32"), packed.left], [1, 0, 1n, 4, 0], "only projected fields")
+  const seq = lastSeq(engineOf(db)); is([OP.insert, OP.update, OP.delete, OP.add, OP.put, OP.remove, OP.transaction, OP.backup, 0, 19, 255].map(x => ask(s, x, one).status), Array(11).fill(NO), "no change, and nothing unknown"); is([lastSeq(engineOf(db)), isReadOnly(engineOf(db)), rows()], [seq, false, 1n], "nothing has happened")
   freeService(s); is(L.emperor_close(db), OK, "close")
   // The same when the table is not open yet: here the engine itself has to notice that something would change.
   const d2 = L.emperor_open(folder, 1, 0), s2 = newService(d2); ask(s2, OP.limit, w => w.u8(1)); const before = lastSeq(engineOf(d2))
@@ -122,6 +138,7 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   is(L.emperor_commit(db), OK, "commit"); const waits = (what: number, build: Build): boolean => { startSeeing(engineOf(db), 0n); ask(s, what, build); return seenSeq(engineOf(db)) > durableSeq(engineOf(db)) }, put2 = (id: number, x: Row): number => ask(s, OP.update, w => { w.u32(next.t).i64(id).u16(1).u16(3).value("i32", x.views) }).status
   is(put2(1, { views: 77 }), OK, "a change that is not safe yet"); const row1: Build = w => w.u32(next.t).i64(1), row7: Build = w => w.u32(next.t).i64(7), slug = (v: string): Build => w => w.u32(next.t).short("slug").u8(1).value("text", v).u8(0).u32(1).short("")
   is([waits(OP.get, row1), waits(OP.get, row7), waits(OP.get, w => w.u32(next.t).i64(3)), waits(OP.query, slug("a")), waits(OP.query, slug("\uFEFFb")), waits(OP.query, w => w.u32(next.t).short("").u8(0).u8(0).u32(9).short(""))], [true, false, true, true, false, true], "who waits")
+  is(waits(OP.find, w => w.u32(next.t).u8(1).short("").u32(1).u16(0).u8(0).u32(1).u32(0).u16(3).u8(1).value("i32", 77)), true, "filtered count waits for the change")
   is(L.emperor_commit(db), OK, "commit"); is(waits(OP.get, row1), false, "nobody afterwards")
   // Adding to numbers.
   const plus = (id: number, kind: string, f: number, v: unknown): number => ask(s, OP.add, w => w.u32(next.t).i64(id).u16(1).u16(f).value(kind, v)).status, views = (): number => { const { r } = ask(s, OP.get, row1); r.value("i64"); r.value("text"); r.value("i32"); return r.value("i32") }

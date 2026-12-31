@@ -145,3 +145,57 @@ export function totalsOf(kinds, totals) {
 }
 export const knows = (how, ...names) => { if (!isPlain(how)) wrong("this is no question: it is an object, like { where: { name: \"Ana\" } }"); for (const name of Object.keys(how)) if (!names.includes(name)) wrong(`there is no \`${name}\` here, only ${names.join(", ")}`) }
 export const amount = (name, n) => typeof n === "bigint" ? amount(name, Number(n)) : Number.isSafeInteger(n) && n >= 0 ? BigInt(n) : wrong(`\`${name}\` is a whole number from 0 on`)
+
+/** Parent fields needed for related rows travel with the projection and are removed after the last relation. */
+export function selectionOf(kinds, id, how) {
+  knows(how, "where", "any", "all", "order", "limit", "skip", "fields", "with")
+  const { fields, with: others = {} } = how
+  if (how.limit !== undefined) amount("limit", how.limit)
+  if (how.skip !== undefined) amount("skip", how.skip)
+  const join = Object.entries(others).map(([as, bring]) => {
+    if (typeof bring?.bring !== "function") wrong(`with ${as}: say other.by("field") or other.of("field")`)
+    if (kinds.has(as)) wrong(`with ${as}: the row has a field ${as} already`)
+    return [as, bring, bring.needs ?? id]
+  })
+  const check = name => { if (!kinds.has(name)) wrong(`there is no field ${name}`) }
+  fields?.forEach(check)
+  for (const [, , name] of join) check(name)
+  const only = fields === undefined ? undefined : [...fields, ...join.map(j => j[2])]
+  return { only, join }
+}
+
+export function projectRows(rows, fields, join) {
+  if (fields !== undefined) for (const [, , name] of join) if (!fields.includes(name)) for (const row of rows) delete row[name]
+  return rows
+}
+
+/** One lookup per relation, on either kind of table. The caller runs the lookup synchronously or awaits it. */
+export function relationOf(kinds, id, field, how, many, load) {
+  if (many) knows(how, "where", "any", "all", "order", "fields", "with", "key")
+  else knows(how, "where", "any", "all", "fields", "with", "key")
+  const { key, ...question } = how, child = many ? field : key ?? id
+  if (!kinds.has(child)) wrong(`there is no field ${child}`)
+  return { needs: many ? key : field, bring(rows, as, primary) {
+    const parent = many ? key ?? primary : field, found = new Map()
+    for (const row of rows) if (row[parent] !== null) found.set(asKey(row[parent]), row[parent])
+    const ids = [...found.values()]
+    if (ids.length === 0) { for (const row of rows) row[as] = many ? [] : null; return }
+    if (Object.hasOwn(question.where ?? {}, child)) wrong(`${child} is what the rows are brought by, so it cannot be in \`where\``)
+    const lookup = { ...question, where: { ...question.where, [child]: ids } }
+    if (how.fields !== undefined) lookup.fields = [...how.fields, child]
+    return load(lookup, children => {
+      for (const k of found.keys()) found.set(k, many ? [] : null)
+      for (const row of children) {
+        const k = asKey(row[child])
+        if (many) found.get(k).push(row)
+        else found.set(k, row)
+        if (how.fields !== undefined && !how.fields.includes(child)) delete row[child]
+      }
+      for (const row of rows) row[as] = found.get(asKey(row[parent])) ?? (many ? [] : null)
+    })
+  } }
+}
+
+export function explain(plan, order) {
+  return { index: plan.index, equal: plan.keys.length - plan.lists, list: plan.lists > 0 ? plan.ways : 0, range: plan.from !== null || plan.until !== null, checks: plan.left.length, sorts: order.length > 0 && !plan.ordered }
+}
