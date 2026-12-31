@@ -166,16 +166,19 @@ export function choiceOf(all, { order, having = {} }) {
   if (by.length > 8 || must.length > 8) wrong("a group takes at most 8 conditions and 8 parts of an order")
   return { by, must }
 }
-export const knows = (how, ...names) => { if (!isPlain(how)) wrong("this is no question: it is an object, like { where: { name: \"Ana\" } }"); for (const name of Object.keys(how)) if (!names.includes(name)) wrong(`there is no \`${name}\` here, only ${names.join(", ")}`) }
+const knowsOf = (how, names) => { if (!isPlain(how)) wrong("this is no question: it is an object, like { where: { name: \"Ana\" } }"); for (const name of Object.keys(how)) if (!names.includes(name)) wrong(`there is no \`${name}\` here, only ${names.join(", ")}`) }
+export const knows = (how, ...names) => knowsOf(how, names)
 export const amount = (name, n) => typeof n === "bigint" ? amount(name, Number(n)) : Number.isSafeInteger(n) && n >= 0 ? BigInt(n) : wrong(`\`${name}\` is a whole number from 0 on`)
 
+const QUESTION = ["where", "any", "all", "order", "limit", "skip", "fields", "with"], NO_JOIN = Object.freeze([]), WHOLE_ROWS = Object.freeze({ only: undefined, join: NO_JOIN })
 /** Parent fields needed for related rows travel with the projection and are removed after the last relation. */
 export function selectionOf(kinds, id, how) {
-  knows(how, "where", "any", "all", "order", "limit", "skip", "fields", "with")
-  const { fields, with: others = {} } = how
+  knowsOf(how, QUESTION)
+  const { fields, with: others } = how
   if (how.limit !== undefined) amount("limit", how.limit)
   if (how.skip !== undefined) amount("skip", how.skip)
-  const join = Object.entries(others).map(([as, bring]) => {
+  if (others === undefined && fields === undefined) return WHOLE_ROWS
+  const join = others === undefined ? NO_JOIN : Object.entries(others).map(([as, bring]) => {
     if (typeof bring?.bring !== "function") wrong(`with ${as}: say other.by("field") or other.of("field")`)
     if (kinds.has(as)) wrong(`with ${as}: the row has a field ${as} already`)
     return [as, bring, bring.needs ?? id]
