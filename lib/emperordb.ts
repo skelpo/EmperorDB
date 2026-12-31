@@ -9,14 +9,14 @@ import { indexIsReady, openBucket, tidyTable, treeOfTable } from "../src/catalog
 import { beginBackup, stepBackup } from "../src/backup.ts"
 import { Cursor, cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { Description, freeDescription, openDescribed, readDescription, takeParts } from "../src/describe.ts"
-import { diskClose, diskLock } from "../src/disk.ts"
+import { diskClose, diskLock, diskSyncEnd, diskSyncIsDone, diskSyncStart, SyncJob } from "../src/disk.ts"
 import { makeFolder, openFolder, whatIs } from "../src/folder.ts"
 import { Engine, BAD_ARGUMENT, CHANGED, EXISTS, IN_USE, IO_ERROR, MORE, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { readValue, valueSize } from "../src/long.ts"
 import { beginOperation, fix } from "../src/pool.ts"
 import { MAX_KEY, MAX_VALUE } from "../src/record.ts"
 import { BOOL, freeWriter, getBool, getI32, getI64, I32, I64, isNull, isOutside, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, startRow, TEXT, textLength, textStart, valueOf, Writer } from "../src/row.ts"
-import { begin, checkpoint, closeStore, commit, create, del, end, openForReading, openStore, put, undo } from "../src/store.ts"
+import { begin, checkpoint, closeStore, commit, create, del, end, openForReading, openStore, put, synced, undo, writeGroup } from "../src/store.ts"
 import { COPY_ROOM, copyRow, copyRowAt, copyText, deleteRow, entryId, findOnly, freeTable, insertRow, ROW_AT, startsWith, Table, updateRow } from "../src/table.ts"
 import { cellAt, childPage, compare, find } from "../src/tree.ts"
 
@@ -48,6 +48,8 @@ export class emperor_db {
   status: i32 = OK
   trees: Uint8Array | null = null // tree -> BUCKET when it is a bucket that was opened, TABLE when it has the rows of a table that is open
   tables: u32 = 0 // open ones
+  saving: SyncJob | null = null // the sync that `emperor_save_start` began
+  savedTo: u64 = 0n // the last change that it covers
 }
 export class emperor_table {
   db: emperor_db | null = null
@@ -124,6 +126,7 @@ function makeIn(db: emperor_db, folder: Uint8Array, frames: u32): void {
 export function emperor_status(db: emperor_db): i32 { return db.e === null ? db.status : db.e!.status }
 export function emperor_close(db: emperor_db): i32 {
   if (db.tables > 0) return BAD_ARGUMENT
+  if (db.saving !== null) saved(db)
   const status = db.e === null ? db.status : closeStore(db.e!)
   free(db.trees!)
   free(db)
@@ -132,7 +135,35 @@ export function emperor_close(db: emperor_db): i32 {
 export function emperor_begin(db: emperor_db): i32 { return db.e === null ? db.status : begin(db.e!, 0n) }
 export function emperor_end(db: emperor_db): i32 { return db.e === null ? db.status : end(db.e!) }
 export function emperor_undo(db: emperor_db): i32 { return db.e === null ? db.status : undo(db.e!) }
-export function emperor_commit(db: emperor_db): i32 { return db.e === null ? db.status : commit(db.e!) }
+export function emperor_commit(db: emperor_db): i32 {
+  if (db.e === null) return db.status
+  if (db.saving !== null) saved(db)
+  return commit(db.e!)
+}
+/** The end of the sync that is under way; waits for it. */
+function saved(db: emperor_db): i32 {
+  const ok = diskSyncEnd(db.saving!)
+  db.saving = null
+  return synced(db.e!, db.savedTo, ok)
+}
+export function emperor_save_start(db: emperor_db): i32 {
+  if (db.e === null) return db.status
+  if (db.saving !== null) return MORE
+  const e = db.e!
+  if (e.readOnly) return e.status
+  e.shared = true // so that a full group does not wait for the disk either
+  const status = writeGroup(e)
+  if (status !== OK || !e.unsynced) return status
+  db.savedTo = e.seq
+  db.saving = diskSyncStart(e.groupLog === 0 ? e.logFile0 : e.logFile1)
+  return MORE
+}
+export function emperor_save_done(db: emperor_db): i32 {
+  if (db.saving === null) return emperor_status(db)
+  return diskSyncIsDone(db.saving!) ? saved(db) : MORE
+}
+export function emperor_last_change(db: emperor_db): u64 { return db.e === null ? 0n : db.e!.seq }
+export function emperor_safe_change(db: emperor_db): u64 { return db.e === null ? 0n : db.e!.durable }
 export function emperor_checkpoint(db: emperor_db): i32 { return db.e === null ? db.status : checkpoint(db.e!) }
 export function emperor_backup(db: emperor_db, folder: Uint8Array): i32 {
   if (db.e === null) return db.status

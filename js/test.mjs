@@ -76,6 +76,24 @@ db.transaction(() => { for (let i = 0; i < 100; i++) b.put("k" + i, big.slice(0,
 same([b.get("k0").length, b.get("k99").length], [100000, 100099], "10 MB in one"); b.put("huge", "y".repeat(5000000)); same(b.getText("huge").length, 5000000, "a value of 5 MB")
 fails(() => b.put("huge", new Uint8Array(16777217)), 8, "one of more than 16 MB"); for (let i = 0; i < 100; i++) b.delete("k" + i); b.delete("huge")
 
+// Saving while the program goes on
+{
+  let turns = 0, on = true
+  const turn = () => { turns++; if (on) setTimeout(turn, 0) }
+  turn(); await db.saved()
+  const order = []
+  for (let round = 0; round < 20; round++) {
+    const all = Array.from({ length: 50 }, async (_, i) => { b.put("s" + i, "r" + round); await db.saved(); order.push(i); return b.getText("s" + i) })
+    same((await Promise.all(all)).every(v => v === "r" + round), true, "each has its change")
+  }
+  on = false; same([turns > 20, order.length], [true, 1000], "other work went on")
+  b.put("last", "1"); const first = db.saved(); b.put("last", "2"); db.commit(); await first; await db.saved()
+  db.transaction(() => { b.put("last", "3"); db.saved() }); await db.saved(); same(b.getText("last"), "3", "asked in a transaction")
+  const other = open(folder + "-saved"), o = other.bucket("o"); o.put("x", "1"); const pending = other.saved(); o.put("y", "2"); const next = other.saved(); other.close(); await pending; await next
+  let gone = null; try { await other.saved() } catch (error) { gone = error }; same(/closed/.test(gone?.message), true, "closed")
+  const again = open(folder + "-saved"); same([again.bucket("o").getText("x"), again.bucket("o").getText("y")], ["1", "2"], "all saved by close"); again.close()
+}
+
 // Another description, a mistake in one, a backup, closing
 fails(() => db.table("all", TEXT), 9, "the same table twice")
 t.close()

@@ -542,5 +542,11 @@
   ["large", "src/undo.ts", "  if (e.undoEnd + kn + MAX_INLINE + ENTRY > e.undo!.length) {", "  if (e.undoEnd + kn + ENTRY > e.undo!.length) {"],
   ["large", "src/long.ts", "  if (4 * e.oldCount === e.old!.length) {", "  if (4 * e.oldCount === e.old!.length && e.saving) {"],
   ["large", "src/store.ts", "(changed < e.pages ? changed : e.pages)", "changed"],
-  ["large", "src/store.ts", "  if (vn > MAX_LOGGED || from", "  if (from"]
+  ["large", "src/store.ts", "  if (vn > MAX_LOGGED || from", "  if (from"],
+  ["lib", "lib/emperordb.ts", "  db.savedTo = e.seq\n  db.saving", "  db.savedTo = e.seq + 1n\n  db.saving"],
+  ["lib", "lib/emperordb.ts", "  if (db.saving !== null) saved(db)\n  return commit(db.e!)", "  return commit(db.e!)"],
+  ["lib", "lib/emperordb.ts", "  return synced(db.e!, db.savedTo, ok)", "  return synced(db.e!, db.e!.seq, ok)"],
+  ["lib", "lib/emperordb.ts", "  return synced(db.e!, db.savedTo, ok)", "  return synced(db.e!, db.savedTo, true)"],
+  ["lib", "lib/emperordb.ts", "  if (db.saving !== null) return MORE\n  const e", "  const e"],
+  ["lib", "lib/emperordb.ts", "diskSyncStart(e.groupLog === 0 ? e.logFile0 : e.logFile1)", "diskSyncStart(e.groupLog === 0 ? e.logFile1 : e.logFile0)"]
 ]

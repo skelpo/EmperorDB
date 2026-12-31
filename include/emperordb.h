@@ -59,11 +59,19 @@ int32_t emperor_begin(emperor_db *db);
 int32_t emperor_end(emperor_db *db);
 int32_t emperor_undo(emperor_db *db); /* instead of end: takes all back */
 int32_t emperor_commit(emperor_db *db);
+/* As commit, but the disk works while the program goes on; also more changes can be made meanwhile. `save_start` returns OK
+ * when everything is safe already, else MORE: then ask `save_done` now and then, which returns MORE until the disk is done.
+ * What is changed after a `save_start` needs another one, after that. All changes up to number `safe_change` are safe, and
+ * `last_change` is the number of the last one: so a server knows who may be told. */
+int32_t emperor_save_start(emperor_db *db);
+int32_t emperor_save_done(emperor_db *db);
+uint64_t emperor_last_change(emperor_db *db);
+uint64_t emperor_safe_change(emperor_db *db);
 int32_t emperor_checkpoint(emperor_db *db); /* never needed: makes the next open faster */
 /* Copies the database into a folder that has none, and checks every page. */
 int32_t emperor_backup(emperor_db *db, EMPEROR_BYTES folder, uint32_t folder_length);
 
-/* ---- Keys and values: a bucket has keys of 1 to 1,024 bytes in their order, and values of up to 262,144 bytes ---- */
+/* ---- Keys and values: a bucket has keys of 1 to 1,024 bytes in their order, and values of up to 16 MB ---- */
 
 /* The number of the bucket with this name, which is made when it is not there; 0 after an error. */
 uint32_t emperor_bucket(emperor_db *db, EMPEROR_BYTES name, uint32_t name_length);

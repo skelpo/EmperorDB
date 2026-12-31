@@ -4,6 +4,7 @@ export class EmperorError extends Error { status: number }
 export function open(folder: string, how?: { memory?: number; create?: boolean; readOnly?: boolean }): Database
 export class Database {
   commit(): void
+  saved(): Promise<void>
   transaction<T>(work: () => T): T
   table<R extends object = Row>(name: string, description: string): Table<R>
   bucket(name: string): Bucket

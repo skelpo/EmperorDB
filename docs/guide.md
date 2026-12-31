@@ -186,6 +186,20 @@ db.commit()
 
 After a crash either both changes are there or none. If your function throws an error, all its changes are taken back. It must not be `async`: such a function is refused before it starts. If it returns a promise in another way, it is taken back too, and the database takes no changes until that promise has ended. One transaction can change about half of the memory that the database may use: 32 MB, or more with a larger `memory` in `open`. If it has more than 512 KB of changes or a value over 256 KB, it is saved at its end already, without waiting for `commit`. A commit can cover any number of transactions.
 
+### Saving without waiting
+
+`commit` blocks the program until the disk is done, some milliseconds. In a server with many users use `saved` instead:
+
+```js
+app.post("/order", async (request, response) => {
+  const id = db.transaction(() => orders.insert(request.body))
+  await db.saved()          // others are served meanwhile, and all who wait share one sync
+  response.json({ id })
+})
+```
+
+Wait for `saved` also before an answer that only has data that was read: the change that it shows may be from somebody who is still waiting. When everything is safe already, it does not wait. In C this is `emperor_save_start` and `emperor_save_done`.
+
 ## Backup
 
 ```js
@@ -218,7 +232,7 @@ After 3, 4 or 6 the database takes no further calls. Close it and open it again:
 
 - One program at a time can have a database open for changes.
 - One thread at a time may use it. With several threads, put a lock around it.
-- `commit` blocks the thread until the disk is done.
+- `commit` blocks the thread until the disk is done; `saved` does not.
 - Keys up to 1,024 bytes, texts and values up to 16 MB.
 - Up to 1,000 trees in one database. A bucket is one, and so is a table and each of its indexes.
 - Files are not encrypted.

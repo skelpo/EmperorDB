@@ -6,7 +6,7 @@ import { check as wholeProblem } from "../src/verify.ts"
 import { create } from "../src/store.ts"
 import { folderAbove } from "../src/folder.ts"
 import { durableSeq, lastSeq } from "../src/access.ts"
-import { simCalls, simCrash, simDamage, simForget, simNoFolders, simPlan, simPlanReads, simReset, simUnsure } from "../src/disk.ts"
+import { simCalls, simCrash, simDamage, simForget, simNoFolders, simPlan, simPlanReads, simReset, simSyncIsSlow, simUnsure } from "../src/disk.ts"
 
 let checks = 0, failed = 0, rng = 1, place = "fixed"
 function check(ok: boolean, what: string): void { checks++; if (!ok) { failed++; if (failed < 20) console.log(`FAILED ${place}: ${what}`) } }
@@ -192,13 +192,38 @@ for (const [path, above] of [["d", "."], ["d/", "."], ["a/d", "a"], ["a/d//", "a
   const db = fresh(), k = L.emperor_bucket(db, b("k")); is(L.emperor_get(db, k + 1, b("x"), out), -2, "no bucket"); is(L.emperor_get(db, k, none, out), -1, "no key is empty"); is(L.emperor_get(db, k, new Uint8Array(1025), out), -1, "nor so long"); L.emperor_close(db)
 }
 
+{ // saving while the program goes on
+  simSyncIsSlow(true)
+  const db = fresh(), k = L.emperor_bucket(db, b("k")), at = (): bigint => L.emperor_last_change(db)
+  is(L.emperor_commit(db), OK, "commit"); is(L.emperor_safe_change(db), at(), "all is safe"); is(L.emperor_save_start(db), OK, "nothing to save"); is(L.emperor_save_done(db), OK, "nor to wait for")
+  let waited = 0
+  for (let i = 0; i < 40; i++) {
+    L.emperor_put(db, k, b("a" + i), b("1")); const first = at(); is(L.emperor_save_start(db), MORE, "under way"); check(L.emperor_safe_change(db) < first, "not safe yet")
+    L.emperor_put(db, k, b("b" + i), b("2")); is(L.emperor_save_start(db), MORE, "only one at a time")
+    let s = MORE; while ((s = L.emperor_save_done(db)) === MORE) waited++
+    is(s, OK, "done"); is(L.emperor_safe_change(db), first, "only what was there at the start is safe")
+    if (i % 4 === 0) continue
+    is(L.emperor_save_start(db), MORE, "the next one"); L.emperor_put(db, k, b("c" + i), b("3"))
+    if (i % 4 === 1) { is(L.emperor_commit(db), OK, "commit in the middle"); is(L.emperor_safe_change(db), at(), "all of it"); is(L.emperor_save_done(db), OK, "nothing is left to wait for") }
+    if (i % 4 === 2) { is(L.emperor_begin(db), OK, "begin"); is(L.emperor_put(db, k, b("d"), b("4")), OK, "inside"); while (L.emperor_save_done(db) === MORE) waited++; is(L.emperor_save_start(db), BAD, "not in a transaction"); is(L.emperor_undo(db), OK, "undo") }
+    if (i % 4 === 3) { is(L.emperor_begin(db), OK, "begin"); is(L.emperor_put(db, k, b("e"), new Uint8Array(270000)), OK, "a large transaction"); is(L.emperor_end(db), OK, "end"); is(L.emperor_safe_change(db), at(), "a checkpoint makes it safe"); while (L.emperor_save_done(db) === MORE) waited++; is(L.emperor_safe_change(db), at(), "and it stays safe") }
+  }
+  check(waited > 40, `asked ${waited} times too early`)
+  L.emperor_put(db, k, b("z"), b("5")); is(L.emperor_save_start(db), MORE, "one more"); L.emperor_put(db, k, b("y"), b("6")); is(L.emperor_close(db), OK, "close in the middle"); simCrash()
+  const again = L.emperor_open(folder, 1, 0), m = L.emperor_bucket(again, b("k")); is(L.emperor_get(again, m, b("z"), out), 1, "z"); is(L.emperor_get(again, m, b("y"), out), 1, "y")
+  L.emperor_put(again, m, b("x"), b("7")); simPlan(0, 2); is(L.emperor_save_start(again), MORE, "one that fails"); let s = MORE; while (s === MORE) s = L.emperor_save_done(again)
+  is(s, IO_ERROR, "it says so"); is(L.emperor_status(again), IO_ERROR, "and the database"); L.emperor_close(again); simPlan(0, 0)
+  const look = L.emperor_open(folder, 1, 2); is(L.emperor_save_start(look), OK, "for reading only"); is(L.emperor_save_done(look), OK, "nothing to save"); L.emperor_close(look); simSyncIsSlow(false)
+}
+
 const first = Number(process.argv[2] ?? 1), seeds = Number(process.argv[3] ?? 40)
 type V = { a: string; n: number | null; note: string | null }
 type State = { rows: Map<bigint, V>; keys: Map<string, string> }
-let crashes = 0, tail = 0, during = 0, updates = 0
+let starts = 0, early = 0, crashes = 0, tail = 0, during = 0, updates = 0
 for (let seed = first; seed < first + seeds && failed === 0; seed++) {
   rng = Math.imul(seed, 0x9e3779b1) | 1; place = "seed " + seed
   const d = "id i64, a text, n i32 null, note text null; index n, a; unique a"
+  simSyncIsSlow(random(3) > 0)
   let db = fresh(seed, 200 + random(400)), k = L.emperor_bucket(db, b("k")), t = table(db, d)
   is(L.emperor_commit(db), OK, "commit")
   let states: State[] = []
@@ -250,6 +275,8 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
       if (status !== OK) { check(L.emperor_status(db) !== OK, "end gives " + status); break }
       if (Number(lastSeq(engineOf(db))) === seq) { if (changed === 0 || states.length === seq + 1) states.length = seq + 1; else check(false, "a change without a number") } else if (changed === 0) states[seq + 1] = now
       if (random(8) === 0) { status = L.emperor_commit(db); if (status === OK) confirmed = Number(durableSeq(engineOf(db))) }
+      if (status === OK && random(6) === 0) { status = L.emperor_save_start(db); if (status === MORE) { starts++; status = OK } }
+      if (status === OK && random(3) === 0) { status = L.emperor_save_done(db); if (status === MORE) { early++; status = OK } }
       if (random(25) === 0 && status === OK) { // all of it, while rows and keys go
         simPlan(0, 0)
         const live = states[Number(lastSeq(engineOf(db)))], q = L.emperor_query_new(t, b("n, a")), order = [...live.rows].sort(([, x], [, y]) => x.n !== y.n ? (x.n === null ? -1 : y.n === null ? 1 : x.n - y.n) : x.a < y.a ? -1 : 1)
@@ -284,6 +311,6 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
   }
   L.emperor_table_close(t); L.emperor_close(db)
 }
-console.log(`lib: ${checks} checks, ${failed} failed, ${crashes} crashes (${tail} times the last changes were gone), ${updates} updates, ${during} rows deleted during a query`)
-if (seeds >= 40 && (tail < 20 || during < 50 || updates < 500)) { console.log("FAILED: the hard cases are missing"); failed++ }
+console.log(`lib: ${checks} checks, ${failed} failed, ${crashes} crashes (${tail} times the last changes were gone), ${updates} updates, ${during} rows deleted during a query, ${starts} saves beside the work, asked ${early} times too early`)
+if (seeds >= 40 && (tail < 20 || during < 50 || updates < 500 || starts < 100 || early < 100)) { console.log("FAILED: the hard cases are missing"); failed++ }
 if (failed > 0) process.exit(1)

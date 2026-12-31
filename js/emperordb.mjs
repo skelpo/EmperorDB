@@ -9,12 +9,13 @@
 //
 // An i64 is a bigint, a field of the kind `bytes` a Uint8Array; the other kinds are what one expects.
 
+import { Saves } from "./saves.mjs"
 import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
 export { EmperorError }
 
 const FUNCTIONS = {
   open: ["ptr", "buf", "u32", "u32", "u32"], status: ["i32", "ptr"], close: ["i32", "ptr"], begin: ["i32", "ptr"], end: ["i32", "ptr"], undo: ["i32", "ptr"],
-  commit: ["i32", "ptr"], checkpoint: ["i32", "ptr"], backup: ["i32", "ptr", "buf", "u32"], bucket: ["u32", "ptr", "buf", "u32"],
+  commit: ["i32", "ptr"], save_start: ["i32", "ptr"], save_done: ["i32", "ptr"], last_change: ["u64", "ptr"], safe_change: ["u64", "ptr"], checkpoint: ["i32", "ptr"], backup: ["i32", "ptr", "buf", "u32"], bucket: ["u32", "ptr", "buf", "u32"],
   put: ["i32", "ptr", "u32", "buf", "u32", "buf", "u32"], delete: ["i32", "ptr", "u32", "buf", "u32"], get: ["i32", "ptr", "u32", "buf", "u32", "buf", "u32"],
   scan_new: ["ptr", "ptr", "u32", "buf", "u32"], scan_next: ["i32", "ptr"], scan_key: ["i32", "ptr", "buf", "u32"], scan_value: ["i32", "ptr", "buf", "u32"], scan_free: ["void", "ptr"],
   table_open: ["ptr", "ptr", "buf", "u32", "buf", "u32"], table_status: ["i32", "ptr"], table_mistake: ["i32", "ptr"], table_tidy: ["i32", "ptr", "u32"], table_rows: ["u64", "ptr"], table_close: ["void", "ptr"],
@@ -68,8 +69,9 @@ export function open(folder, { memory = 0, create = true, readOnly = false } = {
 export class Database {
   #db
   #tables = new Set()
+  #saves
   #late = 0 // functions of transactions that turned out to wait, and still run
-  constructor(db) { this.#db = db }
+  constructor(db) { this.#db = db; this.#saves = new Saves(c, db) }
   get #open() { if (this.#db === null) throw new Error("EmperorDB: the database is closed"); return this.#db }
   /** For everything that can change something. What a refused transaction still does must not get in as changes on their own. */
   get #change() {
@@ -80,6 +82,12 @@ export class Database {
 
   /** Everything up to now survives a crash and a power failure when this returns. */
   commit() { must(c.commit(this.#open), "commit") }
+  /**
+   * The same without blocking the program: resolves when everything up to now survives, and other work goes on meanwhile.
+   * Many who wait at once share one sync. A server waits for it before each answer, also when it has only read: the change
+   * that it saw may not be safe yet. When everything is safe already this costs next to nothing.
+   */
+  async saved() { this.#open; must(await this.#saves.now(), "save") }
   /** The changes that `work` makes are one: all of them or none. After an exception there is none. It must not wait for anything. */
   transaction(work) {
     const db = this.#change, no = "EmperorDB: a transaction cannot wait: its function must not be async"
@@ -122,7 +130,9 @@ export class Database {
     for (const table of [...this.#tables]) table.close()
     const db = this.#db
     this.#db = null
-    must(c.close(db), "close")
+    const status = c.close(db)
+    this.#saves.end(status)
+    must(status, "close")
   }
   [Symbol.dispose]() { this.close() }
 }

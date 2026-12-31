@@ -5,6 +5,7 @@
 The files are the same, but 0.2 cannot check a database that has values over 256 KB.
 
 - **Large transactions.** One transaction can change about half of the memory of the database. Until now 512 KB of changes were the most.
+- **Saving without blocking.** `await db.saved()` lets the program go on while the disk works, and all who wait share one sync. In C: `emperor_save_start` and `emperor_save_done`.
 - **Large values.** Values and texts can have up to 16 MB, until now 256 KB.
 
 ## 0.2.0
