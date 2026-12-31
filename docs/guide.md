@@ -1,6 +1,6 @@
 # EmperorDB guide
 
-EmperorDB is a database that runs inside your program. There is no server to install or to start. You open a folder, and that folder is the database. When several programs need the same data at the same time, use the [server](server.md).
+EmperorDB is a database that runs inside your program. There is no server to install or to start. You open a folder, and that folder is the database. When several programs need the same data at the same time, use the [server](https://github.com/skelpo/EmperorDB/blob/main/docs/server.md).
 
 It stores data in two ways:
 
