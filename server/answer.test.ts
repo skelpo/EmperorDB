@@ -109,7 +109,14 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   const keys: string[] = []; let from = "", behind = 0
   for (;;) { const { status, r } = ask(s, OP.scan, w => w.u32(bucket).short(from).u8(behind).u32(7)); is(status, OK, "scan"); for (let n = r.u32(); n > 0; n--) { from = r.text(r.short()); keys.push(from); r.long() } behind = 1; if (r.u8() === 0) break }
   is(keys, ["big", ...Array.from({ length: 25 }, (_, i) => "k" + String(i).padStart(2, "0")).filter(k => k !== "k07")], "all keys, once")
+  // A client goes on with a query after the server was started again.
+  const about = "id i64, slug text, more i32 = 3, views i32 = 0, yes bool = true, note bytes null; unique slug", ids = (r: any): bigint[] => Array.from({ length: r.u32() }, () => { const id = r.value("i64"); r.value("text"); r.value("i32"); r.value("i32"); r.value("bool"); r.value("bytes"); return id })
+  const some = (s: Service, t: number, most: number, more: Uint8Array): { got: bigint[]; more: Uint8Array } => { const { r } = ask(s, OP.query, w => w.u32(t).short("").u8(0).u8(0).u32(most).short(more)); return { got: ids(r), more: r.short() } }
+  const one = some(s, next.t, 2, new Uint8Array(0)), keep = one.more.slice()
   freeService(s); is(wholeProblem(db.e!), "", "the database"); is(L.emperor_close(db), OK, "close")
+  const again = L.emperor_open(folder, 1, 0), s2 = newService(again), t2 = open(s2, "posts", about).t
+  is([one.got, some(s2, t2, 9, keep).got], [[1n, 7n], [8n, 9n]], "the rest of the rows, from another start")
+  freeService(s2); is(L.emperor_close(again), OK, "close again")
 }
 for (let seed = first; seed < first + seeds; seed++) {
   rng = Math.imul(seed, 0x9e3779b1) | 1; place = "seed " + seed
