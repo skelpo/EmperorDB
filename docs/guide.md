@@ -161,6 +161,13 @@ All lines of `where` must hold. For "one of these" across fields there is `any`:
 customers.find({ any: [{ email: { has: "ana" } }, { name: { has: "ana" } }], order: "name", limit: 25, skip: 50 })
 ```
 
+When several such choices must hold together, put them into `all`, a list of questions. This is a search for every word that somebody typed:
+
+```js
+const words = "ana berlin".split(" ")
+customers.find({ all: words.map(w => ({ any: [{ name: { has: w } }, { city: { has: w } }] })) })
+```
+
 `fields: ["id", "total"]` gives only these fields. `count` takes the same object as `find` and ignores `limit` and `skip`, which is what a list with pages needs.
 
 ### Rows of other tables
@@ -192,7 +199,7 @@ There are `count`, `sum`, `min` and `max`. An average is `sum total` divided by 
 
 ### Which index is used
 
-Without an index the database reads the whole table. That takes about a tenth of a second for a million rows that are in memory, and much longer from the disk. So add an index for what your program asks often. It takes the index whose first fields have a value in `where`, then a range or a list, then the order. `index status, createdAt desc` fits the first example here. `orders.how({ … })` takes the same object as `find` and tells you: `{ index: "status, createdAt desc", equal: 1, sorts: false, … }`.
+Without an index the database reads the whole table. That takes about a tenth of a second for a million rows that are in memory, and much longer from the disk. So add an index for what your program asks often. It takes the index of which the most first fields have a value or a list in `where`, then one with a range for the next field, then one with the order. `index status, createdAt desc` fits the first example here. `orders.how({ … })` takes the same object as `find` and tells you: `{ index: "status, createdAt desc", equal: 1, sorts: false, … }`.
 
 ### Row by row
 

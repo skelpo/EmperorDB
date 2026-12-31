@@ -9,9 +9,9 @@ import { BOOL, getBool, getI32, getI64, I32, I64, isNull, TEXT } from "./row.ts"
 import type { Table } from "./table.ts"
 
 const MOST_FIELDS = 32
-const TEXT_PART = 256 // of a text only so many bytes decide the order; a group has all of it in common
-const ROOM = MOST_FIELDS * (2 * TEXT_PART + 3) + 9 // for one key
+const ROOM = MOST_FIELDS * (2 * 256 + 3) + 9 // for one key at first; long texts get more
 const MOST_BYTES = 1 << 30
+const MANY_BYTES = 1 << 24 // from here on, rows behind the wanted ones go sooner
 const SLOTS = 4 // of a total: sum, lowest, highest, and how many were not null
 export const SUM = 0
 export const LOWEST = 1
@@ -95,8 +95,8 @@ export function divided(v: i64, by: i64): i64 {
   return v % by < 0n ? q - 1n : q
 }
 
-/** Writes the key of the row in `b` to `x.key`, of texts at most `part` bytes; how many bytes it has. */
-function keyOf(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Array, part: u32): u32 {
+/** Writes the key of the row in `b` to `x.key`, with all of its texts; how many bytes it has. */
+function keyOf(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Array): u32 {
   const l = t.layout!
   let at: u32 = 0, k = x.key!
   for (let i: u32 = 0; i < x.fieldCount; i++) {
@@ -108,7 +108,7 @@ function keyOf(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Ar
       else if (kind === I32) at = keyI32(k, at, getI32(l, b, 0, f))
       else if (kind === I64) at = keyI64(k, at, x.per > 1n ? divided(getI64(l, b, 0, f), x.per) : getI64(l, b, 0, f))
       else {
-        const all = bringText(e, t, texts, id, b, f), n: u32 = all < part ? all : part
+        const n = bringText(e, t, texts, id, b, f)
         if (at + 2 * n + ROOM > k.length) {
           const large = alloc(u8, 2 * (at + 2 * n + ROOM))
           large.set(k.subarray(0, at))
@@ -160,9 +160,9 @@ function add(x: Found, id: i64, n: u32): void {
 
 /** One more row for the order. Rows that are the same in it are in the order of their ids. */
 export function addRow(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Array): void {
-  let n = keyOf(e, t, x, texts, id, b, TEXT_PART)
+  let n = keyOf(e, t, x, texts, id, b)
   n = keyI64(x.key!, n, id)
-  if (x.most > 0 && x.count >= 1024 && x.count >= 4 * x.most) keepFirst(x)
+  if (x.most > 0 && ((x.count >= 1024 && x.count >= 4 * x.most) || (x.keyEnd >= MANY_BYTES && x.count >= 2 * x.most))) keepFirst(x)
   if (!makeRoom(x, n)) { x.tooMuch = true; return }
   add(x, id, n)
 }
@@ -172,7 +172,7 @@ function keepFirst(x: Found): void {
   const keys = x.keys!, from = x.from!, ids = x.ids!, order = x.order!, most = x.most
   let size: u32 = 0
   for (let i: u32 = 0; i < most; i++) size += from[order[i] + 1] - from[order[i]]
-  const keysNow = alloc(u8, 4 * size + 4096), fromNow = alloc(u32, ids.length + 1), idsNow = alloc(i64, ids.length)
+  const keysNow = alloc(u8, (size < MANY_BYTES ? 4 * size : size) + 4096), fromNow = alloc(u32, ids.length + 1), idsNow = alloc(i64, ids.length)
   let at: u32 = 0
   for (let i: u32 = 0; i < most; i++) {
     const one = order[i], start = from[one], end = from[one + 1]
@@ -229,7 +229,7 @@ export function sortAll(x: Found): void {
 
 /** One more row for the groups. */
 export function addToGroup(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Array): void {
-  const n = keyOf(e, t, x, texts, id, b, 0xffffffff), g = groupOf(x, id, n)
+  const n = keyOf(e, t, x, texts, id, b), g = groupOf(x, id, n)
   if (x.tooMuch) return
   x.rows![g] = x.rows![g] + 1n
   const l = t.layout!, totals = x.totals!

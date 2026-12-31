@@ -23,7 +23,7 @@ type Name<R> = Extract<keyof R, string>
 /** What a field must be: a value, one of a list, or for example { ">=": 10, "<": 20 } or { has: "ana" }. */
 export type Asked<V> = V | V[] | { "="?: V | V[]; "!="?: V | V[]; "<"?: V; "<="?: V; ">"?: V; ">="?: V; has?: string | Uint8Array; starts?: string | Uint8Array }
 export type Where<R> = { [K in keyof R]?: Asked<R[K] extends bigint | null ? R[K] | number : R[K]> }
-export type Which<R> = { where?: Where<R>; any?: Where<R>[] }
+export type Which<R> = { where?: Where<R>; any?: Where<R>[]; all?: Which<R>[] }
 export type Question<R> = Which<R> & { order?: string; limit?: number; skip?: number; fields?: Name<R>[] }
 export interface Bring<T> { readonly needs?: string; bring(rows: object[], as: string, id: string): void; readonly type?: T }
 export class Table<R extends object = Row> {

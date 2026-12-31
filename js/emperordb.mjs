@@ -10,7 +10,7 @@
 //
 // An i64 is a bigint, a field of the kind `bytes` a Uint8Array; the other kinds are what one expects.
 
-import { amount, asKey as same, conditionsOf, indexesOf, IS_NULL, knows, NOT_NULL, partsOf, planOf, textOfParts, totalsOf } from "./find.mjs"
+import { amount, asKey as same, conditionsOf, indexesOf, IS_NULL, knows, NOT_NULL, partsOf, planOf, textOfParts, totalsOf, waysOf } from "./find.mjs"
 import { Saves } from "./saves.mjs"
 import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
 export { EmperorError }
@@ -283,10 +283,9 @@ export class Table {
       const name = bytes(plan.index), q = c.query_new(this.#t, at(name), name.length)
       try {
         const give = ({ kind, op, v }) => must(op === IS_NULL ? c.where_null(q) : kind === "bool" ? c.where_bool(q, v ? 1 : 0) : kind === "i32" ? c.where_i32(q, v) : kind === "i64" ? c.where_i64(q, v) : c.where_text(q, at(v), v.length), "where")
-        for (const [i, one] of (plan.list ?? [null]).entries()) {
+        for (const [i, way] of waysOf(plan.keys).entries()) {
           if (i > 0) must(c.where_or(q), "where")
-          plan.fixed.forEach(give)
-          if (one !== null) give(one)
+          way.forEach(give)
           if (plan.until !== null) { give(plan.until); must(c.where_until(q), "where") }
           if (plan.from !== null) { give(plan.from); must(c.where_from(q), "where") }
         }
@@ -315,11 +314,11 @@ export class Table {
   }
 
   /**
-   * The rows that fit, as a list: `where` and `any` say which, `order` in which order, `skip` and `limit` how many, `fields` what of
+   * The rows that fit, as a list: `where`, `any` and `all` say which, `order` in which order, `skip` and `limit` how many, `fields` what of
    * each, and `with` brings rows of other tables along, by `other.by(field)` and `other.of(field)`.
    */
   find(how = {}) {
-    knows(how, "where", "any", "order", "limit", "skip", "fields", "with")
+    knows(how, "where", "any", "all", "order", "limit", "skip", "fields", "with")
     const order = this.#order(how.order), { fields, with: others = {} } = how
     if (how.limit !== undefined) amount("limit", how.limit)
     if (how.skip !== undefined) amount("skip", how.skip)
@@ -347,7 +346,7 @@ export class Table {
   findOne(how = {}) { return this.find({ ...how, limit: 1 })[0] ?? null }
   /** For `with`: the row here whose id is in this field of the other row, or null. `key` names another field here than the id, a unique one. */
   by(field, how = {}) {
-    knows(how, "where", "any", "fields", "with", "key")
+    knows(how, "where", "any", "all", "fields", "with", "key")
     const key = how.key ?? this.#fields[0][0]
     this.#number(key)
     return { needs: field, bring: (rows, as) => {
@@ -358,7 +357,7 @@ export class Table {
   }
   /** For `with`: the rows here that have the id of the other row in this field, as a list. `key` names another field there than the id. */
   of(field, how = {}) {
-    knows(how, "where", "any", "order", "fields", "with", "key")
+    knows(how, "where", "any", "all", "order", "fields", "with", "key")
     this.#number(field)
     return { needs: how.key, bring: (rows, as, id) => {
       const key = how.key ?? id, lists = new Map()
@@ -374,9 +373,9 @@ export class Table {
   }
   /** How many rows fit. `limit`, `skip`, `order`, `fields` and `with` change nothing, so it takes the same question as `find`. */
   count(how = {}) {
-    knows(how, "where", "any", "order", "limit", "skip", "fields", "with")
-    if (Object.keys(how.where ?? {}).length === 0 && how.any === undefined) return this.rows
-    return this.#ask({ where: how.where, any: how.any }, [], q => {
+    knows(how, "where", "any", "all", "order", "limit", "skip", "fields", "with")
+    if (Object.keys(how.where ?? {}).length === 0 && how.any === undefined && how.all === undefined) return this.rows
+    return this.#ask({ where: how.where, any: how.any, all: how.all }, [], q => {
       if (q === null) return 0
       const n = Number(c.query_count(q))
       if (n < 0) { const status = c.query_next(q, this.#row); throw new EmperorError(status === NOT_FOUND || status === OK ? c.status(this.#db()) || 2 : status, "count") }
@@ -384,16 +383,16 @@ export class Table {
     })
   }
   /** The sum of a field over all rows that fit, as a bigint; a null counts as 0. */
-  sum(field, how = {}) { knows(how, "where", "any"); return this.group([], { sum: `sum ${field}` }, how)[0]?.sum ?? 0n }
+  sum(field, how = {}) { knows(how, "where", "any", "all"); return this.group([], { sum: `sum ${field}` }, how)[0]?.sum ?? 0n }
   /**
    * One row for each group: the fields in `by`, and the totals, like { orders: "count", revenue: "sum total", last: "max createdAt" }.
    * A sum is a bigint. With `per` an i64 in `by` is rounded down to a multiple of it, so 86400000 makes days of milliseconds.
    */
   group(by, totals = { count: "count" }, how = {}) {
-    knows(how, "where", "any", "limit", "skip", "per")
+    knows(how, "where", "any", "all", "limit", "skip", "per")
     const parts = by.length === 0 ? [] : this.#order(Array.isArray(by) ? by.join(", ") : by), names = parts.map(p => p[0]), all = totalsOf(this.#kinds, totals), per = how.per === undefined ? 0n : amount("per", how.per)
     for (const [as] of all) if (names.includes(as)) throw new TypeError(`EmperorDB: ${as} is a field and a total`)
-    return this.#ask({ where: how.where, any: how.any }, [], q => {
+    return this.#ask({ where: how.where, any: how.any, all: how.all }, [], q => {
       if (q === null) return []
       const text = bytes(textOfParts(parts))
       must(c.group_by(q, at(text), text.length, per), "group")
@@ -419,7 +418,7 @@ export class Table {
   /** Which index `find` would use, how many of its fields have a value, and whether it still has to sort: to see why something is slow. */
   how(how = {}) {
     const order = this.#order(how.order), plan = this.#plan(how, order)
-    return { index: plan.index, equal: plan.fixed.length, list: plan.list?.length ?? 0, range: plan.from !== null || plan.until !== null, checks: plan.left.length, sorts: order.length > 0 && !plan.ordered }
+    return { index: plan.index, equal: plan.keys.length - plan.lists, list: plan.lists > 0 ? plan.ways : 0, range: plan.from !== null || plan.until !== null, checks: plan.left.length, sorts: order.length > 0 && !plan.ordered }
   }
 
   /** Builds new indexes of a table that has rows, at most `most` rows of one. True as long as there is more to do. */

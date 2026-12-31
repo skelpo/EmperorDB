@@ -186,8 +186,8 @@ int32_t emperor_match_i32(emperor_query *query, uint32_t any, uint32_t field, ui
 int32_t emperor_match_i64(emperor_query *query, uint32_t any, uint32_t field, uint32_t operation, int64_t value);
 int32_t emperor_match_text(emperor_query *query, uint32_t any, uint32_t field, uint32_t operation, EMPEROR_BYTES value, uint32_t value_length);
 
-/* Another order than the index has: "total desc, name". All rows that fit are read and sorted before the first one comes. Of a
- * text the first 256 bytes count; rows that are the same come by id. */
+/* Another order than the index has: "total desc, name". All rows that fit are read and sorted before the first one comes.
+ * Rows that are the same in it come by id. */
 int32_t emperor_query_order(emperor_query *query, EMPEROR_BYTES fields, uint32_t fields_length);
 /* Leaves out the first `skip` rows, or groups, and ends after `most`; -1 is all. */
 int32_t emperor_query_limit(emperor_query *query, int64_t skip, int64_t most);

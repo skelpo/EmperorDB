@@ -121,7 +121,7 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
       }
       is(L.emperor_query_next(q, r), NOT_FOUND, "no more groups")
     } else {
-      if (kind === 2) { const by = [["n", 0], ["n", 1], ["note", 0], ["status", 1], ["long", 0], ["paid", 1]].filter(() => random(3) === 0) as [keyof V, number][]; if (by.length === 0) by.push(["at", 1]); is(L.emperor_query_order(q, b(by.map(([k, down]) => k + (down ? " desc" : "")).join(", "))), OK, "order"); part.sort((a, c) => { for (const [k, down] of by) { const x = order(cut(a[k]), cut(c[k])); if (x !== 0) return down ? -x : x } return byId(a, c) }); sorted++; place += " by " + by.join(" ") }
+      if (kind === 2) { const by = [["n", 0], ["n", 1], ["note", 0], ["status", 1], ["long", 0], ["paid", 1]].filter(() => random(3) === 0) as [keyof V, number][]; if (by.length === 0) by.push(["at", 1]); is(L.emperor_query_order(q, b(by.map(([k, down]) => k + (down ? " desc" : "")).join(", "))), OK, "order"); part.sort((a, c) => { for (const [k, down] of by) { const x = order(a[k], c[k]); if (x !== 0) return down ? -x : x } return byId(a, c) }); sorted++; place += " by " + by.join(" ") }
       if (random(2) === 0) { const skip = random(3) === 0 ? random(60) : 0, most = random(4) === 0 ? 0 : random(300); is(L.emperor_query_limit(q, BigInt(skip), BigInt(most)), OK, "limit"); part = part.slice(skip, skip + most); place += ` limit ${skip} ${most}` }
       is(ids(q, r).join(), part.map(v => v.id).join(), "the rows")
     }
@@ -140,7 +140,6 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
     }
   }
 }
-function cut(v: unknown): unknown { return typeof v === "string" ? v.slice(0, 256) : v }
 console.log(`find: ${checks} checks, ${failed} failed, ${asked} questions with ${hits} rows, ${sorted} sorted, ${grouped} in groups, ${parted} in several parts, ${broken} with a failed read`)
 if (seeds >= 20 && (sorted < 100 || grouped < 100 || broken < 20 || parted < 100)) { console.log("FAILED: the hard cases are missing"); failed++ }
 if (failed > 0) process.exit(1)

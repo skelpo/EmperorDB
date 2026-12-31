@@ -3,7 +3,7 @@ import { bytes, mustFit } from "./values.mjs"
 
 export const EQUAL = 1, OTHER = 2, LESS = 3, AT_MOST = 4, MORE_THAN = 5, AT_LEAST = 6, HAS = 7, STARTS = 8, IS_NULL = 9, NOT_NULL = 10
 const WORDS = { "=": EQUAL, "!=": OTHER, "<": LESS, "<=": AT_MOST, ">": MORE_THAN, ">=": AT_LEAST, has: HAS, starts: STARTS }
-const MOST_WAYS = 1000 // groups that one `any` can become
+const MOST_WAYS = 1000 // groups that one `any` can become, and ways to choose from several lists
 const wrong = what => { throw new TypeError("EmperorDB: " + what) }
 
 /** [[field, whether it goes down], …] for each index in a description. */
@@ -38,13 +38,17 @@ function groupsOf(kinds, where) {
   }
   return groups
 }
-const same = c => c.op + ":" + (c.v instanceof Uint8Array ? c.v.join() : String(c.v))
-/** No value twice, or its rows would come twice. */
+const same = c => c.name + ":" + c.op + ":" + (c.v instanceof Uint8Array ? c.v.join() : String(c.v))
+/** No condition twice, or an index would bring its rows twice. */
 const without2 = list => [...new Map(list.map(c => [same(c), c])).values()]
 
-/** Everything that `how` asks for as groups. `any` has some `where`s, of which one must hold. */
-export function conditionsOf(kinds, { where = {}, any }) {
+/** Everything that `how` asks for as groups. `any` has some `where`s, of which one must hold; `all` has questions, and all must hold. */
+export function conditionsOf(kinds, { where = {}, any, all }) {
   const groups = groupsOf(kinds, where)
+  if (all !== undefined) {
+    if (!Array.isArray(all)) wrong("`all` is a list, like [{ any: [{ name: \"Ana\" }, { paid: true }] }, { where: { total: 5 } }]")
+    for (const one of all) { knows(one, "where", "any", "all"); groups.push(...conditionsOf(kinds, one)) }
+  }
   if (any === undefined) return groups
   if (!Array.isArray(any)) wrong("`any` is a list, like [{ name: \"Ana\" }, { paid: true }]")
   // (a and b) or (c and d) is (a or c) and (a or d) and (b or c) and (b or d).
@@ -54,13 +58,16 @@ export function conditionsOf(kinds, { where = {}, any }) {
     if (ways.length * more.length > MOST_WAYS) wrong("`any` has too many conditions in one of its parts")
     ways = more.flatMap(group => ways.map(way => [...way, ...group]))
   }
-  return [...groups, ...ways]
+  return [...groups, ...ways.map(without2)]
 }
 
 const MOST_TEXT = 500 // a key of an index has at most 1024 bytes; where a range could go past that, it stays a condition
+/** Of two numbers that both are a lowest (1) or highest (-1) value, whether the first one leaves fewer rows. */
+const closer = (a, b, way) => !(a.v instanceof Uint8Array) && (way > 0 ? a.v > b.v : a.v < b.v)
 /**
  * Which index has the rows, what its fields must be, and what is left to check. The rule: the index whose first fields have the
- * most values given; then one with a range or a list for the next field; then one that has the order already. The first one wins.
+ * most values given, where one value is a little better than a list; then one with a range for the next field; then one that has the
+ * order already. The first one wins.
  */
 export function planOf(id, indexes, groups, order, limited) {
   const equal = new Map(), lists = new Map(), low = new Map(), high = new Map()
@@ -68,38 +75,47 @@ export function planOf(id, indexes, groups, order, limited) {
     const [c] = group
     if (group.length === 1) {
       if ((c.op === EQUAL || c.op === IS_NULL) && !equal.has(c.name)) equal.set(c.name, group)
-      if ((c.op === MORE_THAN || c.op === AT_LEAST) && !low.has(c.name)) low.set(c.name, group)
-      if ((c.op === LESS || c.op === AT_MOST) && !high.has(c.name)) high.set(c.name, group)
+      if ((c.op === MORE_THAN || c.op === AT_LEAST) && (!low.has(c.name) || closer(c, low.get(c.name)[0], 1))) low.set(c.name, group)
+      if ((c.op === LESS || c.op === AT_MOST) && (!high.has(c.name) || closer(c, high.get(c.name)[0], -1))) high.set(c.name, group)
     } else if (group.length > 1 && group.every(x => x.name === c.name && (x.op === EQUAL || x.op === IS_NULL)) && !lists.has(c.name)) lists.set(c.name, group)
   }
   let best = null
   for (const parts of [[[id, false]], ...indexes]) {
-    const plan = { index: parts[0][0] === id && parts.length === 1 && !parts[0][1] ? "" : textOfParts(parts), fixed: [], list: null, from: null, until: null, ordered: false }
+    // `keys` has the values for each of the first fields, and the rows are read for every way to choose one of each: `ways`.
+    const plan = { index: parts[0][0] === id && parts.length === 1 && !parts[0][1] ? "" : textOfParts(parts), keys: [], ways: 1, lists: 0, from: null, until: null, ordered: false }
     let i = 0, size = 0
     const used = new Set()
-    for (; i < parts.length && equal.has(parts[i][0]); i++) { const group = equal.get(parts[i][0]); plan.fixed.push(group[0]); used.add(group); size += group[0].v?.length ?? 0 }
+    for (; i < parts.length; i++) {
+      const [name] = parts[i], group = equal.get(name) ?? lists.get(name)
+      if (group === undefined || (plan.ways > 1 && plan.ways * group.length > MOST_WAYS)) break
+      plan.keys.push(group)
+      used.add(group)
+      plan.ways *= group.length
+      if (group.length > 1) plan.lists++
+      size += Math.max(...group.map(c => c.v?.length ?? 0))
+    }
     if (i < parts.length) {
       const [name, down] = parts[i], fits = group => group !== undefined && size + (group[0].v.length ?? 0) <= MOST_TEXT ? group : null
-      if (lists.has(name)) { plan.list = lists.get(name); used.add(plan.list) }
-      else {
-        const lowest = fits(low.get(name)), highest = fits(high.get(name))
-        plan.from = (down ? highest : lowest)?.[0] ?? null
-        plan.until = (down ? lowest : highest)?.[0] ?? null
-        // A null comes before all values, so it is in a range without a lowest one.
-        if (lowest?.[0].op === AT_LEAST) used.add(lowest)
-        if (lowest !== null && highest?.[0].op === AT_MOST) used.add(highest)
-      }
+      const lowest = fits(low.get(name)), highest = fits(high.get(name))
+      plan.from = (down ? highest : lowest)?.[0] ?? null
+      plan.until = (down ? lowest : highest)?.[0] ?? null
+      // A null comes before all values, so it is in a range without a lowest one.
+      if (lowest?.[0].op === AT_LEAST) used.add(lowest)
+      if (lowest !== null && highest?.[0].op === AT_MOST) used.add(highest)
     }
     // The order that the rows have, when a field with one value does not count
     const rest = parts.slice(i), wanted = order.filter(([name]) => !equal.has(name))
-    plan.ordered = plan.list === null && wanted.length <= rest.length && wanted.every(([name, down], k) => rest[k][0] === name && rest[k][1] === down)
+    plan.ordered = plan.lists === 0 && wanted.length <= rest.length && wanted.every(([name, down], k) => rest[k][0] === name && rest[k][1] === down)
     plan.left = groups.filter(group => !used.has(group))
-    const whole = plan.fixed.length === parts.length && i > 0
-    plan.worth = 8 * plan.fixed.length + (plan.list !== null ? 4 : plan.from !== null && plan.until !== null ? 3 : plan.from !== null || plan.until !== null ? 2 : 0) + (plan.ordered && order.length > 0 && (limited || plan.fixed.length > 0) ? 1 : 0) + (whole && plan.index === "" ? 1000 : 0)
+    const range = plan.from !== null && plan.until !== null ? 3 : plan.from !== null || plan.until !== null ? 2 : 0
+    plan.worth = 8 * plan.keys.length - 2 * plan.lists + range + (plan.ordered && order.length > 0 && (limited || plan.keys.length > 0) ? 1 : 0) + (plan.index === "" && plan.keys.length === 1 ? 1000 : 0)
     if (best === null || plan.worth > best.worth) best = plan
   }
   return best
 }
+
+/** All ways to choose one of each group, in their order. */
+export const waysOf = keys => keys.reduce((ways, group) => ways.flatMap(way => group.map(one => [...way, one])), [[]])
 
 /** One value for all that mean the same: 1 and 1n, and two arrays with the same bytes. */
 export const asKey = v => typeof v === "number" ? BigInt(v) : v instanceof Uint8Array ? "bytes " + v.join() : v
