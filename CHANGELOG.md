@@ -6,7 +6,7 @@ The files are the same, but 0.2 cannot check a database that has values over 256
 
 - **Large transactions.** One transaction can change about half of the memory of the database. Until now 512 KB of changes were the most.
 - **Saving without blocking.** `await db.saved()` lets the program go on while the disk works, and all who wait share one sync. In C: `emperor_save_start` and `emperor_save_done`.
-- **Reading rows is about twice as fast in JavaScript**: the library gives a whole row with one call. In C: `emperor_get_row`.
+- **Reading rows is faster in JavaScript**: the library gives a whole row with one call, and nothing is prepared that only an error needs. In C: `emperor_get_row`.
 - **Questions.** `find`, `findOne`, `count`, `sum` and `group` in JavaScript: conditions on any field, joined by `any` and `all`, lists, ranges, parts of texts, an order, `limit` and `skip`, and totals for each group. The engine does the work, so rows that do not fit cost no call. In C: `emperor_match_…`, `emperor_query_order`, `emperor_query_limit`, `emperor_query_count` and `emperor_group_by`.
 - **The same interface in programs compiled by Perry.** `import { open } from "emperordb"` works there too, with the engine as a part of the program.
 - **Rows of other tables.** `with: { customer: customers.by("customerId"), lines: lines.of("orderId") }` does what a join does in SQL.

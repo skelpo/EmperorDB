@@ -5,12 +5,14 @@ export const WHY = ["", "not found", "wrong use", "the disk is full or broken", 
 export class EmperorError extends Error {
   constructor(status, what) { super(`EmperorDB: ${what}: ${WHY[status] || "status " + status}`); this.name = "EmperorError"; this.status = status }
 }
-export const must = (status, what) => { if (status !== OK) throw new EmperorError(status, what) }
+/** `what` was to be done, or is a function that says it. */
+export const must = (status, what) => { if (status !== OK) throw new EmperorError(status, typeof what === "function" ? what() : what) }
 
 // A text comes back as it is, also one that starts with a byte order mark, and bytes that are no text are never made into one.
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true })
 const isText = b => { try { decoder.decode(b); return true } catch { return false } }
-export const textOf = (b, what) => { try { return decoder.decode(b) } catch { throw new TypeError(`EmperorDB: ${what}`) } }
+/** `what` says why it is wrong, or is a function that does: then nobody pays for the words as long as all is well. */
+export const textOf = (b, what) => { try { return decoder.decode(b) } catch { throw new TypeError(`EmperorDB: ${typeof what === "function" ? what() : what}`) } }
 export const bytes = v => {
   if (typeof v === "string") return encoder.encode(v)
   if (v instanceof Uint8Array) return v

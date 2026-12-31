@@ -3,7 +3,9 @@ import * as L from "../lib/emperordb.ts"
 import { use } from "./library.mjs"
 export { Bucket, Database, EmperorError, open, Table } from "./database.mjs"
 
-const part = (b: Uint8Array, n: number): Uint8Array => b.length === n ? b : b.subarray(0, n)
+const none = new Uint8Array(0)
+/** The library takes an array and how much of it counts; here an array says that itself. */
+const part = (b: Uint8Array, n: number): Uint8Array => b.length === n ? b : n === 0 ? none : b.subarray(0, n)
 use({
   open: (a: Uint8Array, b: number, c: any, d: any) => L.emperor_open(part(a, b), c, d),
   status: (a: any) => L.emperor_status(a),

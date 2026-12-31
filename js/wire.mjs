@@ -55,6 +55,6 @@ export class Reader {
     if (k === 2) return this.i32()
     if (k === 3) return this.i64()
     const b = this.long()
-    return kind === "bytes" ? Uint8Array.from(b) : textOf(b, `${name} is not text in UTF-8: describe the field as bytes to read it`)
+    return kind === "bytes" ? Uint8Array.from(b) : textOf(b, () => `${name} is not text in UTF-8: describe the field as bytes to read it`)
   }
 }

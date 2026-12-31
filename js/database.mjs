@@ -1,5 +1,5 @@
 // The classes of the package: the same for every way to call the library, which `library.mjs` has.
-import { amount, asKey as same, conditionsOf, indexesOf, IS_NULL, knows, NOT_NULL, partsOf, planOf, textOfParts, totalsOf, waysOf } from "./find.mjs"
+import { amount, asKey as same, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, totalsOf, waysOf } from "./find.mjs"
 import { Saves } from "./saves.mjs"
 import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
 export { EmperorError }
@@ -8,10 +8,12 @@ import { c } from "./library.mjs"
 const some = new Uint8Array(1) // an empty array has no address
 const at = b => b.length === 0 ? some : b
 let room = new Uint8Array(4096), view = new DataView(room.buffer)
+/** Makes `room` larger. */
+function grow(n) { room = new Uint8Array(n); view = new DataView(room.buffer) }
 /** What `read(buffer, size)` gives, however long; null when there is nothing. The bytes are only good until the next call. */
 function take(db, read) {
   let n = read(room, room.length)
-  if (n > room.length) { room = new Uint8Array(n); n = read(room, n) }
+  if (n > room.length) { grow(n); n = read(room, n) }
   if (n < -1) throw new EmperorError(c.status(db) || 2, "read")
   return n < 0 ? null : room.subarray(0, n)
 }
@@ -176,17 +178,20 @@ export class Table {
   #get(only) {
     const { fields, numbers } = this.#shapeOf(only), out = {}
     if (fields.length === 0) return out
-    const b = take(this.#db(), (room, n) => c.get_row(this.#row, at(numbers), numbers.length, room, n))
-    if (view.buffer !== b.buffer) view = new DataView(b.buffer)
+    const wanted = numbers.length === 0 ? some : numbers
+    let size = c.get_row(this.#row, wanted, numbers.length, room, room.length)
+    if (size > room.length) { grow(size); size = c.get_row(this.#row, wanted, numbers.length, room, size) }
+    if (size < 0) throw new EmperorError(c.status(this.#db()) || 2, "read")
+    const b = room, v = view
     let i = 0
     for (const [name, kind] of fields) {
       if (b[i++] === 0) out[name] = null
-      else if (kind === "i32") { out[name] = view.getInt32(i, true); i += 4 }
-      else if (kind === "i64") { out[name] = view.getBigInt64(i, true); i += 8 }
+      else if (kind === "i32") { out[name] = v.getInt32(i, true); i += 4 }
+      else if (kind === "i64") { out[name] = v.getBigInt64(i, true); i += 8 }
       else if (kind === "bool") out[name] = b[i++] === 1
       else {
-        const n = view.getUint32(i, true), text = b.subarray(i += 4, i += n)
-        out[name] = kind === "text" ? textOf(text, `${name} of row ${c.row_id(this.#row)} is not text in UTF-8: describe the field as bytes to read it`) : text.slice()
+        const n = v.getUint32(i, true), text = b.subarray(i += 4, i += n)
+        out[name] = kind === "text" ? textOf(text, () => `${name} of row ${c.row_id(this.#row)} is not text in UTF-8: describe the field as bytes to read it`) : text.slice()
       }
     }
     return out
@@ -222,23 +227,27 @@ export class Table {
   *where(index = "", equal = [], { from } = {}) {
     const t = this.#open, name = bytes(index), q = c.query_new(t, at(name), name.length)
     try {
-      const fields = index === "" ? [this.#fields[0][0]] : index.split(",").map(f => f.trim().split(/\s+/)[0]), values = from === undefined ? equal : [...equal, from]
+      const parts = index === "" ? null : partsOf(index), values = from === undefined ? equal : [...equal, from]
       values.forEach((v, i) => {
-        const kind = this.#fields.find(f => f[0] === fields[i])?.[1]
-        if (v !== null && kind !== undefined) mustFit(fields[i], kind, v)
-        must(v === null ? c.where_null(q) : kind === "bool" ? c.where_bool(q, v ? 1 : 0) : kind === "i32" ? c.where_i32(q, v) : kind === "i64" ? c.where_i64(q, BigInt(v)) : (b => c.where_text(q, at(b), b.length))(bytes(kind === undefined ? "" : v)), `where ${fields[i] ?? index}`)
+        const field = parts === null ? (i === 0 ? this.#fields[0][0] : undefined) : parts[i]?.[0], kind = this.#kinds.get(field)
+        if (v !== null && kind !== undefined) mustFit(field, kind, v)
+        must(v === null ? c.where_null(q) : kind === "bool" ? c.where_bool(q, v ? 1 : 0) : kind === "i32" ? c.where_i32(q, v) : kind === "i64" ? c.where_i64(q, BigInt(v)) : (b => c.where_text(q, at(b), b.length))(bytes(kind === undefined ? "" : v)), () => `where ${field ?? index}`)
       })
       if (from !== undefined) must(c.where_from(q), "from")
       for (;;) {
         this.#open
         const status = c.query_next(q, this.#row)
         if (status === NOT_FOUND) return
-        must(status, `where ${index}`)
+        must(status, "the rows of an index")
         yield this.#get()
       }
     } finally { c.query_free(q) }
   }
-  first(index, equal, more) { for (const row of this.where(index, equal, more)) return row; return null }
+  first(index, equal, more) {
+    const rows = this.where(index, equal, more), { done, value } = rows.next()
+    rows.return()
+    return done ? null : value
+  }
 
   // Questions. The engine checks the conditions, sorts and adds up itself, so only rows that are wanted come here.
 
@@ -271,7 +280,7 @@ export class Table {
       } catch (error) {
         // This index is not built yet: without it the answer is the same, only later.
         if (error.status !== MORE || plan.index === "") throw error
-        this.#indexes = this.#indexes.filter(parts => textOfParts(parts) !== plan.index)
+        this.#indexes = this.#indexes.filter(parts => parts.text !== plan.index)
         this.#later = true
       } finally { c.query_free(q) }
     }
@@ -279,7 +288,7 @@ export class Table {
   #later = false
   #limit(q, { limit, skip = 0 }) { if (limit !== undefined || skip !== 0) must(c.query_limit(q, amount("skip", skip), limit === undefined ? -1n : amount("limit", limit)), "limit") }
   #order(text) {
-    if (text === undefined) return []
+    if (text === undefined) return NO_PARTS
     const parts = partsOf(String(text))
     for (const [name] of parts) this.#number(name)
     return parts
@@ -300,7 +309,7 @@ export class Table {
     const only = fields === undefined ? undefined : [...fields, ...join.map(j => j[2])]
     const rows = this.#ask(how, order, (q, plan) => {
       if (q === null) return []
-      if (order.length > 0 && !plan.ordered) { const text = bytes(textOfParts(order)); must(c.query_order(q, at(text), text.length), "order") }
+      if (order.length > 0 && !plan.ordered) { const text = bytes(order.text); must(c.query_order(q, at(text), text.length), "order") }
       this.#limit(q, how)
       const out = []
       for (;;) {
@@ -362,11 +371,11 @@ export class Table {
    */
   group(by, totals = { count: "count" }, how = {}) {
     knows(how, "where", "any", "all", "limit", "skip", "per")
-    const parts = by.length === 0 ? [] : this.#order(Array.isArray(by) ? by.join(", ") : by), names = parts.map(p => p[0]), all = totalsOf(this.#kinds, totals), per = how.per === undefined ? 0n : amount("per", how.per)
+    const parts = by.length === 0 ? NO_PARTS : this.#order(Array.isArray(by) ? by.join(", ") : by), names = parts.map(p => p[0]), all = totalsOf(this.#kinds, totals), per = how.per === undefined ? 0n : amount("per", how.per)
     for (const [as] of all) if (names.includes(as)) throw new TypeError(`EmperorDB: ${as} is a field and a total`)
     return this.#ask({ where: how.where, any: how.any, all: how.all }, [], q => {
       if (q === null) return []
-      const text = bytes(textOfParts(parts))
+      const text = bytes(parts.text)
       must(c.group_by(q, at(text), text.length, per), "group")
       const wanted = [...new Set(all.map(a => a[1]).filter(name => name !== null))]
       for (const name of wanted) if (c.group_total(q, this.#number(name)) < 0) throw new TypeError("EmperorDB: too many totals")

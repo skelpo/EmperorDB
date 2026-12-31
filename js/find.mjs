@@ -8,10 +8,20 @@ const wrong = what => { throw new TypeError("EmperorDB: " + what) }
 
 /** [[field, whether it goes down], …] for each index in a description, and its text. */
 export function indexesOf(description) {
-  return description.replace(/'(?:[^']|'')*'/g, "").split(";").slice(1).map(part => part.trim().match(/^(?:unique|index)\s+([^]+)$/)?.[1]).filter(Boolean).map(text => { const parts = partsOf(text); parts.text = textOfParts(parts); return parts })
+  return description.replace(/'(?:[^']|'')*'/g, "").split(";").slice(1).map(part => part.trim().match(/^(?:unique|index)\s+([^]+)$/)?.[1]).filter(Boolean).map(partsOf)
 }
-export const partsOf = text => text.split(",").map(part => { const [name, way] = part.trim().split(/\s+/); return [name, way === "desc"] })
-export const textOfParts = parts => parts.map(([name, down]) => name + (down ? " desc" : "")).join(", ")
+const known = new Map() // a program has few different orders, and asks for them again and again
+/** The parts of no order. */
+export const NO_PARTS = Object.assign([], { text: "" })
+/** [[field, whether it goes down], …] of an order or an index, and as `text` the same as one text. Nobody may change it. */
+export function partsOf(text) {
+  const old = known.get(text)
+  if (old !== undefined) return old
+  const parts = text.split(",").map(part => { const [name, way] = part.trim().split(/\s+/); return [name, way === "desc"] })
+  parts.text = parts.map(([name, down]) => name + (down ? " desc" : "")).join(", ")
+  if (known.size < 1000) known.set(text, parts)
+  return parts
+}
 
 const isPlain = v => typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Uint8Array)
 /** The conditions of one `where`, as groups: all groups must hold, and of each at least one condition. A group of none never does. */
