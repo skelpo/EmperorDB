@@ -82,9 +82,15 @@ let posts = await db.table("posts", ABOUT)
   await things.put("big", big); const all = await Promise.all(Array.from({ length: 400 }, (_, i) => i % 2 ? things.get("big") : things.put("m" + i, "v" + i).then(() => null)))
   same(all.every((b, i) => i % 2 === 0 || (b.length === big.length && b.every(x => x === 9))), true, "large answers between changes")
   // One who sends without a pause does not keep the others waiting, nor the end of the server.
-  const loud = await loggedIn(), pings = new Writer(); for (let k = 0; k < 3000; k++) pings.start(k, OP.ping).end(); const block = Buffer.from(pings.bytes()); let sending = true; loud.socket.on("data", () => {}); (function more() { if (sending) loud.socket.write(block, more) })()
-  let worst = 0; for (let i = 0; i < 60; i++) { const t = performance.now(); await things.put("s", "x"); await (await connect(WAY)).close(); worst = Math.max(worst, performance.now() - t) } sending = false; loud.socket.destroy()
-  same(worst < 1000, true, `changes and logins beside one who sends all the time: ${worst.toFixed(0)} ms at most`)
+  // Eight connections send what is much work for the server and little for this program: conditions, of which the last one does not hold. While
+  // the server works for the others, the system takes the next ones of each, so none of them ever has nothing to say.
+  let sending = true, heard = 0; const loud = await Promise.all(Array.from({ length: 8 }, async () => {
+    const { socket } = await loggedIn(), ask = new Writer(); ask.start(1, OP.table).short("posts").long(ABOUT).end(); const told = new Promise(done => socket.once("data", done)); socket.write(ask.bytes()); const number = (await told).readUInt32LE(9), much = new Writer()
+    for (let m = 0; m < 100; m++) { much.start(m, OP.transaction).u16(151).u16(0); for (let k = 0; k <= 150; k++) { much.u32(number).i64(1n).u8(k < 150 ? 1 : 0); if (k < 150) much.u16(0) } much.end() }
+    const block = Buffer.from(much.bytes()), more = () => { if (sending) socket.write(block, more) }; socket.on("data", b => { heard += b.length }); more(); more(); return socket
+  }))
+  let worst = 0; for (let i = 0; i < 60; i++) { const t = performance.now(); await things.put("s", "x"); await (await connect(WAY)).close(); worst = Math.max(worst, performance.now() - t) } sending = false; for (const x of loud) x.destroy()
+  same(heard > 10000, true, "the loud ones get answers"); same(worst < 1000, true, `changes and logins beside one who sends all the time: ${worst.toFixed(0)} ms at most`)
   // Whoever changes something all the time still gets answers all the time.
   const alone = []; for (let i = 0; i < 20; i++) { const t = performance.now(); await things.put("s", "x"); alone.push(performance.now() - t) }
   const middle = list => list.sort((a, b) => a - b)[list.length >> 1], one = middle(alone), wait = [], took = [], begun = performance.now(); let n = 0
