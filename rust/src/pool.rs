@@ -93,6 +93,7 @@ pub unsafe fn new_page(e: &mut Engine, kind: u8) -> u32 {
 }
 pub unsafe fn drop_page(e: &mut Engine, g: u32) {
     let number = r32(e.mem, g + 4);
+    e.dropped += 1;
     touch(e, g);
     init_page(e.mem, g, number, FREE);
     w64(e.mem, g + 8, e.seq);

@@ -10,7 +10,8 @@ pub const DELETE: u8 = 2;
 pub const FIRST_OF_GROUP: u32 = 1;
 pub const MAX_KEY: u32 = 1024;
 pub const MAX_INLINE: u32 = 4096;
-pub const MAX_VALUE: u32 = 1 << 18;
+pub const MAX_VALUE: u32 = 1 << 24;
+pub const MAX_LOGGED: u32 = 1 << 18;
 const VERSION: u8 = 1;
 const TRANSACTION: u8 = 1;
 const MAGIC: u64 = 0x0000474f4c474e45; // ENGLOG
@@ -64,7 +65,7 @@ pub unsafe fn claimed_length(b: *const u8, from: u32) -> u32 { RECORD_HEADER + r
 pub unsafe fn change_end(b: *const u8, from: u32, limit: u32) -> u32 {
     if from + CHANGE_HEADER > limit { return 0 }
     let (op, kn, vn) = (at(b, from + 4), r16(b, from + 6), r32(b, from + 8));
-    if r32(b, from) >= TREES || kn == 0 || kn > MAX_KEY || vn > MAX_VALUE || (op != PUT && (op != DELETE || vn != 0)) { return 0 }
+    if r32(b, from) >= TREES || kn == 0 || kn > MAX_KEY || vn > MAX_LOGGED || (op != PUT && (op != DELETE || vn != 0)) { return 0 }
     let end = from + CHANGE_HEADER + kn + vn;
     if end <= limit { end } else { 0 }
 }

@@ -102,7 +102,7 @@ fn fail(e: &mut Engine, status: i32) -> i32 {
 }
 fn memory_is_short(e: &Engine, vn: u32) -> bool {
     let pages = if vn <= MAX_INLINE { 0 } else { pages_of(vn) };
-    e.dirty_count + e.old_pages + pages + FRAMES_OF_ONE >= e.frames
+    (e.dirty_count + e.old_pages).min(e.pages) + if e.inside { e.dropped } else { 0 } + pages + FRAMES_OF_ONE >= e.frames
 }
 unsafe fn prepare(e: &mut Engine, size: u32, vn: u32) -> i32 {
     if e.status != OK { return e.status }
@@ -133,13 +133,20 @@ pub unsafe fn begin(e: &mut Engine, time: u64) -> i32 {
     e.time = time;
     e.change_end = e.group_end + RECORD_HEADER;
     e.undo_end = 0;
+    e.unlogged = false;
+    e.dropped = 0;
     OK
+}
+unsafe fn change_has_room(e: &mut Engine, kn: u32, vn: u32) -> bool {
+    if memory_is_short(e, vn) && e.phase != 0 { finish_checkpoint(e); }
+    !memory_is_short(e, vn) && undo_has_room(e, kn)
 }
 unsafe fn change_inside(e: &mut Engine, t: u32, op: u8, k: *const u8, kn: u32, v: *const u8, vn: u32) -> i32 {
     if e.status != OK { return e.status }
     if e.refused != OK { return e.refused }
     let (from, first) = (e.change_end, e.group_end + RECORD_HEADER);
-    if from + CHANGE_HEADER + kn + vn > first + MAX_TRANSACTION || !undo_has_room(e, kn) || memory_is_short(e, vn) {
+    if !change_has_room(e, kn, vn) {
+        if e.status != OK { return e.status }
         e.refused = TOO_LARGE;
         return TOO_LARGE;
     }
@@ -150,7 +157,8 @@ unsafe fn change_inside(e: &mut Engine, t: u32, op: u8, k: *const u8, kn: u32, v
         return NOT_FOUND;
     }
     if status != OK { return fail(e, status) }
-    e.change_end = add_change(e.group, from, t, op, k, kn, v, vn);
+    if vn > MAX_LOGGED || from + CHANGE_HEADER + kn + vn > first + MAX_TRANSACTION { e.unlogged = true }
+    if !e.unlogged { e.change_end = add_change(e.group, from, t, op, k, kn, v, vn) } else if from == first { e.change_end = from + 1 }
     OK
 }
 pub unsafe fn end(e: &mut Engine) -> i32 {
@@ -165,6 +173,8 @@ pub unsafe fn end(e: &mut Engine) -> i32 {
     if e.change_end == e.group_end + RECORD_HEADER { return OK }
     let status = free_old(e);
     if status != OK { return fail(e, status) }
+    shrink_undo(e);
+    if e.unlogged { return checkpoint(e) }
     finish_record(e.group, e.group_end, e.change_end, e.seed, if e.group_end == 0 { FIRST_OF_GROUP } else { 0 }, e.seq, e.time);
     e.group_end = e.change_end;
     OK
@@ -177,6 +187,7 @@ pub unsafe fn undo(e: &mut Engine) -> i32 {
     if e.change_end == e.group_end + RECORD_HEADER { return OK }
     e.seq -= 1;
     let status = take_back(e);
+    shrink_undo(e);
     if status == OK { OK } else { fail(e, if status == NOT_FOUND { DAMAGED } else { status }) }
 }
 fn bad_change(e: &mut Engine) -> i32 {
@@ -186,8 +197,15 @@ fn bad_change(e: &mut Engine) -> i32 {
 pub unsafe fn put(e: &mut Engine, t: u32, k: *const u8, kn: u32, v: *const u8, vn: u32, time: u64) -> i32 {
     if t >= TREES || kn == 0 || kn > MAX_KEY || vn > MAX_VALUE { return bad_change(e) }
     if e.inside { return change_inside(e, t, PUT, k, kn, v, vn) }
-    let mut status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn + vn, vn);
+    let large = vn > MAX_LOGGED;
+    let mut status = prepare(e, RECORD_HEADER + if large { MAX_TRANSACTION } else { CHANGE_HEADER + kn + vn }, vn);
     if status != OK { return status }
+    if large {
+        status = begin(e, time);
+        if status != OK { return status }
+        change_inside(e, t, PUT, k, kn, v, vn);
+        return end(e);
+    }
     e.seq += 1;
     status = insert(e, t, k, kn, v, vn);
     if status == OK { status = free_old(e) }

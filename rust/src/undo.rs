@@ -2,7 +2,31 @@
 use crate::{bytes::*, engine::*, long::free_old, page::*, record::*, tree::*};
 const ENTRY: u32 = 8;
 
-pub fn undo_has_room(e: &Engine, kn: u32) -> bool { e.undo_end + kn + MAX_INLINE + ENTRY <= GROUP }
+const MOST_UNDO: u32 = 1 << 30;
+
+pub unsafe fn undo_has_room(e: &mut Engine, kn: u32) -> bool {
+    if e.undo_end + kn + MAX_INLINE + ENTRY > e.undo_room {
+        if e.undo_room >= MOST_UNDO { return false }
+        let large = array(2 * e.undo_room);
+        std::ptr::copy_nonoverlapping(e.undo, large, e.undo_end as usize);
+        free_array(e.undo, e.undo_room);
+        e.undo = large;
+        e.undo_room *= 2;
+    }
+    true
+}
+pub unsafe fn shrink_undo(e: &mut Engine) {
+    if e.undo_room > GROUP {
+        free_array(e.undo, e.undo_room);
+        e.undo = array(GROUP);
+        e.undo_room = GROUP;
+    }
+    if e.old_room > FIRST_OLD {
+        free_array(e.old, 4 * e.old_room);
+        e.old = array(4 * FIRST_OLD);
+        e.old_room = FIRST_OLD;
+    }
+}
 pub unsafe fn take_back(e: &mut Engine) -> i32 {
     let b = e.undo;
     e.old_count = 0;

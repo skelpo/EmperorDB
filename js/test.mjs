@@ -25,7 +25,6 @@ same([b.getText("ä"), b.get(new Uint8Array([0, 255])), b.get("empty"), b.getTex
 const big = "x".repeat(262144), kept = b.get("ä")
 b.put("big", big)
 same([b.getText("big") === big, decoder.decode(kept)], [true, "ö€𝄞"], "a long value, and one from before stays")
-fails(() => b.put("big", big + "x"), 8, "a value too long")
 fails(() => b.put("", "x"), 2, "an empty key")
 same([b.delete("big"), b.delete("big"), b.get("big")], [true, false, null], "delete")
 same([...b.entries()].map(([k]) => [...k]), [[0, 255], [101, 109, 112, 116, 121], [195, 164]], "the order of the keys")

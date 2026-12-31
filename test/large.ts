@@ -5,8 +5,9 @@ import { begin, checkpoint, closeStore, commit, create, del, end, openStore, put
 import { checkpointCount, copyValueOut, durableSeq, isUnsynced, lastSeq, letOthersSync, rowCount, storeStatus, valueLength } from "../src/access.ts"
 import { treeProblem } from "../src/check.ts"
 import { find } from "../src/tree.ts"
-import { beginCheckpoint, logOf } from "../src/checkpoint.ts"
-import { diskSync, simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
+import { beginCheckpoint } from "../src/checkpoint.ts"
+import { syncLog } from "./lib-inside.ts"
+import { simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
 
 const every = Number(process.argv[2] ?? 1), BLOCK = 4096, MB = 1 << 20
 let checks = 0, failed = 0, x = 99
@@ -160,7 +161,7 @@ function right(e: Engine, model: Model, what: string): void {
   check(synced(e, seq, true) === OK && durableSeq(e) === lastSeq(e), "the older sync takes nothing away")
   set(e, 2, 10, 2)
   check(writeGroup(e) === OK && isUnsynced(e), "the next group")
-  check(synced(e, lastSeq(e), diskSync(logOf(e, e.generation))) === OK, "synced")
+  check(synced(e, lastSeq(e), syncLog(e)) === OK, "synced")
   simCrash()
   const f = openStore(folder, 2000)
   check(has(f, 1, 10, 1) && has(f, 2, 10, 2) && has(f, 409, 3000, 399) && treeProblem(f) === 0, "all there after a crash")

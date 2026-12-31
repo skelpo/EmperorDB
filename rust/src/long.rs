@@ -141,6 +141,13 @@ pub unsafe fn write_long(e: &mut Engine, v: *const u8, vn: u32) -> bool {
 pub unsafe fn leave_old(e: &mut Engine, c: u32) {
     let (m, vn) = (e.mem, r16(e.mem, c + 2));
     if vn < LONG { return }
+    if e.old_count == e.old_room {
+        let large = array(8 * e.old_room);
+        std::ptr::copy_nonoverlapping(e.old, large, 4 * e.old_room as usize);
+        free_array(e.old, 4 * e.old_room);
+        e.old = large;
+        e.old_room *= 2;
+    }
     let (v, old) = (c + 4 + r16(m, c), e.old.add(4 * e.old_count as usize));
     *old = r32(m, v + 4);
     *old.add(1) = r32(m, v + 8);
