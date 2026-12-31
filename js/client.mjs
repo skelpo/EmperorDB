@@ -1,0 +1,382 @@
+// The client of the EmperorDB server, for Node.js, Bun and Deno: the calls of the embedded database, each with `await`.
+//
+//   const db = await connect({ password: "…" })
+//   const posts = await db.table("posts", "id i64, slug text, views i32 = 0; unique slug; index views desc")
+//   const id = await posts.insert({ slug: "hello" })      // from here on it survives a power failure
+//   await posts.first("slug", ["hello"])                  // { id: 1n, slug: "hello", views: 0 }
+//   for await (const post of posts.where("views desc")) …
+//
+// Requests made at the same time go out together on one connection: `Promise.all` is as fast as many connections.
+
+import { createHash, createHmac, pbkdf2, randomBytes, timingSafeEqual } from "node:crypto"
+import { connect as dial } from "node:net"
+import { bytes, EmperorError, kindsOf, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
+import { OP, Reader, Writer } from "./wire.mjs"
+export { EmperorError }
+
+const HELLO = 60, MOST = 16 << 20, BAD = 2, OTHER_TABLE = 10
+const hmac = (key, what) => createHmac("sha256", key).update(what).digest()
+
+/** The connection was lost. A change that was under way may have been made or not. */
+export class ConnectionError extends Error { constructor(why, cause) { super(`EmperorDB: ${why}`, cause === undefined ? undefined : { cause }); this.name = "ConnectionError" } }
+/** A condition of a transaction did not hold, so nothing was changed. `condition` is its number, from 0. */
+export class ConflictError extends Error { constructor(condition) { super(`EmperorDB: condition ${condition} of the transaction does not hold any more: nothing was changed`); this.name = "ConflictError"; this.condition = condition } }
+
+class Connection {
+  numbers = new Map() // table or bucket -> its number here
+  waiting = [] // answers come in the order of the requests
+  first = 0 // of `waiting`
+  broken = null
+  #socket
+  #out = new Writer()
+  #planned = false
+  #parts = []
+  #size = 0
+  #need = HELLO
+  #hello = null // what takes the bytes of the login
+  #number = 0
+
+  static open({ host, port, password }) {
+    const c = new Connection()
+    return new Promise((done, failed) => {
+      const socket = c.#socket = dial({ host, port, noDelay: true, keepAlive: true })
+      c.#hello = { password, done: () => done(c), failed }
+      socket.on("data", b => { try { c.#take(b) } catch (error) { c.end(error) } })
+      socket.on("error", error => c.end(new ConnectionError(`${host}:${port}: ${error.message}`, error)))
+      socket.on("close", () => c.end(new ConnectionError("the server has closed the connection")))
+    })
+  }
+  get load() { return this.waiting.length - this.first }
+  end(error) {
+    if (this.broken !== null) return
+    this.broken = error
+    this.#socket.destroy()
+    this.#hello?.failed(error)
+    for (const w of this.waiting.slice(this.first)) w.failed(error)
+    this.waiting = []
+    this.first = 0
+  }
+  /** Lets the program end while nothing is asked. */
+  #hold() { if (this.load > 0) this.#socket.ref?.(); else this.#socket.unref?.() }
+
+  /** Sends one request; resolves with its status and the rest of its answer. */
+  ask(what, build) {
+    if (this.broken !== null) return Promise.reject(this.broken)
+    const out = this.#out, from = out.n, number = this.#number = (this.#number + 1) >>> 0
+    try {
+      out.start(number, what)
+      build(out)
+      if (out.n - from - 4 > MOST) throw new RangeError("EmperorDB: a request can have 16 MB")
+      out.end()
+    } catch (error) { out.n = from; return Promise.reject(error) }
+    if (!this.#planned) { this.#planned = true; queueMicrotask(() => this.#send()) }
+    return new Promise((done, failed) => { this.waiting.push({ number, done, failed }); if (this.load === 1) this.#hold() })
+  }
+  #send() {
+    this.#planned = false
+    if (this.broken !== null || this.#out.n === 0) return
+    this.#socket.write(this.#out.bytes())
+    if (this.#out.b.length > 1 << 20) this.#out = new Writer(); else this.#out.n = 0
+  }
+  #take(b) {
+    this.#parts.push(b)
+    this.#size += b.length
+    if (this.#size < this.#need) return
+    let all = this.#parts.length === 1 ? b : Buffer.concat(this.#parts), at = 0
+    this.#parts = []
+    while (this.#hello !== null) {
+      const n = this.#login(all.subarray(at))
+      if (n === 0) { this.#keep(all.subarray(at)); return }
+      at += n
+    }
+    const v = new DataView(all.buffer, all.byteOffset, all.length)
+    for (;;) {
+      if (all.length - at < 4) { this.#need = 4; break }
+      const n = v.getUint32(at, true)
+      if (n < 5) throw new ConnectionError("the server sent something that is no answer")
+      if (all.length - at < n + 4) { this.#need = n + 4; break }
+      const w = this.waiting[this.first++]
+      if (w === undefined || w.number !== v.getUint32(at + 4, true)) throw new ConnectionError("the server sent an answer to nothing")
+      w.done({ status: all[at + 8], r: new Reader(all.subarray(at + 9, at + 4 + n)) })
+      at += n + 4
+    }
+    if (this.first === this.waiting.length) { this.waiting = []; this.first = 0; this.#hold() }
+    else if (this.first > 1000) { this.waiting = this.waiting.slice(this.first); this.first = 0 }
+    this.#keep(all.subarray(at))
+  }
+  #keep(rest) { this.#parts = rest.length > 0 ? [rest] : []; this.#size = rest.length }
+  /** The proofs are in server/PROTOCOL.md. Returns how many bytes it has used. */
+  #login(b) {
+    const h = this.#hello
+    if (h.proof === undefined) {
+      if (b.length < HELLO) return 0
+      if (b.toString("latin1", 0, 7) !== "EMPEROR" || b[7] !== 1) throw new ConnectionError("this is no EmperorDB server of version 1")
+      const mine = randomBytes(32), all = Buffer.concat([b.subarray(0, HELLO), mine]), rounds = b.readUInt32LE(24)
+      if (rounds < 1000 || rounds > 10_000_000) throw new ConnectionError("the server asks for an unreasonable number of rounds")
+      h.proof = null
+      this.#need = 1
+      pbkdf2(h.password, Buffer.from(b.subarray(8, 24)), rounds, 32, "sha256", (error, key) => {
+        if (error) { this.end(error); return }
+        if (this.broken !== null) return
+        const client = hmac(key, "Client Key"), mask = hmac(createHash("sha256").update(client).digest(), all)
+        h.proof = hmac(hmac(key, "Server Key"), all)
+        this.#socket.write(Buffer.concat([mine, client.map((x, i) => x ^ mask[i])]))
+      })
+      return HELLO
+    }
+    if (b.length === 0) { this.#need = 1; return 0 }
+    if (h.proof === null) throw new ConnectionError("the server spoke too early")
+    if (b[0] !== OK) throw new EmperorError(BAD, "the password is wrong")
+    if (b.length < 33) { this.#need = 33; return 0 }
+    if (!timingSafeEqual(b.subarray(1, 33), h.proof)) throw new ConnectionError("the server does not know the password: it is another one")
+    this.#hello = null
+    this.#hold()
+    h.done()
+    return 33
+  }
+}
+
+/** Connects to a server. More `connections` than one only help when single answers are very large. */
+export async function connect({ host = "127.0.0.1", port = 7700, password, connections = 1 } = {}) {
+  if (typeof password !== "string") throw new TypeError("EmperorDB: connect needs the password")
+  if (!Number.isInteger(connections) || connections < 1) throw new RangeError("EmperorDB: connections is a number from 1 on")
+  const db = new Client(() => Connection.open({ host, port, password }), connections)
+  await db.ping()
+  return db
+}
+
+export class Client {
+  #dial
+  #all
+  #closed = false
+  constructor(dial, n) { this.#dial = dial; this.#all = new Array(n).fill(null) }
+  /** The connection with the least to do; a broken one is made anew. */
+  async #connection() {
+    if (this.#closed) throw new Error("EmperorDB: the client is closed")
+    let best = 0
+    for (let i = 0; i < this.#all.length; i++) {
+      const c = this.#all[i]
+      if (c === null || c.made?.broken) { best = i; this.#all[i] = null; break }
+      if ((c.made?.load ?? 0) < (this.#all[best].made?.load ?? 0)) best = i
+    }
+    if (this.#all[best] === null) {
+      const one = this.#all[best] = { made: null, coming: this.#dial() }
+      one.coming.then(made => { one.made = made; if (this.#closed) made.end(new Error("EmperorDB: the client is closed")) }, () => { if (this.#all[best] === one) this.#all[best] = null })
+    }
+    return this.#all[best].made ?? this.#all[best].coming
+  }
+  /** Asks something about tables and buckets: `of` are those whose numbers `build` needs. */
+  async ask(what, of, build) {
+    const c = this.#pick() ?? await this.#connection(), numbers = []
+    for (const x of of) { const n = c.numbers.get(x); numbers.push(typeof n === "number" ? n : await this.#number(c, x)) }
+    const a = await c.ask(what, w => build(w, numbers))
+    if (a.status === OTHER_TABLE) for (const x of of) c.numbers.delete(x)
+    return a
+  }
+  /** The usual case without waiting: one connection, and it is there. */
+  #pick() { const c = this.#all.length === 1 ? this.#all[0]?.made : null; return c && c.broken === null ? c : null }
+  #number(c, x) {
+    let n = c.numbers.get(x)
+    if (n === undefined) {
+      n = x.open(c).then(number => { c.numbers.set(x, number); return number })
+      n.catch(() => c.numbers.delete(x))
+      c.numbers.set(x, n)
+    }
+    return n
+  }
+
+  async ping() { must((await this.ask(OP.ping, [], () => {})).status, "ping") }
+  /** Opens a table, or makes or changes it as the description says. */
+  async table(name, description) {
+    const table = new Table(this, name, description)
+    await this.ask(OP.count, [table], (w, [t]) => w.u32(t)).then(a => must(a.status, `table ${name}`))
+    return table
+  }
+  async bucket(name) {
+    const bucket = new Bucket(this, name)
+    this.#number(await this.#connection(), bucket)
+    return bucket
+  }
+  /**
+   * All changes that `work` names are one: all of them or none. They are sent together when `work` returns, so it cannot read
+   * anything. What was read before goes into a condition: `t.expect(posts, id, { views: 5 })`. Gives the ids of the inserts.
+   */
+  async transaction(work) {
+    const t = new Transaction()
+    if (typeof work(t)?.then === "function") throw new TypeError("EmperorDB: a transaction cannot wait: its function must not be async")
+    const { conditions, changes, of } = t.done()
+    if (conditions.length > 65535 || changes.length > 65535) throw new RangeError("EmperorDB: a transaction can have 65,535 changes")
+    const used = [...of], { status, r } = await this.ask(OP.transaction, used, (w, numbers) => {
+      const number = x => numbers[used.indexOf(x)]
+      w.u16(conditions.length).u16(changes.length)
+      for (const one of conditions) one(w, number)
+      for (const one of changes) one(w, number)
+    })
+    if (status !== OK) {
+      const n = r.left >= 2 ? r.u16() : 0
+      if (n < conditions.length && (status === NOT_FOUND || status === 7)) throw new ConflictError(n)
+      must(status, n < conditions.length ? `condition ${n} of the transaction` : `change ${n - conditions.length} of the transaction`)
+    }
+    const ids = []
+    while (r.left > 0) ids.push(r.i64())
+    return ids
+  }
+  /** Copies the database on the server into a new folder with this name, in the folder for backups that it was started with. */
+  async backup(name) { must((await this.ask(OP.backup, [], w => w.short(name))).status, `backup ${name}`) }
+  async close() {
+    this.#closed = true
+    for (const c of this.#all) c?.made?.end(new Error("EmperorDB: the client is closed"))
+  }
+  async [Symbol.asyncDispose]() { await this.close() }
+}
+
+/** What `transaction` gives to its function. */
+class Transaction {
+  #conditions = []
+  #changes = []
+  #of = new Set()
+  #over = false
+  #add(list, x, one) { if (this.#over) throw new Error("EmperorDB: the transaction is over"); this.#of.add(x); list.push(one) }
+  /** The row must be there and still have these values. */
+  expect(table, id, values = {}) { const key = table.idOf(id), set = table.valuesOf(values); this.#add(this.#conditions, table, (w, n) => set(w.u32(n(table)).i64(key).u8(1))) }
+  /** There must be no row with this id. */
+  expectNone(table, id) { const key = table.idOf(id); this.#add(this.#conditions, table, (w, n) => w.u32(n(table)).i64(key).u8(0)) }
+  insert(table, values) { const set = table.valuesOf(values); this.#add(this.#changes, table, (w, n) => set(w.u8(OP.insert).u32(n(table)))) }
+  /** The row must be there. */
+  update(table, id, values) { const key = table.idOf(id), set = table.valuesOf(values, true); this.#add(this.#changes, table, (w, n) => set(w.u8(OP.update).u32(n(table)).i64(key))) }
+  /** The row must be there. */
+  delete(table, id) { const key = table.idOf(id); this.#add(this.#changes, table, (w, n) => w.u8(OP.delete).u32(n(table)).i64(key)) }
+  put(bucket, key, value) { const k = Uint8Array.from(bytes(key)), v = Uint8Array.from(bytes(value)); this.#add(this.#changes, bucket, (w, n) => w.u8(OP.put).u32(n(bucket)).short(k).long(v)) }
+  /** The key must be there. */
+  remove(bucket, key) { const k = Uint8Array.from(bytes(key)); this.#add(this.#changes, bucket, (w, n) => w.u8(OP.remove).u32(n(bucket)).short(k)) }
+  done() { this.#over = true; return { conditions: this.#conditions, changes: this.#changes, of: this.#of } }
+}
+
+/** Keys and values. Both can be text or bytes; `get` gives bytes, and `getText` text. */
+export class Bucket {
+  #db
+  #name
+  constructor(db, name) { this.#db = db; this.#name = name; this.open = this.open.bind(this) }
+  async open(c) { const { status, r } = await c.ask(OP.bucket, w => w.short(this.#name)); must(status, `bucket ${this.#name}`); return r.u32() }
+  async put(key, value) { const k = bytes(key), v = bytes(value); must((await this.#db.ask(OP.put, [this], (w, [b]) => w.u32(b).short(k).long(v))).status, "put") }
+  async #take(key) {
+    const k = bytes(key), { status, r } = await this.#db.ask(OP.value, [this], (w, [b]) => w.u32(b).short(k))
+    if (status === NOT_FOUND) return null
+    must(status, "get")
+    return r.raw(r.left)
+  }
+  async get(key) { const v = await this.#take(key); return v === null ? null : Uint8Array.from(v) }
+  async getText(key) { const v = await this.#take(key); return v === null ? null : textOf(v, "the value is not text in UTF-8: `get` gives its bytes") }
+  /** Whether the key was there. */
+  async delete(key) { const k = bytes(key), { status } = await this.#db.ask(OP.remove, [this], (w, [b]) => w.u32(b).short(k)); if (status !== NOT_FOUND) must(status, "delete"); return status === OK }
+  /** [key, value] in the order of the keys, as bytes. */
+  async *entries(from = "") {
+    let key = bytes(from), behind = 0
+    for (let most = 64; ; most = 1024) {
+      const { status, r } = await this.#db.ask(OP.scan, [this], (w, [b]) => w.u32(b).short(key).u8(behind).u32(most))
+      must(status, "scan")
+      const some = []
+      for (let n = r.u32(); n > 0; n--) some.push([Uint8Array.from(r.short()), Uint8Array.from(r.long())])
+      const more = r.u8() === 1
+      if (some.length > 0) { key = some.at(-1)[0]; behind = 1 }
+      yield* some
+      if (!more) return
+    }
+  }
+}
+
+export class Table {
+  #db
+  #name
+  #description
+  #fields = null // [name, kind]
+  constructor(db, name, description) { this.#db = db; this.#name = name; this.#description = description }
+  async open(c) {
+    const { status, r } = await c.ask(OP.table, w => w.short(this.#name).long(this.#description))
+    if (status !== OK) {
+      const at = r.left >= 4 ? r.i32() : -1
+      throw new EmperorError(status, `table ${this.#name}` + (at >= 0 ? `, at "${new TextDecoder().decode(bytes(this.#description).subarray(at, at + 20))}"` : ""))
+    }
+    const number = r.u32(), kinds = kindsOf(this.#description), fields = []
+    for (let n = r.u16(); n > 0; n--) { const name = r.text(r.short()); r.u8(); fields.push([name, kinds.get(name)]) }
+    this.#fields = fields
+    return number
+  }
+  idOf(v) { const [name, kind] = this.#fields[0]; mustFit(name, kind, v); return BigInt(v) }
+  /** Checks the values now, and gives what writes them. */
+  valuesOf(values, noId = false) {
+    const set = []
+    for (const name of Object.keys(values)) {
+      const f = this.#fields.findIndex(x => x[0] === name), v = values[name]
+      if (f < 0) throw new TypeError(`EmperorDB: there is no field ${name}`)
+      if (v === undefined || (noId && f === 0)) continue
+      if (v !== null) mustFit(name, this.#fields[f][1], v)
+      set.push([f, this.#fields[f][1], v instanceof Uint8Array ? Uint8Array.from(v) : v])
+    }
+    return w => { w.u16(set.length); for (const [f, kind, v] of set) w.u16(f).value(kind, v) }
+  }
+  #row(r) {
+    const out = {}
+    for (const [name, kind] of this.#fields) out[name] = r.value(kind, name)
+    return out
+  }
+
+  /** Adds a row and returns its id. */
+  async insert(values) { const set = this.valuesOf(values), { status, r } = await this.#db.ask(OP.insert, [this], (w, [t]) => set(w.u32(t))); must(status, "insert"); return r.i64() }
+  /** Changes some fields of a row, and no other. Whether the row was there. */
+  async update(id, values) {
+    const key = this.idOf(id), set = this.valuesOf(values, true), { status } = await this.#db.ask(OP.update, [this], (w, [t]) => set(w.u32(t).i64(key)))
+    if (status !== NOT_FOUND) must(status, "update")
+    return status === OK
+  }
+  async get(id) {
+    const key = this.idOf(id), { status, r } = await this.#db.ask(OP.get, [this], (w, [t]) => w.u32(t).i64(key))
+    if (status === NOT_FOUND) return null
+    must(status, "get")
+    return this.#row(r)
+  }
+  /** Whether the row was there. */
+  async delete(id) { const key = this.idOf(id), { status } = await this.#db.ask(OP.delete, [this], (w, [t]) => w.u32(t).i64(key)); if (status !== NOT_FOUND) must(status, "delete"); return status === OK }
+  async count() { const { status, r } = await this.#db.ask(OP.count, [this], (w, [t]) => w.u32(t)); must(status, "count"); return Number(r.i64()) }
+
+  async #some(index, equal, from, most, after) {
+    const fields = index === "" ? [this.#fields[0][0]] : index.split(",").map(f => f.trim().split(/\s+/)[0]), values = from === undefined ? equal : [...equal, from]
+    const kinds = values.map((v, i) => { const kind = this.#fields.find(f => f[0] === fields[i])?.[1]; if (v !== null && kind !== undefined) mustFit(fields[i], kind, v); return kind ?? "bytes" })
+    if (values.length > fields.length) throw new EmperorError(BAD, `where ${index}`)
+    const { status, r } = await this.#db.ask(OP.query, [this], (w, [t]) => {
+      w.u32(t).short(index).u8(values.length)
+      values.forEach((v, i) => w.value(kinds[i], v))
+      w.u8(from === undefined ? 0 : 1).u32(most).short(after)
+    })
+    must(status, `where ${index}`)
+    const rows = []
+    for (let n = r.u32(); n > 0; n--) rows.push(this.#row(r))
+    return { rows, after: Uint8Array.from(r.short()) }
+  }
+  /**
+   * The rows in the order of an index, "" for the id. `equal` has what its first fields must be, as many as you like, and with
+   * `from` the next field starts there. They come in portions; the table may change meanwhile.
+   */
+  async *where(index = "", equal = [], { from } = {}) {
+    let after = new Uint8Array(0)
+    for (let most = 64; ; most = 1024) {
+      const some = await this.#some(index, equal, from, most, after)
+      yield* some.rows
+      after = some.after
+      if (after.length === 0) return
+    }
+  }
+  /** The same as one array, with at most `limit` rows. */
+  async list(index = "", equal = [], { from, limit = Infinity } = {}) {
+    const out = []
+    let after = new Uint8Array(0)
+    while (out.length < limit) {
+      const some = await this.#some(index, equal, from, Math.min(limit - out.length, 0xffffffff), after)
+      for (const row of some.rows) out.push(row)
+      after = some.after
+      if (after.length === 0) break
+    }
+    return out
+  }
+  async first(index, equal = [], { from } = {}) { return (await this.#some(index, equal, from, 1, new Uint8Array(0))).rows[0] ?? null }
+}

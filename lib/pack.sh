@@ -24,7 +24,7 @@ with tarfile.open(sys.argv[1] + ".tar.gz", "w:gz", format=tarfile.USTAR_FORMAT) 
 P
   rm -rf "${d:?}"
 done
-mkdir "$to/npm/js"; cp js/emperordb.mjs js/emperordb.d.mts "$to/npm/js/"; cp -R src lib include "$to/npm/"; rm -f "$to"/npm/lib/*.sh
+mkdir "$to/npm/js"; cp js/emperordb.mjs js/emperordb.d.mts js/client.mjs js/client.d.mts js/values.mjs js/wire.mjs "$to/npm/js/"; cp -R src lib include "$to/npm/"; rm -f "$to"/npm/lib/*.sh
 cp README.md BENCHMARKS.md FORMATS.md LICENSE "$to/npm/"
 # The engine needs calls of @perryts/native that its version on npm does not have yet, so the package brings its own copy along.
 mkdir -p "$to/npm/node_modules/@perryts"; cp -R vendor/perry-native "$to/npm/node_modules/@perryts/native"; rm -rf "$to/npm/node_modules/@perryts/native/node_modules"
@@ -41,6 +41,7 @@ cat > "$to/npm/package.json" <<J
   "type": "module",
   "exports": {
     ".": { "types": "./js/emperordb.d.mts", "default": "./js/emperordb.mjs" },
+    "./client": { "types": "./js/client.d.mts", "default": "./js/client.mjs" },
     "./perry": "./lib/emperordb.ts"
   },
   "os": ["darwin", "linux"],

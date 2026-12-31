@@ -9,7 +9,7 @@ One TCP connection, numbers in little-endian order, texts in UTF-8. A client may
 | 4 | length of all that follows, up to 16 MB | the same |
 | 4 | number, chosen by the client | the same number |
 | 1 | what to do | status: one of the `EMPEROR_` codes of `include/emperordb.h` |
-| … | the rest depends on what to do | the result, or a text that says what was wrong |
+| … | the rest depends on what to do | the result; nothing after an error, unless the request says otherwise |
 
 A message that is too long, or that is no message, ends the connection. A request that is a message but makes no sense is `BAD_ARGUMENT`, and the connection goes on.
 
@@ -17,7 +17,17 @@ A value is one byte for its kind and then: 0 null; 1 bool, one byte; 2 i32, four
 
 ## Login
 
-The server speaks first: `EMPEROR`, the version 1, the salt of the password (16 bytes), the rounds (4 bytes) and 32 random bytes. The client answers with 32 random bytes of its own and a proof, as in SCRAM-SHA-256: the password is never sent, and what the server has stored is not enough to log in. The server proves that it knows the password too. After a wrong proof it waits a second and ends the connection. Nothing else is answered before the login.
+The server speaks first, 60 bytes: `EMPEROR`, the version 1 as a byte, the salt of the password (16 bytes), the rounds (4 bytes) and 32 random bytes. The client answers with 64 bytes: 32 random bytes of its own and its proof. The server says `OK` and gives its own proof, 33 bytes; after a wrong one it waits a second, says `BAD_ARGUMENT` in one byte and ends the connection. A login may take ten seconds, and nothing else is answered before it. A client may send its first requests right behind its proof.
+
+The proofs are those of SCRAM-SHA-256: the password is never sent, and what the server has stored is not enough to log in.
+
+```
+key    = PBKDF2-HMAC-SHA-256(password, salt, rounds)
+client = HMAC(key, "Client Key")        stored = SHA-256(client)
+all    = the 60 bytes of the server + the 32 random bytes of the client
+proof of the client = client XOR HMAC(stored, all)
+proof of the server = HMAC(HMAC(key, "Server Key"), all)
+```
 
 The connection is not encrypted. The server listens on 127.0.0.1 unless it is told otherwise; between machines use a tunnel (SSH, WireGuard) or a private network.
 
@@ -40,6 +50,10 @@ The connection is not encrypted. The server listens on 127.0.0.1 unless it is to
 | 13 | scan | bucket, first key, most entries | keys and values, and whether there are more |
 | 14 | transaction | conditions, then requests 3, 4, 5, 10 and 11 | the result of each |
 | 15 | backup | name of the copy | |
+
+After an error of `table` comes the place in the description that is wrong, four bytes, or -1. After an error of `transaction` comes the number of the condition or change that failed, two bytes, counted from 0 through both.
+
+The numbers of tables and buckets are good for one connection. When another client opens a table with a changed description, its old number gives `OTHER_TABLE`.
 
 ## What an answer promises
 

@@ -1,0 +1,31 @@
+// What the embedded database and the client of the server have in common: errors, and which values a field can have.
+export const OK = 0, NOT_FOUND = 1, MORE = 11
+export const WHY = ["", "not found", "wrong use", "the disk is full or broken", "the files are damaged", "", "too little memory", "it exists already", "too large", "in use", "the table in the database does not fit to the description", "there is more to do", "opened for reading only"]
+
+export class EmperorError extends Error {
+  constructor(status, what) { super(`EmperorDB: ${what}: ${WHY[status] || "status " + status}`); this.name = "EmperorError"; this.status = status }
+}
+export const must = (status, what) => { if (status !== OK) throw new EmperorError(status, what) }
+
+// A text comes back as it is, also one that starts with a byte order mark, and bytes that are no text are never made into one.
+const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true })
+const isText = b => { try { decoder.decode(b); return true } catch { return false } }
+export const textOf = (b, what) => { try { return decoder.decode(b) } catch { throw new TypeError(`EmperorDB: ${what}`) } }
+export const bytes = v => {
+  if (typeof v === "string") return encoder.encode(v)
+  if (v instanceof Uint8Array) return v
+  throw new TypeError(`EmperorDB: ${typeof v} is not text or bytes`)
+}
+/** Whether a field of this kind can have the value. A number above 2 ** 53 may be another one that JavaScript has rounded: such an i64 must be a bigint. */
+const fits = (kind, v) => kind === "bool" ? typeof v === "boolean"
+  : kind === "i32" ? Number.isInteger(v) && v === (v | 0)
+  : kind === "i64" ? typeof v === "bigint" ? BigInt.asIntN(64, v) === v : Number.isSafeInteger(v)
+  : typeof v === "string" || (v instanceof Uint8Array && (kind === "bytes" || isText(v)))
+export function mustFit(name, kind, v) { if (!fits(kind, v)) throw new TypeError(`EmperorDB: ${name} is ${kind}, and ${typeof v} ${String(v).slice(0, 40)} is not` + (kind === "i64" && Number.isInteger(v) ? ": above 2 ** 53 it must be a bigint" : "")) }
+/** Name -> kind of the fields in a description. */
+export function kindsOf(description) {
+  const kinds = new Map()
+  // A value of a text can have anything in it, so it goes first; then each part starts with a name and a kind.
+  for (const part of description.replace(/'(?:[^']|'')*'/g, "").split(";")[0].split(",")) { const [name, kind] = part.trim().split(/\s+/); kinds.set(name, kind) }
+  return kinds
+}

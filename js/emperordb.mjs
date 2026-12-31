@@ -9,6 +9,9 @@
 //
 // An i64 is a bigint, a field of the kind `bytes` a Uint8Array; the other kinds are what one expects.
 
+import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
+export { EmperorError }
+
 const FUNCTIONS = {
   open: ["ptr", "buf", "u32", "u32", "u32"], status: ["i32", "ptr"], close: ["i32", "ptr"], begin: ["i32", "ptr"], end: ["i32", "ptr"], undo: ["i32", "ptr"],
   commit: ["i32", "ptr"], checkpoint: ["i32", "ptr"], backup: ["i32", "ptr", "buf", "u32"], bucket: ["u32", "ptr", "buf", "u32"],
@@ -44,30 +47,7 @@ const system = typeof Deno !== "undefined" ? Deno.build.os : process.platform, c
 /** The library is where EMPERORDB says, or in the package for this system. */
 const c = await load(env("EMPERORDB") ?? decodeURIComponent(new URL(`../native/${system}-${chip}/libemperordb.${system === "darwin" ? "dylib" : "so"}`, import.meta.url).pathname))
 
-const OK = 0, NOT_FOUND = 1, MORE = 11
-const WHY = ["", "not found", "wrong use", "the disk is full or broken", "the files are damaged", "", "too little memory", "it exists already", "too large", "in use", "the table in the database does not fit to the description", "there is more to do", "opened for reading only"]
-
-export class EmperorError extends Error {
-  constructor(status, what) { super(`EmperorDB: ${what}: ${WHY[status] || "status " + status}`); this.name = "EmperorError"; this.status = status }
-}
-const must = (status, what) => { if (status !== OK) throw new EmperorError(status, what) }
-
-// A text comes back as it is, also one that starts with a byte order mark, and bytes that are no text are never made into one.
-const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true })
-const isText = b => { try { decoder.decode(b); return true } catch { return false } }
-const textOf = (b, what) => { try { return decoder.decode(b) } catch { throw new TypeError(`EmperorDB: ${what}`) } }
 const some = new Uint8Array(1) // an empty array has no address
-const bytes = v => {
-  if (typeof v === "string") return encoder.encode(v)
-  if (v instanceof Uint8Array) return v
-  throw new TypeError(`EmperorDB: ${typeof v} is not text or bytes`)
-}
-/** Whether a field of this kind can have the value. A number above 2 ** 53 may be another one that JavaScript has rounded: such an i64 must be a bigint. */
-const fits = (kind, v) => kind === "bool" ? typeof v === "boolean"
-  : kind === "i32" ? Number.isInteger(v) && v === (v | 0)
-  : kind === "i64" ? typeof v === "bigint" ? BigInt.asIntN(64, v) === v : Number.isSafeInteger(v)
-  : typeof v === "string" || (v instanceof Uint8Array && (kind === "bytes" || isText(v)))
-function mustFit(name, kind, v) { if (!fits(kind, v)) throw new TypeError(`EmperorDB: ${name} is ${kind}, and ${typeof v} ${String(v).slice(0, 40)} is not` + (kind === "i64" && Number.isInteger(v) ? ": above 2 ** 53 it must be a bigint" : "")) }
 const at = b => b.length === 0 ? some : b
 let room = new Uint8Array(4096)
 /** What `read(buffer, size)` gives, however long; null when there is nothing. The bytes are only good until the next call. */
@@ -186,10 +166,7 @@ export class Table {
     this.#change = change
     this.#row = c.row_new(t)
     this.#closed = closed
-    const kinds = new Map()
-    // A value of a text can have anything in it, so it goes first; then each part starts with a name and a kind.
-    for (const part of description.replace(/'(?:[^']|'')*'/g, "").split(";")[0].split(",")) { const [name, kind] = part.trim().split(/\s+/); kinds.set(name, kind) }
-    for (const [name, kind] of kinds) this.#fields[c.field(t, encoder.encode(name), encoder.encode(name).length)] = [name, kind]
+    for (const [name, kind] of kindsOf(description)) this.#fields[c.field(t, bytes(name), bytes(name).length)] = [name, kind]
   }
   get #open() { if (this.#t === null) throw new Error("EmperorDB: the table is closed"); return this.#t }
   get #writable() { const t = this.#open; this.#change(); return t }

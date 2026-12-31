@@ -6,10 +6,10 @@ import { r16, r32, r64, w16, w32, w64 } from "../src/bytes.ts"
 import { BAD_ARGUMENT, CHANGED, EXISTS, MORE, NOT_FOUND, OK, OTHER_TABLE, TOO_LARGE } from "../src/engine.ts"
 import { MAX_KEY } from "../src/record.ts"
 import { BOOL, I32, I64, TEXT } from "../src/row.ts"
-import { emperor_begin, emperor_bucket, emperor_db, emperor_delete, emperor_delete_row, emperor_end, emperor_get, emperor_get_bool, emperor_get_i32, emperor_get_i64, emperor_get_text, emperor_insert, emperor_is_null, emperor_put, emperor_query, emperor_query_free, emperor_query_new, emperor_query_next, emperor_read, emperor_row, emperor_row_clear, emperor_row_free, emperor_row_id, emperor_row_new, emperor_scan_free, emperor_scan_key, emperor_scan_new, emperor_scan_next, emperor_scan_value, emperor_set_bool, emperor_set_i32, emperor_set_i64, emperor_set_null, emperor_set_text, emperor_status, emperor_table, emperor_table_close, emperor_table_open, emperor_table_rows, emperor_table_status, emperor_table_tidy, emperor_undo, emperor_update, emperor_where_bool, emperor_where_from, emperor_where_i32, emperor_where_i64, emperor_where_null, emperor_where_text } from "../lib/emperordb.ts"
+import { emperor_begin, emperor_bucket, emperor_db, emperor_delete, emperor_delete_row, emperor_end, emperor_get, emperor_get_bool, emperor_get_i32, emperor_get_i64, emperor_get_text, emperor_insert, emperor_is_null, emperor_put, emperor_query, emperor_query_free, emperor_query_new, emperor_query_next, emperor_read, emperor_row, emperor_row_clear, emperor_row_free, emperor_row_id, emperor_row_new, emperor_scan_free, emperor_scan_key, emperor_scan_new, emperor_scan_next, emperor_scan_value, emperor_set_bool, emperor_set_i32, emperor_set_i64, emperor_set_null, emperor_set_text, emperor_status, emperor_table, emperor_table_close, emperor_table_mistake, emperor_table_open, emperor_table_rows, emperor_table_status, emperor_table_tidy, emperor_undo, emperor_update, emperor_where_bool, emperor_where_from, emperor_where_i32, emperor_where_i64, emperor_where_null, emperor_where_text } from "../lib/emperordb.ts"
 
 export const PING = 1, TABLE = 2, INSERT = 3, UPDATE = 4, DELETE = 5, GET = 6, QUERY = 7, COUNT = 8
-export const BUCKET = 9, PUT = 10, REMOVE = 11, VALUE = 12, SCAN = 13, TRANSACTION = 14
+export const BUCKET = 9, PUT = 10, REMOVE = 11, VALUE = 12, SCAN = 13, TRANSACTION = 14, BACKUP = 15
 const FULL: u32 = 8 << 20 // an answer with more than this says that there is more
 const MOST_TABLES = 500
 
@@ -33,6 +33,7 @@ export class Service {
   at: u32 = 0
   end: u32 = 0
   ok: boolean = true // it did not end too early
+  mistake: i32 = -1 // where a description is wrong
   // the answer
   out: Uint8Array | null = null
   n: u32 = 0
@@ -145,6 +146,7 @@ function copyOf(b: Uint8Array): Uint8Array {
 /** Opens a table for all, or changes it when the description is another one than before. */
 function table(s: Service): i32 {
   const n = get16(s), nameAt = skip(s, n), size = get32(s), textAt = skip(s, size)
+  s.mistake = -1
   if (!whole(s)) return BAD_ARGUMENT
   const name = s.b!.subarray(nameAt, nameAt + n), text = s.b!.subarray(textAt, textAt + size)
   let o = s.first, before: Open | null = null
@@ -159,6 +161,7 @@ function table(s: Service): i32 {
     emperor_table_close(o!.t!)
   }
   const t = emperor_table_open(s.db!, name, text), status = emperor_table_status(t)
+  s.mistake = emperor_table_mistake(t)
   if (status !== OK) {
     emperor_table_close(t)
     if (o === null) return status
@@ -502,8 +505,24 @@ export function answer(s: Service, b: Uint8Array, at: u32, end: u32): boolean {
   put32(s, r32(b, at))
   put8(s, 0)
   const what: u32 = b[at + 4], status = act(s, what, s.n)
-  if (status !== OK && what !== TRANSACTION) s.n = start + 9
+  if (status !== OK && what !== TRANSACTION) {
+    s.n = start + 9
+    if (what === TABLE) put32(s, s.mistake >>> 0)
+  }
   s.out![start + 8] = status >>> 0
   w32(s.out!, start, s.n - start - 4)
   return true
+}
+/** An answer that has only a status, for what is not done here. */
+export function onlyStatus(s: Service, number: u32, status: i32): void {
+  put32(s, 5)
+  put32(s, number)
+  put8(s, status >>> 0)
+}
+/** The next answers start from nothing; a large one does not keep its memory. */
+export function emptyOut(s: Service): void {
+  s.n = 0
+  if (s.out!.length <= 1 << 20) return
+  free(s.out!)
+  s.out = alloc(u8, 65536)
 }

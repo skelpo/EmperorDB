@@ -3,7 +3,7 @@
 // events and no callbacks. An answer can wait until what it tells is safe on the disk.
 import { alloc, free, i32, type i64, type Structs, type u32, u32 as U32, type u64, u8 } from "@perryts/native"
 import { Chunks, type Head, headEnd, headLike, MORE, MOST_HEAD, readChunks, readHead, startChunks, WHOLE } from "./http-parse.ts"
-import { acceptOne, closeSocket, endWriting, give, interest, LAST, listenOn, newPoll, type Poll, READ, seconds, take, ticks, wait, watchEnd, WRITE } from "./net.ts"
+import { acceptOne, closeSocket, endWriting, give, HERE, interest, LAST, listenOn, newPoll, type Poll, READ, seconds, take, ticks, wait, watchEnd, WRITE } from "../../src/net.ts"
 
 const MOST = 1024, MOST_BODY = 1 << 20, FIRST = 32768 // connections, bytes of a body, bytes of a new buffer
 export const FRONT = 512 // room for the head before each answer
@@ -138,7 +138,7 @@ function giveRoom(s: Http, r: Room): void {
 
 /** Null when the port is not free. */
 export function newHttp(port: u32, words: Uint8Array, starts: Uint32Array, head: Head): Http | null {
-  const listener = listenOn(port)
+  const listener = listenOn(port, HERE)
   if (listener < 0) return null
   const s = new Http()
   s.poll = newPoll()

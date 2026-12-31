@@ -1,7 +1,7 @@
 // Several changes as one, on the simulated disk: fixed cases, then random ones against a model.
 import { BAD_ARGUMENT, CHANGED, DAMAGED, type Engine, IO_ERROR, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { begin, checkpoint, closeStore, commit, create, del, end, openStore, put, undo } from "../src/store.ts"
-import { checkpointCount, copyCellOut, copyValueOut, pageCount, valueLength, durableSeq, lastSeq, rowCount, storeStatus, treeHeight } from "../src/access.ts"
+import { checkpointCount, copyCellOut, copyValueOut, durableSeq, lastSeq, pageCount, rowCount, seenSeq, startSeeing, storeStatus, treeHeight, valueLength } from "../src/access.ts"
 import { cursorStatus, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
 import { find } from "../src/tree.ts"
@@ -94,7 +94,10 @@ function digest(e: Engine): number {
   check(next(e, c) !== 0 && next(e, d) === 0 && cursorStatus(d) === CHANGED, "ends the cursors of this tree only")
   check(begin(e, 0n) === OK && del(e, 5, k, 3, 0n) === OK && put(e, 6, k, 3, value, 5, 0n) === OK && del(e, 999, k, 3, 0n) === OK, "changes in three trees")
   check(treeHeight(e, 5) === 0 && treeHeight(e, 6) === 1, "a tree goes with its last row")
+  startSeeing(e, 0n)
   check(undo(e) === OK && size(e, 5) === 10 && size(e, 6) === -1 && size(e, 999) === 20 && treeHeight(e, 6) === 0 && treeProblem(e) === 0, "taken back in each tree")
+  size(e, 5); size(e, 999)
+  check(seenSeq(e) <= lastSeq(e), "nobody waits for a change that was taken back")
   check(put(e, 1000, k, 3, value, 1, 0n) === BAD_ARGUMENT && del(e, 1000, k, 3, 0n) === BAD_ARGUMENT, "there is no tree 1000")
   check(begin(e, 0n) === OK && set(e, 9, 1, 1) === OK && put(e, 1000, k, 3, value, 1, 0n) === BAD_ARGUMENT && end(e) === BAD_ARGUMENT && get(e, 9) === -1, "nor in a transaction")
   check(commit(e) === OK && Number(lastSeq(e)) === 2, "two numbers")

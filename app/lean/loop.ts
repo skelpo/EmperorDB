@@ -4,6 +4,7 @@
 // syncs run on a second thread, and all changes made meanwhile share the next one, as in ../../src/shared.ts.
 import { alloc, free, i32, type i64, join, thread, type Thread, type u32, u32 as U32, type u64, u8 } from "@perryts/native"
 import { close, errno, read, write } from "@perryts/native/c"
+import { seenSeq } from "../../src/access.ts"
 import { diskSync } from "../../src/disk.ts"
 import { Engine, OK } from "../../src/engine.ts"
 import { keyText } from "../../src/key.ts"
@@ -11,7 +12,7 @@ import { closeStore, commit, synced, writeGroup } from "../../src/store.ts"
 import { listAnswer, menuAnswer, type Out, outEnd, outFull, pageAnswer, pageById, startOut, WRITTEN } from "../json.ts"
 import type { Head } from "./http-parse.ts"
 import { answer, endHttp, FRONT, type Http, newRoom, next, release, rest, WAKE } from "./http.ts"
-import { closeSocket, interest, newPipe, READ, take, ticks } from "./net.ts"
+import { closeSocket, interest, newPipe, READ, take, ticks } from "../../src/net.ts"
 
 const KEY = 2048, MOST_ANSWER = 1 << 26, LONG: i64 = 1000000n
 
@@ -316,7 +317,7 @@ function readAnswer(a: Lean, i: u32): boolean {
     }
     if (e.status !== OK) return false
     if (!outFull(o) && n !== 0) {
-      answer(s, i, 10, n, e.seen, e.durable)
+      answer(s, i, 10, n, seenSeq(e), e.durable)
       return true
     }
     if (s.room!.b!.length >= MOST_ANSWER) return false
@@ -337,7 +338,7 @@ export function replyList(a: Lean, i: u32, key: Uint8Array, kn: u32, limit: u32,
     const n: u32 = outFull(o) ? 0 : pagination(a, o)
     if (e.status !== OK) return false
     if (n !== 0) {
-      answer(s, i, 10, n, e.seen, e.durable)
+      answer(s, i, 10, n, seenSeq(e), e.durable)
       return true
     }
     if (s.room!.b!.length >= MOST_ANSWER) return false
@@ -354,7 +355,7 @@ export function replyPage(a: Lean, i: u32, id: i64): boolean {
     const what = pageById(o, id)
     if (e.status !== OK || (what !== WRITTEN && !outFull(o))) return false
     if (!outFull(o)) {
-      answer(s, i, 10, outEnd(o), e.seen, e.durable)
+      answer(s, i, 10, outEnd(o), seenSeq(e), e.durable)
       return true
     }
     if (s.room!.b!.length >= MOST_ANSWER) return false
@@ -471,7 +472,7 @@ export function reply(a: Lean, i: u32, word: u32, body: Uint8Array, n: u32): voi
   const s = a.s!
   while (s.room!.b!.length < n + FRONT) larger(s)
   s.room!.b!.set(body.subarray(0, n), FRONT)
-  answer(s, i, word, n, a.e!.seen, a.e!.durable)
+  answer(s, i, word, n, seenSeq(a.e!), a.e!.durable)
 }
 /** Tells all who wait, and closes everything. */
 export function finish(a: Lean): i32 {

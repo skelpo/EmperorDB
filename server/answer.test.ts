@@ -66,7 +66,7 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   s.n = 0; is(answer(s, new Uint8Array(4), 0, 4), false, "no message")
   const o = open(s), t = o.t
   is(o.fields, [["id", 3], ["slug", 4], ["views", 2], ["yes", 1], ["note", 4]], "fields")
-  is(open(s).t, t, "the same for the next client"); is(open(s, "posts", "id i32").status, BAD, "a wrong description"); is(open(s, "posts", "id i64, slug text").status, OTHER, "one that does not fit")
+  is(open(s).t, t, "the same for the next client"); is(open(s, "posts", "id i32").status, BAD, "a wrong description"); is(ask(s, OP.table, w => w.short("posts").long("id i64, x wrong")).r.i32(), 10, "where it is wrong"); is(open(s, "posts", "id i64, slug text").status, OTHER, "one that does not fit")
   const add = (x: Row): { status: number; id: bigint } => { const { status, r } = ask(s, OP.insert, w => { w.u32(t); fields(w, x) }); return { status, id: status === OK ? r.i64() : 0n } }
   const get = (id: number | bigint): Row | number => { const { status, r } = ask(s, OP.get, w => w.u32(t).i64(id)); return status === OK ? row(r) : status }
   is(add({ slug: "a" }), { status: OK, id: 1n }, "insert"); is(get(1), { id: 1n, slug: "a", views: 0, yes: true, note: null }, "get")

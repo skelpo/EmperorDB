@@ -1,7 +1,7 @@
 // The messages between a client and the server, as server/PROTOCOL.md has them: texts and numbers to bytes and back.
-export const OP = { ping: 1, table: 2, insert: 3, update: 4, delete: 5, get: 6, query: 7, count: 8, bucket: 9, put: 10, remove: 11, value: 12, scan: 13, transaction: 14 }
+import { bytes, textOf } from "./values.mjs"
+export const OP = { ping: 1, table: 2, insert: 3, update: 4, delete: 5, get: 6, query: 7, count: 8, bucket: 9, put: 10, remove: 11, value: 12, scan: 13, transaction: 14, backup: 15 }
 export const KIND = { bool: 1, i32: 2, i64: 3, text: 4, bytes: 4 }
-const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true })
 
 export class Writer {
   constructor() { this.b = new Uint8Array(256); this.v = new DataView(this.b.buffer); this.n = 0 }
@@ -19,8 +19,8 @@ export class Writer {
   i64(x) { this.room(8); this.v.setBigInt64(this.n, BigInt(x), true); this.n += 8; return this }
   raw(b) { this.room(b.length); this.b.set(b, this.n); this.n += b.length; return this }
   /** Bytes or a text with its length in front, of two bytes or of four. */
-  short(x) { const b = typeof x === "string" ? encoder.encode(x) : x; if (b.length > 65535) throw new RangeError("EmperorDB: too long for a name or a key"); return this.u16(b.length).raw(b) }
-  long(x) { const b = typeof x === "string" ? encoder.encode(x) : x; return this.u32(b.length).raw(b) }
+  short(x) { const b = bytes(x); if (b.length > 65535) throw new RangeError("EmperorDB: too long for a name or a key"); return this.u16(b.length).raw(b) }
+  long(x) { const b = bytes(x); return this.u32(b.length).raw(b) }
   value(kind, x) {
     if (x === null) return this.u8(0)
     this.u8(KIND[kind])
@@ -45,16 +45,16 @@ export class Reader {
   raw(n) { if (n > this.left) throw new RangeError("EmperorDB: the message ends too early"); this.at += n; return this.b.subarray(this.at - n, this.at) }
   short() { return this.raw(this.u16()) }
   long() { return this.raw(this.u32()) }
-  text(b) { return decoder.decode(b) }
+  text(b) { return textOf(b, "a name is not text in UTF-8") }
   /** `kind` is that of the description, which tells text from bytes. */
-  value(kind) {
+  value(kind, name = kind) {
     const k = this.u8()
     if (k === 0) return null
-    if (k !== KIND[kind]) throw new TypeError(`EmperorDB: the server sent kind ${k} for ${kind}`)
+    if (k !== KIND[kind]) throw new TypeError(`EmperorDB: the server sent kind ${k} for ${name}, which is ${kind}`)
     if (k === 1) return this.u8() !== 0
     if (k === 2) return this.i32()
     if (k === 3) return this.i64()
     const b = this.long()
-    return kind === "bytes" ? b.slice() : decoder.decode(b)
+    return kind === "bytes" ? Uint8Array.from(b) : textOf(b, `${name} is not text in UTF-8: describe the field as bytes to read it`)
   }
 }

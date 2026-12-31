@@ -43,4 +43,5 @@ export function letOthersSync(e: Engine): void { e.shared = true }
 export function waitForSyncs(e: Engine): void { e.waits = true }
 /** From here on `seenSeq` is the last change that whoever uses the engine may have seen or made. */
 export function startSeeing(e: Engine, from: u64): void { e.seen = from }
-export function seenSeq(e: Engine): u64 { return e.seen }
+/** Pages remember changes that a transaction then took back; nobody has to wait for one of those. */
+export function seenSeq(e: Engine): u64 { return e.seen > e.seq ? e.seq : e.seen }

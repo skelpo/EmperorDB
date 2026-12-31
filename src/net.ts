@@ -20,9 +20,10 @@ declare function epoll_ctl(q: i32, what: i32, fd: i32, event: Uint32Array): i32
 declare function epoll_wait(q: i32, events: Uint32Array, room: i32, ms: i32): i32
 declare function sigprocmask(how: i32, set: BigUint64Array, old: u64): i32
 declare function signalfd(fd: i32, set: BigUint64Array, flags: i32): i32
+declare function getentropy(out: Uint8Array, n: u64): i32
 
 const MAC = __platform__ === 0
-const ROOM = 256, SIGPIPE = 13, SIGTERM = 15
+const ROOM = 256, SIGINT = 2, SIGPIPE = 13, SIGTERM = 15
 export const READ = 1, WRITE = 2, LAST = 4 // the other side sends no more
 
 /** The sockets that are waited for. `who[i]` and `what[i]` are the events of the last `wait`. */
@@ -102,11 +103,12 @@ export function watchEnd(p: Poll, who: u64): boolean {
   signal(SIGPIPE, 1n)
   if (MAC) {
     signal(SIGTERM, 1n)
-    return changeOne(p, SIGTERM, 0xfffan, 1n, who)
+    signal(SIGINT, 1n)
+    return changeOne(p, SIGTERM, 0xfffan, 1n, who) && changeOne(p, SIGINT, 0xfffan, 1n, who)
   }
   const set = alloc(u64, 16)
   set.fill(0n)
-  set[0] = 1n << 14n
+  set[0] = (1n << 14n) | (1n << 1n)
   if (sigprocmask(0, set, 0n) !== 0) return false
   p.stopper = signalfd(-1, set, 0x80800)
   return p.stopper >= 0 && interest(p, p.stopper, 0, READ, who)
@@ -138,8 +140,9 @@ export function wait(p: Poll, us: i64): u32 {
   return n >>> 0
 }
 
-/** Waits for connections on this machine only; -1 if the port is not free. */
-export function listenOn(port: u32): i32 {
+export const HERE: u32 = 0x7f000001 // 127.0.0.1: only programs on this machine
+/** Waits for connections to an address; -1 if it is not free or not of this machine. */
+export function listenOn(port: u32, address: u32): i32 {
   const fd = socket(2, 1, 0)
   if (fd < 0) return -1
   const one = alloc(i32, 1), a = alloc(u8, 16)
@@ -149,8 +152,10 @@ export function listenOn(port: u32): i32 {
   a[MAC ? 1 : 0] = 2
   a[2] = port >>> 8
   a[3] = port & 255
-  a[4] = 127
-  a[7] = 1
+  a[4] = address >>> 24
+  a[5] = (address >>> 16) & 255
+  a[6] = (address >>> 8) & 255
+  a[7] = address & 255
   setsockopt(fd, MAC ? 0xffff : 1, MAC ? 4 : 2, one, 4)
   if (bind(fd, a, 16) === 0 && listen(fd, 1024) === 0 && unblock(fd)) return fd
   close(fd)
@@ -193,6 +198,13 @@ export function give(fd: i32, b: Uint8Array, at: u32, n: u32): i32 {
   }
 }
 export function endWriting(fd: i32): void { shutdown(fd, 1) }
+/** The system finds out by itself when the other side has gone without a word. */
+export function keepAlive(fd: i32, one: Int32Array): void {
+  one[0] = 1
+  setsockopt(fd, MAC ? 0xffff : 1, MAC ? 8 : 9, one, 4)
+}
+/** Bytes that nobody can guess. */
+export function randomBytes(out: Uint8Array): boolean { return getentropy(out, BigInt(out.length)) === 0 }
 export function closeSocket(fd: i32): void { close(fd) }
 /** A pipe: fds[0] is read without waiting, fds[1] written. */
 export function newPipe(fds: Int32Array, waits: boolean): boolean { return pipe(fds) === 0 && (waits || unblock(fds[0])) }
