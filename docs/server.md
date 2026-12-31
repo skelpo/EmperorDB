@@ -2,9 +2,25 @@
 
 One program that keeps a database and serves it to other programs over the network. Use it when several programs or machines need the same data. When only one program does, use the library: it needs no server and is faster.
 
+## Get it
+
+It is one program that needs nothing else. Take the one for your system from the [release page](https://github.com/skelpo/EmperorDB/releases):
+
+| | |
+|---|---|
+| macOS 15 or later, Apple chip | `emperordb-server-0.2.0-darwin-arm64.tar.gz` |
+| Linux x86-64, glibc 2.34 or later | `emperordb-server-0.2.0-linux-x64.tar.gz` |
+
+```sh
+curl -LO https://github.com/skelpo/EmperorDB/releases/download/v0.2.0/emperordb-server-0.2.0-linux-x64.tar.gz
+tar xzf emperordb-server-0.2.0-linux-x64.tar.gz && cd emperordb-server-0.2.0-linux-x64
+```
+
 ## Start it
 
-    ./emperordb-server data
+```sh
+./emperordb-server data
+```
 
 This makes the database in the folder `data`, or opens it. Now programs on the same machine can use it, as long as they run as the same user. There is no password: the system itself looks after who may open the folder.
 
@@ -22,8 +38,10 @@ This makes the database in the folder `data`, or opens it. Now programs on the s
 
 Every app gets a key of its own:
 
-    ./emperordb-server data add blog --write --host db.example.com
-    ./emperordb-server data --port 7700
+```sh
+./emperordb-server data add blog --write --host db.example.com
+./emperordb-server data --port 7700
+```
 
 The first line shows an address, `emperordb://blog:…@db.example.com:7700/…`. Give it to the app, for example in an environment variable. **It is shown only once, and it is a secret:** whoever has it can do what the app can do. The server keeps only the public part, so nobody can come in with what is stored there.
 
@@ -33,8 +51,10 @@ The first line shows an address, `emperordb://blog:…@db.example.com:7700/…`.
 | `--write` | also add, change and delete (the default) |
 | `--manage` | also make and change tables and buckets, and make backups |
 
-    ./emperordb-server data list
-    ./emperordb-server data remove blog
+```sh
+./emperordb-server data list
+./emperordb-server data remove blog
+```
 
 Removing an app works while the server runs: its connections end within a second, and all others go on. To give an app a new key, remove it and add it again.
 
@@ -135,6 +155,13 @@ Requests per second with 100 clients, beside MySQL 8.4.10 and Postgres 18.7. Mea
 
 - MySQL and Postgres have to understand SQL and can do much more. The transaction needs four messages there and one here.
 - To repeat it: `bench/servers.sh`.
+
+## Limits
+
+- **One long query makes all the others wait.** All work on the data is done by one thread. That is very fast for many short requests, but a query over a whole large table holds everybody up. Read long lists in parts.
+- **On macOS, changes over TLS are slower than with MySQL or Postgres** when 100 clients make them at once, by about 15 %. See the measurements above.
+- At most 1,024 connections at a time.
+- One server: there is no copy that follows on another machine. Make backups.
 
 ## Other languages
 

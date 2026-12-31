@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { createHash } from "node:crypto"
 
 const out = process.argv[2] ?? "out/site", root = join(import.meta.dirname, ".."), read = f => readFileSync(join(root, f), "utf8")
-const SITE = "https://emperordb.dev", REPO = "https://github.com/skelpo/EmperorDB", VERSION = "0.1.1"
+const SITE = "https://emperordb.dev", REPO = "https://github.com/skelpo/EmperorDB", VERSION = "0.2.0"
 const INSTALL = "npm install emperordb"
 const WHAT = "EmperorDB encodes objects as binary rows. No SQL to write or parse. Use the same database calls in a local app or in your own web server."
 
@@ -96,7 +96,7 @@ function html(md) {
 }
 const contents = md => { let fenced = false; return md.split("\n").filter(l => { if (l.startsWith("```")) fenced = !fenced; return !fenced && l.startsWith("## ") }).map(l => l.slice(3)) }
 // Links in the files of the repository, as they are on the site.
-const links = md => md.replace(/\]\((?:\.\.\/)?(examples|BENCHMARKS\.md|docs\/guide\.md)\)/g, (_, f) => `](${{ examples: "/examples/", "BENCHMARKS.md": "/benchmarks/", "docs/guide.md": "/docs/" }[f]})`)
+const links = md => md.replace(/\]\((?:\.\.\/)?(examples|BENCHMARKS\.md|(?:docs\/)?guide\.md|https:\/\/github\.com\/skelpo\/EmperorDB\/blob\/main\/docs\/server\.md)\)/g, (_, f) => `](${{ examples: "/examples/", "BENCHMARKS.md": "/benchmarks/", "docs/guide.md": "/docs/", "guide.md": "/docs/" }[f] ?? "/server/"})`)
 
 // ---- The pages ----
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ffb81c"/><path d="M32 8c13 0 20 9 20 22 0 16-7 28-20 28S12 46 12 30C12 17 19 8 32 8Z" fill="#14120f"/><path d="M32 34c9 0 13 6 13 13 0 6-5 11-13 11s-13-5-13-11c0-7 4-13 13-13Z" fill="#fff"/><path d="M26 25h12l-6 9Z" fill="#ff7a4d"/></svg>`
@@ -184,7 +184,7 @@ const COPY = `for(const b of document.querySelectorAll('.code button'))b.onclick
 // The address of the style sheet changes with its content, so no browser shows a new page with an old style.
 const stamp = s => createHash("sha256").update(s).digest("hex").slice(0, 8), STYLE = `/style.css?${stamp(CSS)}`
 const MARK = ICON.replace("<svg ", "<svg aria-hidden=true ")
-const NAV = [["/docs/", "Docs"], ["/examples/", "Examples"], ["/benchmarks/", "Benchmarks"], [REPO, "GitHub"]], pages = []
+const NAV = [["/docs/", "Docs"], ["/server/", "Server"], ["/examples/", "Examples"], ["/benchmarks/", "Benchmarks"], [REPO, "GitHub"]], pages = []
 
 function page(path, title, about, body, md) {
   pages.push({ path, title, about, md })
@@ -245,6 +245,11 @@ for (const [d, name, files, [needs, run]] of EXAMPLES) {
   const guide = links(read("docs/guide.md")), header = read("include/emperordb.h").trimEnd()
   const md = `${guide.trimEnd()}\n\n## The C interface\n\nThis is the whole header, with a comment for each part. All languages except JavaScript use these functions.\n\n\`\`\`c\n${header}\n\`\`\`\n`
   page("/docs/", "EmperorDB docs", "How to use EmperorDB, step by step: install, open, save, tables, queries, transactions, backup, errors, limits.",
+    doc(html(md), ["On this page", sections(md)]), md)
+}
+{
+  const md = links(read("docs/server.md"))
+  page("/server/", "The EmperorDB server", "How to run EmperorDB as a server for several programs: start it, give each app a key, use it from JavaScript, transactions, errors, backups, speed, limits.",
     doc(html(md), ["On this page", sections(md)]), md)
 }
 const bench = links(read("BENCHMARKS.md"))
@@ -347,16 +352,14 @@ const UNITS = "Microseconds per row. Less is faster."
 const BREAKDOWN = "**Where the time goes.** We have not timed each part of an insert yet. We still need times for parsing and planning in SQLite and for encoding and storing the row in both."
 const MORE = "[All measurements](/benchmarks/), including the ones where others are faster."
 
-// TODO: Show the switch to a standalone database server when there is a remote API.
-// In v0.1 open() takes a folder. app/server.ts serves the application, not the database.
 const GROW = "Start in your app. There is no server to run. To serve several users, move the database code into your own web server. Clients send it requests. Only the server opens the folder."
 const LOCAL = "In your local app", SERVER = "In your web server"
-const LIMIT = "EmperorDB runs in the process that opens the folder. Version 0.1 has no remote connection."
+const LIMIT = "Several programs need the same data? Start the [EmperorDB server](/server/) and use `connect` instead of `open`. The calls stay the same, each with `await`."
 const NO = [
   "You need ad hoc queries or joins. EmperorDB has no query language to parse. You choose the index.",
-  "Several processes need to write to the same folder at once. Only one can open it for changes.",
+  "Several processes need to write to the same folder at once. Only one can open it for changes. The [server](/server/) shares it between them.",
   "You need Windows. It is not there yet.",
-  "You cannot accept a young project. This is version 0.1, and the format of the files can still change."
+  "You cannot accept a young project. This is version 0.2, and the format of the files can still change."
 ]
 const SAFE = "After `commit()` your changes are on the disk. We test that by killing the program while it writes, 30,000 times on macOS and 30,000 times on Linux. No confirmed change was lost. We also test power failures, full disks and damaged files, with simulated disks."
 const KILLS = /([\d,]+) times on macOS and ([\d,]+) times on Linux/.exec(SAFE)
@@ -461,14 +464,14 @@ ${band(`<h2>How fast is it?</h2>${lead(FAIR)}
 <p class=small>${UNITS}</p><p class=small>${inline(BREAKDOWN)}</p><p>${inline(MORE)}</p>`)}
 ${band(`<h2>Grow without rewriting the database code</h2>${lead(GROW)}
 <div class="two grow"><div class=fork><b>Your database calls, unchanged</b><span>${LOCAL}</span><span>${SERVER}</span></div>
-<div>${code(OPEN, "js")}<p class=small>${LIMIT}</p></div></div>`)}
+<div>${code(OPEN, "js")}<p class=small>${inline(LIMIT)}</p></div></div>`)}
 ${band(`<h2>What you give up</h2>${lead("Do not use it when")}<ul class=no>${NO.map(x => { const end = x.indexOf(". ") + 1; return `<li><b>${inline(x.slice(0, end))}</b>${inline(x.slice(end + 1))}</li>` }).join("")}</ul>`)}
 ${band(`<h2>Is it safe?</h2>${lead(inline(SAFE))}<ul class=stats>${PROOF.map(([n, what]) => `<li><b>${n}</b>${what}</li>`).join("")}</ul>`)}
 ${band(`<h2>Start in three steps</h2><ol class=steps><li><b>Install it</b>${RUNTIME}${code(INSTALL, "")}</li><li><b>Save this as main.mjs</b>${code(SAMPLE, "js")}</li><li><b>Run it with Node.js</b>${code(RUN, "")}</li></ol><h3>Another language?</h3><p>${inline(OTHER)}</p>${others("")}`, "start")}
 ${band(`<h2>Who makes it?</h2>${lead(inline(YOU))}`)}`, home)
 
 file("style.css", CSS); file("copy.js", COPY); file("icon.svg", ICON)
-const order = ["/", "/docs/", "/benchmarks/", "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
+const order = ["/", "/docs/", "/server/", "/benchmarks/", "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
 file("llms.txt", `# EmperorDB\n\n> ${WHAT} For JavaScript, Python, C, Rust, Go, Java and more, on macOS and Linux. Version ${VERSION}, MIT licence.\n\nEverything on one page: ${SITE}/llms-full.txt\n\n## Pages\n\n${order.map(p => `- [${p.title}](${SITE}${p.path}index.md): ${p.about}`).join("\n")}\n\n## Source\n\n- [Repository](${REPO})\n`)
 file("llms-full.txt", order.map(p => `<!-- ${SITE}${p.path} -->\n\n${p.md.trimEnd()}\n`).join("\n\n"))
 file("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`)

@@ -31,8 +31,8 @@ Download the C library for your system from the [release page](https://github.co
 
 | | |
 |---|---|
-| macOS 15 or later, Apple chip | `emperordb-0.1.1-darwin-arm64.tar.gz` |
-| Linux x86-64, glibc 2.34 or later | `emperordb-0.1.1-linux-x64.tar.gz` |
+| macOS 15 or later, Apple chip | `emperordb-0.2.0-darwin-arm64.tar.gz` |
+| Linux x86-64, glibc 2.34 or later | `emperordb-0.2.0-linux-x64.tar.gz` |
 
 Inside are `emperordb.h`, the library to load (`libemperordb.dylib` or `libemperordb.so`) and one to link into your program (`libemperordb.a`). It needs nothing but the C library of the system.
 

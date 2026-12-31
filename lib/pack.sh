@@ -35,7 +35,7 @@ cat > "$to/npm/package.json" <<J
 {
   "name": "emperordb",
   "version": "$v",
-  "description": "An embedded database for tables, and for keys and values: for Node.js, Bun, Deno and Perry",
+  "description": "An embedded database for tables, and for keys and values, for Node.js, Bun, Deno and Perry, with a client for its server",
   "license": "MIT",
   "author": "Skelpo GmbH",
   "homepage": "https://emperordb.dev",
