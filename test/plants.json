@@ -606,5 +606,15 @@
   ["find", "lib/emperordb.ts", " && (less === -1 || what === SUM)\n", "\n"],
   ["find", "lib/emperordb.ts", "op >= 1 && op <= 6 && addHaving", "op >= 1 && op <= 7 && addHaving"],
   ["find", "lib/emperordb.ts", "  if (x.tooMuch) q.status = TOO_LARGE\n  return q.status\n", "  return q.status\n"],
-  ["find", "lib/emperordb.ts", "q.status === NOT_FOUND || (q.status === TOO_LARGE && q.table!.status === OK)", "q.status === NOT_FOUND"]
+  ["find", "lib/emperordb.ts", "q.status === NOT_FOUND || (q.status === TOO_LARGE && q.table!.status === OK)", "q.status === NOT_FOUND"],
+  ["find", "lib/emperordb.ts", "  if (r.table !== q.table || q.held) return BAD_ARGUMENT", "  if (r.table !== q.table) return BAD_ARGUMENT"],
+  ["find", "lib/emperordb.ts", "  q.held = false\n  if (q.status === NOT_FOUND ||", "  if (q.status === NOT_FOUND ||"],
+  ["find", "lib/emperordb.ts", "        if (rows === 0) return NONE\n        break // these", "        break // these"],
+  ["find", "lib/emperordb.ts", "      q.held = true\n", ""],
+  ["find", "lib/emperordb.ts", "      if (rows === 0) return at + size\n", "      if (rows === 0) return at + n\n"],
+  ["find", "lib/emperordb.ts", "    if (at + size > length) {", "    if (at + size >= length) {"],
+  ["find", "lib/emperordb.ts", "length > 8 * totals ? length - 8 * totals : 0 //", "length //"],
+  ["find", "lib/emperordb.ts", "x.totals![g * (totals - 1) + i]", "x.totals![g * totals + i]"],
+  ["find", "lib/emperordb.ts", "g = x.order![x.next - 1]\n      w64", "g = x.next - 1\n      w64"],
+  ["find", "lib/emperordb.ts", "        more = 0\n", ""]
 ]

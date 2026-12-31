@@ -12,7 +12,7 @@ import { Description, freeDescription, openDescribed, readDescription, takeParts
 import { diskClose, diskLock, diskSyncEnd, diskSyncIsDone, diskSyncStart, SyncJob } from "../src/disk.ts"
 import { addCondition, canAsk, type Filter, freeFilter, IS_NULL, newFilter, NOT_NULL, passes } from "../src/filter.ts"
 import { makeFolder, openFolder, whatIs } from "../src/folder.ts"
-import { addBy, addField, addHaving, addRow, addToGroup, addTotal, chooseGroups, freeFound, newFound, NUMBER, ROWS, sortAll, SUM, totalOf, type Found } from "../src/found.ts"
+import { addBy, addField, addHaving, addRow, addToGroup, addTotal, chooseGroups, freeFound, newFound, NUMBER, ROWS, SLOTS, sortAll, SUM, totalOf, type Found } from "../src/found.ts"
 import { Engine, BAD_ARGUMENT, CHANGED, EXISTS, IN_USE, IO_ERROR, MORE, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { readValue, valueSize } from "../src/long.ts"
 import { beginOperation, fix } from "../src/pool.ts"
@@ -97,6 +97,7 @@ export class emperor_query {
   skip: i64 = 0n
   most: i64 = -1n // -1 for all
   given: i64 = 0n
+  held: boolean = false // `row` was read already, and had no room in the last answer
 }
 export class emperor_scan {
   db: emperor_db | null = null
@@ -650,6 +651,7 @@ export function emperor_query_clear(q: emperor_query): void {
     q.found = null
   }
   q.grouped = false
+  q.held = false
   if (q.status === NOT_FOUND || (q.status === TOO_LARGE && q.table!.status === OK)) q.status = OK // a sum was too large
 }
 /** Whether this part of the rows has none, before any was looked for: a value was longer than those of an index can be. */
@@ -916,7 +918,7 @@ function gather(q: emperor_query): i32 {
   return q.status
 }
 export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
-  if (r.table !== q.table) return BAD_ARGUMENT
+  if (r.table !== q.table || q.held) return BAD_ARGUMENT
   if (!q.started && !takeParted(q)) return q.status
   if (q.status !== OK) return q.status
   if (q.most >= 0n && q.given >= q.most) return ended(q, r)
@@ -990,6 +992,50 @@ function nextFit(q: emperor_query, r: emperor_row, whole: boolean): i32 {
       return q.status
     }
   }
+}
+const HEAD = 5 // how many rows, and whether there can be more
+/** The next rows one behind the other, as many as have room, with the totals behind each group. */
+export function emperor_query_rows(q: emperor_query, fields: Uint8Array, out: Uint8Array): i32 {
+  const r = rowOf(q), length: u32 = out.length < 0x40000000 ? out.length : 0x40000000, totals: u32 = q.grouped && q.found !== null ? 1 + SLOTS * q.found!.wantedCount : 0
+  const end: u32 = length > 8 * totals ? length - 8 * totals : 0 // the totals of the row need room too
+  let at: u32 = HEAD, rows: u32 = 0, more: u32 = 1
+  while (at < length || rows === 0) {
+    if (!q.held) {
+      const status = emperor_query_next(q, r)
+      if (status === NOT_FOUND) {
+        more = 0
+        break
+      }
+      if (status !== OK) {
+        if (rows === 0) return NONE
+        break // these rows are right, and the next call says it
+      }
+    }
+    q.held = false
+    const n = emperor_get_row(r, fields, out.subarray(at < end ? at : end, end))
+    if (n < 0) return NONE
+    const size: u32 = (n >>> 0) + 8 * totals
+    if (at + size > length) {
+      q.held = true
+      if (rows === 0) return at + size
+      break
+    }
+    at += n
+    if (totals > 0) {
+      const x = q.found!, g = x.order![x.next - 1]
+      w64(out, at, BigInt.asUintN(64, x.rows![g]))
+      at += 8
+      for (let i: u32 = 0; i + 1 < totals; i++) {
+        w64(out, at, BigInt.asUintN(64, x.totals![g * (totals - 1) + i]))
+        at += 8
+      }
+    }
+    rows++
+  }
+  if (length < HEAD) return HEAD
+  w32(out, 0, rows)
+  out[4] = more
+  return at
 }
 export function emperor_query_free(q: emperor_query): void {
   emperor_query_clear(q)

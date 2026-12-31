@@ -13,6 +13,14 @@ const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { ignoreBO
 const isText = b => { try { decoder.decode(b); return true } catch { return false } }
 /** `what` says why it is wrong, or is a function that does: then nobody pays for the words as long as all is well. */
 export const textOf = (b, what) => { try { return decoder.decode(b) } catch { throw new TypeError(`EmperorDB: ${typeof what === "function" ? what() : what}`) } }
+const slice = typeof Buffer === "undefined" ? undefined : Buffer.prototype.utf8Slice
+/** Whether the faster way to read a short text is there. It puts U+FFFD where the bytes are no text. */
+const isFast = (() => { try { return slice.call(new Uint8Array([120, 0xef, 0xbb, 0xbf, 97, 0xc3, 0xb6]), 1, 7) === "\ufeffaö" } catch { return false } })()
+/** The text in these bytes from `from` to `to`. */
+export function textIn(b, from, to, what) {
+  if (isFast) { const s = slice.call(b, from, to); if (!s.includes("\ufffd")) return s }
+  return textOf(b.subarray(from, to), what)
+}
 export const bytes = v => {
   if (typeof v === "string") return encoder.encode(v)
   if (v instanceof Uint8Array) return v

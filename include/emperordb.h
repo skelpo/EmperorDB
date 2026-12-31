@@ -218,6 +218,13 @@ int64_t emperor_group_value(emperor_query *query, uint32_t total, uint32_t what)
 int32_t emperor_group_having(emperor_query *query, uint32_t total, uint32_t what, int32_t less, uint32_t op, int64_t value); /* op up to EMPEROR_AT_LEAST */
 int32_t emperor_group_order(emperor_query *query, uint32_t total, uint32_t what, int32_t less, bool down);
 
+/* Many rows or groups with one call, which is faster. `out` gets a uint32_t with how many rows there are, one byte that is 0 if these
+ * were the last ones, and then the rows as `emperor_get_row` gives them; `fields` is the same as there. Behind each group come its
+ * rows and then for each total sum, lowest, highest and number, all as int64_t. Returns how many bytes that is. If it is more than
+ * `out_length`, not even the first row had room: nothing was written, and the same call with that much room gives it. -1 for a
+ * field that is not there, or after an error, which `emperor_query_next` then returns too. Do not mix it with `emperor_query_next`. */
+int32_t emperor_query_rows(emperor_query *query, EMPEROR_BYTES fields, uint32_t fields_length, EMPEROR_OUT out, uint32_t out_length);
+
 #ifdef __cplusplus
 }
 #endif

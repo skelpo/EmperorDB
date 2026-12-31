@@ -1,5 +1,5 @@
 // The messages between a client and the server, as server/PROTOCOL.md has them: texts and numbers to bytes and back.
-import { bytes, textOf } from "./values.mjs"
+import { bytes, textIn, textOf } from "./values.mjs"
 export const OP = { ping: 1, table: 2, insert: 3, update: 4, delete: 5, get: 6, query: 7, count: 8, bucket: 9, put: 10, remove: 11, value: 12, scan: 13, transaction: 14, backup: 15, add: 16, limit: 17, find: 18 }
 export const KIND = { bool: 1, i32: 2, i64: 3, text: 4, bytes: 4 }
 
@@ -60,6 +60,6 @@ export class Reader {
     if (k === 2) return this.i32()
     if (k === 3) return this.i64()
     const b = this.long()
-    return kind === "bytes" ? Uint8Array.from(b) : textOf(b, () => `${name} is not text in UTF-8: describe the field as bytes to read it`)
+    return kind === "bytes" ? Uint8Array.from(b) : textIn(b, 0, b.length, () => `${name} is not text in UTF-8: describe the field as bytes to read it`)
   }
 }

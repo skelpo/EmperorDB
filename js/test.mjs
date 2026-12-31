@@ -146,7 +146,7 @@ keys.put("wrong", wrong); same(keys.get("wrong"), wrong, "as bytes"); fails(() =
 t.close(); t = db.table("ids", "id i64, slug bytes, n i32 null, big i64 null, raw text null, ok bool null; unique slug; index n; index big; index ok; index raw")
 const odd = t.insert({ slug: wrong }); t.close()
 t = db.table("ids", "id i64, slug text, n i32 null, big i64 null, raw bytes null, ok bool null; unique slug; index n; index big; index ok; index raw")
-fails(() => t.get(odd), /slug .*not text in UTF-8/, "a text that is none is not changed silently")
+fails(() => t.get(odd), /slug .*not text in UTF-8/, "a text that is none is not changed silently"); fails(() => t.find(), /slug of row \d+ is not text in UTF-8/, "nor among many"); fails(() => t.find({ fields: ["slug"] }), /slug is not text in UTF-8/, "nor alone")
 
 // A transaction that waits: nothing that its function does later gets in
 const wait = () => new Promise(done => setTimeout(done, 5))

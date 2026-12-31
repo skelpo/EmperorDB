@@ -21,7 +21,7 @@
   ["js/database.mjs", "error.status !== MORE || plan", "true || plan"],
   ["js/database.mjs", "this.#indexes = this.#allIndexes; ", ""],
   ["js/database.mjs", "what === 3 ? Number(v) : ", ""],
-  ["js/database.mjs", "BigInt(c.group_value(q, total, 3)) === 0n ? null : ", ""],
+  ["js/database.mjs", "value(total, 3) === 0n ? null : ", ""],
   ["js/database.mjs", "(row[name] % per + per) % per", "0n"],
   ["js/find.mjs", "for (const [, , name] of join) if (!fields.includes(name)) for (const row of rows) delete row[name]", ""],
   ["js/find.mjs", "typeof v === \"number\" ? BigInt(v) : ", ""],
@@ -34,6 +34,11 @@
   ["js/find.mjs", "group.length !== 1 || group[0].op > AT_LEAST", "group[0].op > AT_LEAST"],
   ["js/find.mjs", "name === null ? [0, 4, -1]", "name === null ? [0, 3, -1]"],
   ["js/database.mjs", "...valueOf(wanted, total), down ? 1 : 0)", "...valueOf(wanted, total), 0)"],
-  ["js/database.mjs", "v - BigInt(c.group_value(q, wanted.indexOf(less), 0))", "v"],
-  ["js/find.mjs", "less === undefined ? -1 : wanted.indexOf(less)]", "-1]"]
+  ["js/database.mjs", "v - value(wanted.indexOf(less), 0)", "v"],
+  ["js/find.mjs", "less === undefined ? -1 : wanted.indexOf(less)]", "-1]"],
+  ["js/database.mjs", "from.at += 8 + 32 * wanted.length", "from.at += 8 * wanted.length"],
+  ["js/database.mjs", "more = to.bytes[4] === 1", "more = false"],
+  ["js/values.mjs", "slice.call(b, from, to); if", "slice.call(b, from, to).replace(/^\\ufeff/, \"\"); if"],
+  ["js/database.mjs", "for (let n = to.view.getUint32(0, true); n > 0; n--)", "for (let n = to.view.getUint8(0); n > 0; n--)"],
+  ["js/database.mjs", "to = new Rows(size); size = c.query_rows(q, wanted, numbers.length, to.bytes, size) }", "to = new Rows(size) }"]
 ]

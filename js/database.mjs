@@ -1,7 +1,7 @@
 // The classes of the package: the same for every way to call the library, which `library.mjs` has.
 import { amount, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, choiceOf, summedOf, totalsOf, valueOf, waysOf } from "./find.mjs"
 import { Saves } from "./saves.mjs"
-import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
+import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textIn, textOf } from "./values.mjs"
 export { EmperorError }
 import { c } from "./library.mjs"
 
@@ -10,6 +10,11 @@ const at = b => b.length === 0 ? some : b
 let room = new Uint8Array(4096), view = new DataView(room.buffer)
 /** Makes `room` larger. */
 function grow(n) { room = new Uint8Array(n); view = new DataView(room.buffer) }
+let block = null // for many rows, once somebody asks for some
+class Rows { // the rows that one call has brought, and where the next one starts
+  constructor(size) { this.bytes = new Uint8Array(size); this.view = new DataView(this.bytes.buffer) }
+  at = 0
+}
 /** What `read(buffer, size)` gives, however long; null when there is nothing. The bytes are only good until the next call. */
 function take(db, read) {
   let n = read(room, room.length)
@@ -182,19 +187,51 @@ export class Table {
     let size = c.get_row(this.#row, wanted, numbers.length, room, room.length)
     if (size > room.length) { grow(size); size = c.get_row(this.#row, wanted, numbers.length, room, size) }
     if (size < 0) throw new EmperorError(c.status(this.#db()) || 2, "read")
-    const b = room, v = view
-    let i = 0
+    this.#unpack(fields, room, view, 0, out)
+    return out
+  }
+  /** Reads the fields of a row from `i` on into `out`, and returns where they end. */
+  #unpack(fields, b, v, i, out) {
     for (const [name, kind] of fields) {
       if (b[i++] === 0) out[name] = null
       else if (kind === "i32") { out[name] = v.getInt32(i, true); i += 4 }
       else if (kind === "i64") { out[name] = v.getBigInt64(i, true); i += 8 }
       else if (kind === "bool") out[name] = b[i++] === 1
       else {
-        const n = v.getUint32(i, true), text = b.subarray(i += 4, i += n)
-        out[name] = kind === "text" ? textOf(text, () => `${name} of row ${c.row_id(this.#row)} is not text in UTF-8: describe the field as bytes to read it`) : text.slice()
+        const n = v.getUint32(i, true), from = i += 4
+        i += n
+        out[name] = kind === "text" ? textIn(b, from, i, () => `${name}${this.#fields[0][0] in out ? ` of row ${out[this.#fields[0][0]]}` : ""} is not text in UTF-8: describe the field as bytes to read it`) : b.slice(from, i)
       }
     }
-    return out
+    return i
+  }
+  /** Calls `each` for all rows of a query, or groups, with their fields. The library packs many of them with one call. */
+  #each(q, only, what, each) {
+    const { fields, numbers } = this.#shapeOf(only)
+    if (fields.length === 0) { // no fields would be all of them
+      for (;;) {
+        const status = c.query_next(q, this.#row)
+        if (status === NOT_FOUND) return
+        must(status, what)
+        each({}, null)
+      }
+    }
+    let to = block ?? new Rows(65536)
+    block = null // `each` can ask something too
+    for (let more = true; more;) {
+      const wanted = numbers.length === 0 ? some : numbers
+      let size = c.query_rows(q, wanted, numbers.length, to.bytes, to.bytes.length)
+      if (size > to.bytes.length) { to = new Rows(size); size = c.query_rows(q, wanted, numbers.length, to.bytes, size) }
+      if (size < 0) { must(c.query_next(q, this.#row), what); throw new EmperorError(2, what) }
+      more = to.bytes[4] === 1
+      to.at = 5
+      for (let n = to.view.getUint32(0, true); n > 0; n--) {
+        const row = {}
+        to.at = this.#unpack(fields, to.bytes, to.view, to.at, row)
+        each(row, to)
+      }
+    }
+    if (to.bytes.length <= 1 << 20) block = to
   }
 
   /** Adds a row and returns its id. */
@@ -305,12 +342,8 @@ export class Table {
       if (order.length > 0 && !plan.ordered) { const text = bytes(order.text); must(c.query_order(q, at(text), text.length), "order") }
       this.#limit(q, how)
       const out = []
-      for (;;) {
-        const status = c.query_next(q, this.#row)
-        if (status === NOT_FOUND) return out
-        must(status, "find")
-        out.push(this.#get(only))
-      }
+      this.#each(q, only, "find", row => out.push(row))
+      return out
     })
     for (const [as, bring] of join) bring.bring(rows, as, this.#fields[0][0])
     return projectRows(rows, how.fields, join)
@@ -357,19 +390,19 @@ export class Table {
       for (const [total, down] of order) must(c.group_order(q, ...valueOf(wanted, total), down ? 1 : 0), "order")
       this.#limit(q, how)
       const out = []
-      for (;;) {
-        const status = c.query_next(q, this.#row)
-        if (status === NOT_FOUND) return out
-        must(status, "group")
-        const row = this.#get(names)
+      this.#each(q, names, "group", (row, from) => {
         if (per > 1n) for (const name of names) if (typeof row[name] === "bigint") row[name] -= (row[name] % per + per) % per
+        const start = from?.at
+        const value = from === null ? (total, what) => BigInt(c.group_value(q, total, what)) : (total, what) => from.view.getBigInt64(start + 8 + 8 * (4 * total + what), true)
         for (const [as, name, what, less] of all) {
-          if (name === null) { row[as] = Number(c.group_rows(q)); continue }
-          const total = wanted.indexOf(name), kind = this.#kinds.get(name), v = BigInt(c.group_value(q, total, what))
-          row[as] = what === 3 ? Number(v) : what === 0 ? less === undefined ? v : v - BigInt(c.group_value(q, wanted.indexOf(less), 0)) : BigInt(c.group_value(q, total, 3)) === 0n ? null : kind === "i64" ? v : kind === "bool" ? v === 1n : Number(v)
+          if (name === null) { row[as] = Number(from === null ? c.group_rows(q) : from.view.getBigInt64(start, true)); continue }
+          const total = wanted.indexOf(name), kind = this.#kinds.get(name), v = value(total, what)
+          row[as] = what === 3 ? Number(v) : what === 0 ? less === undefined ? v : v - value(wanted.indexOf(less), 0) : value(total, 3) === 0n ? null : kind === "i64" ? v : kind === "bool" ? v === 1n : Number(v)
         }
+        if (from !== null) from.at += 8 + 32 * wanted.length
         out.push(row)
-      }
+      })
+      return out
     })
   }
   /** Which index `find` would use, how many of its fields have a value, and whether it still has to sort: to see why something is slow. */

@@ -55,6 +55,11 @@ function ids(q: Query, r: Row): bigint[] { const all: bigint[] = []; let s = L.e
     is(L.emperor_group_having(q, 0, 0, -1, 0, 1n), BAD, "operation 0"); is(L.emperor_group_having(q, 0, 0, -1, HAS, 1n), BAD, "a number has nothing")
     for (let i = 0; i < 9; i++) { is(L.emperor_group_order(q, 9, 4, -1, true), i < 8 ? OK : BAD, "8 are enough"); is(L.emperor_group_having(q, 9, 4, -1, GE, 1n), i < 8 ? OK : BAD, "8 are enough") }
     is(L.emperor_query_next(q, r), OK, "groups"); is(L.emperor_group_order(q, 0, 4, -1, false), BAD, "too late"); is(L.emperor_group_having(q, 0, 4, -1, EQ, 1n), BAD, "too late")
+    { // packed: a wrong field changes nothing, and a row that waits for room is not passed over
+      const to = new Uint8Array(500), one = new Uint8Array([0]), rows = (): number => new DataView(to.buffer).getUint32(0, true); L.emperor_query_clear(q)
+      is(L.emperor_query_rows(q, new Uint8Array([7]), to), -1, "no such field"); is(L.emperor_query_rows(q, one, new Uint8Array(3)), 14, "room for a row"); is(L.emperor_query_next(q, r), BAD, "not mixed"); is([L.emperor_query_rows(q, one, to.subarray(0, 14)), rows(), to[4]], [14, 1, 1], "exactly one"); const n = L.emperor_query_rows(q, one, to); is([n, rows() > 1, to[4]], [5 + 9 * rows(), true, 0], "the rest"); is([L.emperor_query_rows(q, one, to), rows(), to[4]], [5, 0, 0], "no more"); is(L.emperor_query_rows(q, one, new Uint8Array(0)), 5, "room for none")
+      L.emperor_query_clear(q); is(L.emperor_query_rows(q, one, new Uint8Array(3)), 14, "waits"); L.emperor_query_clear(q); is(L.emperor_query_next(q, r), OK, "not after clearing")
+    }
     L.emperor_query_clear(q); L.emperor_group_by(q, b(""), 0n); L.emperor_group_total(q, 3); is(L.emperor_query_next(q, r), OK, "one group"); is(L.emperor_group_order(q, 0, 0, -1, false), BAD, "too late, with room"); is(L.emperor_group_having(q, 0, 0, -1, EQ, 1n), BAD, "too late, with room")
   }
   L.emperor_query_clear(q); L.emperor_group_by(q, b(""), 0n); L.emperor_group_total(q, 0); is(L.emperor_query_next(q, r), TOO_LARGE, "a sum that is too large"); is(L.emperor_query_next(q, r), TOO_LARGE, "and it stays")
@@ -77,6 +82,7 @@ function ids(q: Query, r: Row): bigint[] { const all: bigint[] = []; let s = L.e
   for (let id = 1n; id <= 4n; id++) is(L.emperor_delete_row(t, id), OK, "away")
   put("x", 1n, 0n, null); put("y", 3n, 0n, null); put("z", 2n, 0n, null); put("w", 2n, 0n, 7)
   for (const [down, want] of [[false, "y,z,x,w"], [true, "w,y,z,x"]] as const) { L.emperor_query_clear(q); L.emperor_group_by(q, b("kind"), 0n); L.emperor_group_total(q, 4); L.emperor_group_total(q, 2); L.emperor_group_order(q, 0, 1, -1, down); L.emperor_group_order(q, 1, 0, -1, true); is(seen(), want, "two without a value go by the next total") }
+  for (const [op, value, want] of [[NE, 7n, "x,y,z"], [NE, 0n, "w,x,y,z"], [EQ, 0n, ""], [LE, 7n, "w"], [EQ, 7n, "w"]] as const) { L.emperor_query_clear(q); L.emperor_group_by(q, b("kind"), 0n); L.emperor_group_total(q, 4); is(L.emperor_group_having(q, 0, 1, -1, op, value), OK, "having"); is(seen(), want, `without a value, ${op} ${value}`) }
   for (let i = 0; i < 1500; i++) put("g" + i % 500, BigInt(i % 500 * 7 % 500), 0n, null)
   L.emperor_query_clear(q); L.emperor_match_text(q, 0, 1, STARTS, b("g")); L.emperor_group_by(q, b("kind"), 0n); L.emperor_group_total(q, 2); L.emperor_group_order(q, 0, 0, -1, true); let n = 0, last = 1n << 40n
   while (L.emperor_query_next(q, r) === OK) { n++; is(L.emperor_group_rows(q), 3, "three each"); const v = L.emperor_group_value(q, 0, 0); check(v < last, "going down"); last = v }
@@ -97,7 +103,28 @@ function ids(q: Query, r: Row): bigint[] { const all: bigint[] = []; let s = L.e
 }
 
 const first = Number(process.argv[2] ?? 1), seeds = Number(process.argv[3] ?? 20)
-let choices = 0, fewer = 0, asked = 0, sorted = 0, grouped = 0, parted = 0, broken = 0, hits = 0
+const KIND = ["i64", "text", "i32", "i64", "bool", "text", "text"], rooms = (): number => [0, 5, 40, 300, 5000, 100_000][random(6)]
+/** All rows of a query as texts, packed into this much room or as much as one of them needs; behind them the totals of a group. */
+function packed(q: Query, fields: number[], totals: number, size: number): string[][] {
+  const all: string[][] = [], list = fields.length === 0 ? [0, 1, 2, 3, 4, 5, 6] : fields
+  for (;;) {
+    let to = new Uint8Array(size + 9).fill(77), n = L.emperor_query_rows(q, new Uint8Array(fields), to.subarray(0, size))
+    if (n > size) { is([...to].every(x => x === 77), true, "nothing was written"); const need = n; to = new Uint8Array(need + 9).fill(77); n = L.emperor_query_rows(q, new Uint8Array(fields), to.subarray(0, need)); check(n <= need && n >= 5, `room for one: ${n} of ${need}`); size = Math.max(size, 0) }
+    check(to.subarray(Math.max(n, 0)).subarray(-9).every(x => x === 77), "only in its room"); if (n < 5) { is(n, "at least 5", "packed"); return all }
+    const v = new DataView(to.buffer); let i = 5
+    for (let k = v.getUint32(0, true); k > 0; k--) {
+      const row: string[] = []
+      for (const f of list) {
+        if (to[i++] === 0) { row.push("null"); continue }
+        if (KIND[f] === "i64") { row.push(String(v.getBigInt64(i, true))); i += 8 } else if (KIND[f] === "i32") { row.push(String(v.getInt32(i, true))); i += 4 } else if (KIND[f] === "bool") row.push(String(to[i++] === 1)); else { const m = v.getUint32(i, true); row.push(str(to.subarray(i + 4, i + 4 + m))); i += 4 + m }
+      }
+      if (totals > 0) for (let j = 0; j < 1 + 4 * totals; j++, i += 8) row.push(String(v.getBigInt64(i, true)))
+      all.push(row)
+    }
+    is(i, n, "as many bytes as it says"); if (to[4] === 0) return all; check(to[4] === 1 && v.getUint32(0, true) > 0, "more, and so there were some")
+  }
+}
+let packs2 = 0, choices = 0, fewer = 0, asked = 0, sorted = 0, grouped = 0, parted = 0, broken = 0, hits = 0
 for (let seed = first; seed < first + seeds && failed === 0; seed++) {
   rng = Math.imul(seed, 0x9e3779b1) | 1; place = "seed " + seed
   const db = fresh(seed), t = L.emperor_table_open(db, b("t"), b(ABOUT)), r = L.emperor_row_new(t), rows: V[] = [], many = [3, 40, 1500, 6000][random(4)], word = (): string => ["", "Ab", "aB", "abc", "Öl", "öL ab", "b\0a", "zz"][random(8)]
@@ -135,7 +162,7 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
       part = part.filter(o => group.some(holds => holds(o)))
     }
     asked++; hits += part.length; place = `seed ${seed}: ${said}`
-    const kind = random(4)
+    const kind = random(4), packs = round % 2 === 1
     if (kind === 0) is(L.emperor_query_count(q), part.length, "count")
     else if (kind === 3) {
       const by = [[], ["status"], ["n", "paid"], ["note"], ["long"]][random(5)] as (keyof V)[], per = random(3) === 0, keys = per ? ["at"] as (keyof V)[] : by, day = (v: bigint): bigint => (v - ((v % 70_000n) + 70_000n) % 70_000n) / 70_000n, value = (v: V, k: keyof V): unknown => per ? day(v.at) : v[k]
@@ -156,7 +183,11 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
         chosen = [...chosen].sort((a, c) => { for (const { term, down } of by) { const v = term[3](a), w = term[3](c), x = v === w ? 0 : v === null ? -1 : w === null ? 1 : v < w ? -1 : 1; if (x !== 0) return down ? -x : x } return 0 })
         choices += by.length; if (chosen.length < groups.length) fewer++
       }
-      for (const g of limit < 0 ? chosen : chosen.slice(skip, skip + limit)) {
+      if (packs) {
+        const all = limit < 0 ? chosen : chosen.slice(skip, skip + limit), got = packed(q, [3, 0, 2], 3, rooms()); packs2 += got.length
+        is(got.map(x => x.slice(3).join()).join(" "), all.map(g => { const ns = g.map(v => v.n).filter(v => v !== null), ats = g.map(v => v.at), paid = g.map(v => v.paid ? 1 : 0); return [g.length, ns.reduce((x, y) => x + y, 0), ns.length ? Math.min(...ns) : 0, ns.length ? Math.max(...ns) : 0, ns.length, ats.reduce((x, y) => x + y, 0n), ats.reduce((x, y) => x < y ? x : y), ats.reduce((x, y) => x > y ? x : y), g.length, paid.reduce((x: number, y) => x + y, 0), Math.min(...paid), Math.max(...paid), g.length].join() }).join(" "), "packed groups")
+        check(got.every((x, i) => all[i].some(v => v.id === BigInt(x[1] as string) && String(v.at) === x[0] && String(v.n) === x[2])), "a row of each group")
+      } else for (const g of limit < 0 ? chosen : chosen.slice(skip, skip + limit)) {
         is(L.emperor_query_next(q, r), OK, "a group"); is(L.emperor_group_rows(q), g.length, "its rows"); const ns = g.map(v => v.n).filter(v => v !== null), ats = g.map(v => v.at)
         check(g.some(v => v.id === L.emperor_row_id(r)), "the row is one of the group"); is(L.emperor_group_value(q, 0, 3), ns.length, "how many n"); is(L.emperor_group_value(q, 0, 0), ns.reduce((x, y) => x + y, 0), "sum of n"); if (ns.length > 0) { is(L.emperor_group_value(q, 0, 1), Math.min(...ns), "lowest n"); is(L.emperor_group_value(q, 0, 2), Math.max(...ns), "highest n") }
         is(L.emperor_group_value(q, 1, 0), ats.reduce((x, y) => x + y, 0n), "sum of at"); is(L.emperor_group_value(q, 1, 1), ats.reduce((x, y) => x < y ? x : y), "lowest at"); is(L.emperor_group_value(q, 1, 2), ats.reduce((x, y) => x > y ? x : y), "highest at"); is(L.emperor_group_value(q, 2, 0), g.filter(v => v.paid).length, "paid")
@@ -165,7 +196,8 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
     } else {
       if (kind === 2) { const by = [["n", 0], ["n", 1], ["note", 0], ["status", 1], ["long", 0], ["paid", 1]].filter(() => random(3) === 0) as [keyof V, number][]; if (by.length === 0) by.push(["at", 1]); is(L.emperor_query_order(q, b(by.map(([k, down]) => k + (down ? " desc" : "")).join(", "))), OK, "order"); part.sort((a, c) => { for (const [k, down] of by) { const x = order(a[k], c[k]); if (x !== 0) return down ? -x : x } return byId(a, c) }); sorted++; place += " by " + by.join(" ") }
       if (random(2) === 0) { const skip = random(3) === 0 ? random(60) : 0, most = random(4) === 0 ? 0 : random(300); is(L.emperor_query_limit(q, BigInt(skip), BigInt(most)), OK, "limit"); part = part.slice(skip, skip + most); place += ` limit ${skip} ${most}` }
-      is(ids(q, r).join(), part.map(v => v.id).join(), "the rows")
+      if (packs) { const which = random(4) === 0 ? [] : [0, 1, 2, 3, 4, 5, 6].filter(() => random(2) === 0); packs2 += part.length; is(packed(q, which, 0, rooms()).map(x => x.join()).join("|"), part.map(v => (which.length === 0 ? [0, 1, 2, 3, 4, 5, 6] : which).map(f => String(v[FIELDS[f]])).join()).join("|"), "packed rows " + which) }
+      else is(ids(q, r).join(), part.map(v => v.id).join(), "the rows")
     }
     L.emperor_query_free(q)
   }
@@ -176,12 +208,13 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
       // Not the row with this long text: it must not come only because its text cannot be read.
       const outside = rows.filter(v => v.long.length > 3990), not = outside.length > 0 && random(2) === 0 ? outside[random(outside.length)] : null, left = new Set(not === null ? [] : rows.filter(v => v.long === not.long).map(v => v.id))
       if (not !== null) L.emperor_match_text(q, 0, 6, NE, b(not.long)); else L.emperor_match_text(q, 0, 6, HAS, b("l")); if (what === 1) L.emperor_query_order(q, b("n")); if (what === 2) L.emperor_group_by(q, b("status"), 0n)
-      simPlanReads(at); if (random(4) === 0) s = L.emperor_query_count(q) < 0n ? IO_ERROR : NOT_FOUND; else while (s === OK) { s = L.emperor_query_next(q, row); n++; if (s === OK && what === 0) check(!left.has(L.emperor_row_id(row)), "a row that does not fit, after an error") }
+      simPlanReads(at); if (random(3) === 0) { const to = new Uint8Array(3000); let big = to; for (;;) { const k = L.emperor_query_rows(q, new Uint8Array([0, 6]), big); if (k > big.length) { big = new Uint8Array(k); continue } if (k < 0) { s = L.emperor_query_next(q, row); check(s !== OK && s !== NOT_FOUND, "the reason"); break } if (big[4] === 0) { s = NOT_FOUND; break } if (++n > 9000) { is(n, 0, "an end"); break } } }
+      else if (random(4) === 0) s = L.emperor_query_count(q) < 0n ? IO_ERROR : NOT_FOUND; else while (s === OK) { s = L.emperor_query_next(q, row); n++; if (s === OK && what === 0) check(!left.has(L.emperor_row_id(row)), "a row that does not fit, after an error") }
       const status = L.emperor_status(again); check(status === OK ? s === NOT_FOUND : s === status, `read ${at} fails: ${s}, the database says ${status}`); if (status !== OK) broken++; simPlanReads(0)
       L.emperor_query_free(q); L.emperor_row_free(row); L.emperor_table_close(u); L.emperor_close(again)
     }
   }
 }
-console.log(`find: ${checks} checks, ${failed} failed, ${asked} questions with ${hits} rows, ${sorted} sorted, ${grouped} in groups, ${choices} times by a total, ${fewer} times not all, ${parted} in several parts, ${broken} with a failed read`)
+console.log(`find: ${checks} checks, ${failed} failed, ${asked} questions with ${hits} rows, ${packs2} of them packed, ${sorted} sorted, ${grouped} in groups, ${choices} times by a total, ${fewer} times not all, ${parted} in several parts, ${broken} with a failed read`)
 if (seeds >= 20 && (sorted < 100 || grouped < 100 || broken < 20 || parted < 100 || choices < 100 || fewer < 50)) { console.log("FAILED: the hard cases are missing"); failed++ }
 if (failed > 0) process.exit(1)

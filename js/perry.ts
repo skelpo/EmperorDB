@@ -79,5 +79,6 @@ use({
   group_rows: (a: any) => L.emperor_group_rows(a),
   group_value: (a: any, b: any, c: any) => L.emperor_group_value(a, b, c),
   group_having: (a: any, b: any, c: any, d: any, e: any, f: any) => L.emperor_group_having(a, b, c, d, e, f),
+  query_rows: (a: any, b: Uint8Array, c: number, d: Uint8Array, e: number) => L.emperor_query_rows(a, part(b, c), part(d, e)),
   group_order: (a: any, b: any, c: any, d: any, e: any) => L.emperor_group_order(a, b, c, d, e),
 })
