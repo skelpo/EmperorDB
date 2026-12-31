@@ -2,11 +2,12 @@
 // Every page is there twice: as HTML, and as Markdown under the same address with index.md. llms.txt lists them for language models.
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { createHash } from "node:crypto"
 
 const out = process.argv[2] ?? "out/site", root = join(import.meta.dirname, ".."), read = f => readFileSync(join(root, f), "utf8")
 const SITE = "https://emperordb.dev", REPO = "https://github.com/skelpo/EmperorDB", VERSION = "0.1.1"
 const INSTALL = "npm install emperordb"
-const WHAT = "EmperorDB is a database that runs inside your program. There is no server. Your data is a folder on your disk."
+const WHAT = "EmperorDB encodes objects as binary rows. No SQL to write or parse. Use the same database calls in a local app or in your own web server."
 
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 const slug = s => s.toLowerCase().replace(/`/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
@@ -18,14 +19,70 @@ function inline(s) {
   return esc(s.replace(/`([^`]+)`/g, (_, c) => keep(`<code>${esc(c)}</code>`)).replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, t, u) => keep(`<a href="${esc(u)}">`) + t + keep("</a>")))
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\u0000(\d+)\u0000/g, (_, i) => kept[i])
 }
-const code = s => `<div class=code><button type=button>Copy</button><pre tabindex=0><code>${esc(s)}</code></pre></div>`
+// ---- Colours for code: comments, text, numbers, keywords and calls. Made here, so the pages need no script for it. ----
+const NAMES = { javascript: "js", mjs: "js", typescript: "ts", py: "python", h: "c", rs: "rust", kt: "kotlin", cs: "csharp", rb: "ruby" }
+const WORDS = {
+  js: "as async await break case catch class const continue default delete do else export extends false finally for from function if import in instanceof let new null of return static switch this throw true try typeof undefined var void while yield",
+  python: "and as assert break class continue def del elif else except False finally for from if import in is lambda None not or pass raise return True try while with yield",
+  c: "bool break case char const continue default do double else enum extern false float for goto if int long return short signed sizeof static struct switch true typedef union unsigned void while NULL",
+  rust: "as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct trait true type unsafe use where while",
+  go: "break case chan const continue default defer else fallthrough for func go goto if import interface map nil package range return select struct switch true false type var",
+  java: "abstract boolean break byte case catch char class continue default do double else enum extends false final finally float for if implements import instanceof int interface long new null package private protected public return short static super switch this throw throws true try var void while",
+  kotlin: "as break class continue do else false for fun if import in interface is null object package private return super this throw true try val var when while",
+  csharp: "as bool break byte case catch class const continue default do double else enum false finally fixed for foreach if in int interface internal is long namespace new null out private protected public readonly ref return static string struct switch this throw true try unsafe using var void while",
+  swift: "as break case catch class continue default defer do else enum extension false for func guard if import in init let nil private public return self static struct switch throw throws true try var while",
+  ruby: "and begin break case class def do else elsif end ensure false for if in module next nil not or require require_relative rescue return self then true unless until when while yield",
+  php: "as break case catch class const continue default do echo else elseif false finally for foreach function if new null private public require return static switch throw true try use while",
+  zig: "break catch comptime const continue defer else enum error export extern false fn for if null orelse pub return struct switch true try undefined unreachable var while",
+  dart: "as async await break case catch class const continue default do else enum extends false final finally for if import in is late new null return static super switch this throw true try var void while",
+  lua: "and break do else elseif end false for function if in local nil not or repeat return then true until while",
+}
+WORDS.ts = WORDS.js + " declare enum implements interface readonly type"
+WORDS.cpp = WORDS.c + " auto catch class constexpr delete namespace new nullptr private public template this throw try using"
+const GRAMMARS = {}
+function grammar(lang) {
+  const is = list => list.split(" ").includes(lang), comments = [], texts = []
+  if (lang === "sh") return GRAMMARS.sh ??= { find: /(?<c>(?<=^|[ \t])#[^\n]*)/gm, words: new Set() }
+  if (!WORDS[lang]) return null
+  if (GRAMMARS[lang]) return GRAMMARS[lang]
+  if (is("python ruby php")) comments.push("(?<=^|[ \\t])#[^\\n]*")
+  if (lang === "lua") comments.push("--[^\\n]*")
+  if (!is("python ruby lua")) comments.push("\\/\\/[^\\n]*", "\\/\\*[\\s\\S]*?\\*\\/")
+  if (lang === "python") texts.push('"""[\\s\\S]*?"""')
+  texts.push('"(?:[^"\\\\\\n]|\\\\.)*"')
+  // In the other languages '…' is one character, and in Rust ' also starts a lifetime.
+  texts.push(is("js ts python ruby php lua dart") ? "'(?:[^'\\\\\\n]|\\\\.)*'" : "'(?:\\\\[^'\\n]{1,9}|[^'\\\\\\n])'")
+  if (is("js ts go")) texts.push("`(?:[^`\\\\]|\\\\[\\s\\S])*`")
+  const find = new RegExp(`(?<c>${comments.join("|")})|(?<s>${texts.join("|")})${is("c cpp") ? "|(?<k>^[ \\t]*#[ \\t]*[a-z]+)" : ""}|(?<n>\\b(?:0[xXbo][\\da-fA-F_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?)\\w*)|(?<w>[A-Za-z_$][\\w$]*)`, "gm")
+  return GRAMMARS[lang] = { find, words: new Set(WORDS[lang].split(" ")) }
+}
+// A block without a language: JavaScript when it looks like it, else only the # comments of a command line.
+const guess = s => /^(import |const |let |for \(|\/\/ )/m.test(s) ? "js" : /^# /m.test(s) ? "sh" : ""
+function colour(s, lang) {
+  const g = grammar(NAMES[lang] ?? lang)
+  if (!g) return esc(s)
+  // One span for each line of a token, so that a line can still be marked as a whole.
+  const span = (kind, text) => text.split("\n").map(l => l && `<span class=${kind}>${esc(l)}</span>`).join("\n")
+  let h = "", at = 0
+  for (const m of s.matchAll(g.find)) {
+    const { c, s: text, k, n, w } = m.groups
+    const kind = c != null ? "c" : text != null ? "s" : k != null ? "k" : n != null ? "n" : g.words.has(w) ? "k" : s[m.index + w.length] === "(" ? "f" : ""
+    h += esc(s.slice(at, m.index)) + (kind ? span(kind, m[0]) : esc(m[0])); at = m.index + m[0].length
+  }
+  return h + esc(s.slice(at))
+}
+const pre = (s, lang = guess(s), highlight) => {
+  const raw = s.split("\n"), lines = colour(s, lang).split("\n").map((line, i) => highlight?.test(raw[i]) ? `<mark>${line}</mark>` : line)
+  return `<pre tabindex=0><code>${lines.join("\n")}</code></pre>`
+}
+const code = (s, lang, highlight) => `<div class=code><button type=button>Copy</button>${pre(s, lang, highlight)}</div>`
 function html(md) {
   const lines = md.trimEnd().split("\n"), h = []
   const cells = l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()))
   for (let i = 0; i < lines.length;) {
     const l = lines[i], head = /^(#+) (.*)/.exec(l)
     if (l.trim() === "") i++
-    else if (l.startsWith("```")) { const b = []; while (!lines[++i].startsWith("```")) b.push(lines[i]); i++; h.push(code(b.join("\n"))) }
+    else if (l.startsWith("```")) { const b = [], lang = l.slice(3).trim(); while (!lines[++i].startsWith("```")) b.push(lines[i]); i++; h.push(code(b.join("\n"), lang || undefined)) }
     else if (l.startsWith("    ")) { const b = []; while (i < lines.length && (lines[i].startsWith("    ") || (lines[i] === "" && lines[i + 1]?.startsWith("    ")))) b.push(lines[i++].slice(4)); h.push(code(b.join("\n"))) }
     else if (head) { const n = head[1].length; h.push(`<h${n} id="${slug(head[2])}">${inline(head[2])}</h${n}>`); i++ }
     else if (l.startsWith("|")) {
@@ -42,26 +99,91 @@ const contents = md => { let fenced = false; return md.split("\n").filter(l => {
 const links = md => md.replace(/\]\((?:\.\.\/)?(examples|BENCHMARKS\.md|docs\/guide\.md)\)/g, (_, f) => `](${{ examples: "/examples/", "BENCHMARKS.md": "/benchmarks/", "docs/guide.md": "/docs/" }[f]})`)
 
 // ---- The pages ----
-const PENGUIN = `<svg viewBox="0 0 320 420" role=img aria-label="An emperor penguin"><defs><clipPath id=b><path d="M160 70c74 0 112 84 112 184 0 92-44 140-112 140S48 346 48 254C48 154 86 70 160 70Z"/></clipPath></defs>
-<ellipse cx=160 cy=404 rx=120 ry=12 fill="#e09a00"/><path d="M118 388c-22 0-44 8-44 18h72c2-10-8-18-28-18ZM202 388c22 0 44 8 44 18h-72c-2-10 8-18 28-18Z" fill="#26221c"/>
-<path d="M58 176C26 214 14 262 22 312c2 10 12 10 18 2 18-26 32-66 36-108ZM262 176c32 38 44 86 36 136-2 10-12 10-18 2-18-26-32-66-36-108Z" fill="#26221c"/>
-<path d="M160 70c74 0 112 84 112 184 0 92-44 140-112 140S48 346 48 254C48 154 86 70 160 70Z" fill="#14120f"/><g clip-path="url(#b)"><path d="M160 134c58 0 86 56 86 128 0 78-34 126-86 126s-86-48-86-126c0-72 28-128 86-128Z" fill="#fff"/><path d="M160 134c58 0 86 56 86 128 0 78-34 126-86 126 40-30 58-74 58-126 0-60-20-108-58-128Z" fill="#e9e6df"/><path d="M96 152c20-16 42-22 64-22s44 6 64 22c-14 26-36 40-64 40s-50-14-64-40Z" fill="#ffd257"/></g>
-<path d="M160 16c42 0 68 30 68 70 0 38-26 62-68 62S92 124 92 86c0-40 26-70 68-70Z" fill="#14120f"/><path d="M98 82c14 4 22 18 20 36-1 12-8 20-14 22-10-14-14-38-6-58ZM222 82c-14 4-22 18-20 36 1 12 8 20 14 22 10-14 14-38 6-58Z" fill="#ff9d1f"/>
-<path d="M146 88c4-8 24-8 28 0l-14 34Z" fill="#26221c"/><path d="M152 100l8 22 8-22Z" fill="#ff7a4d"/><circle cx=134 cy=72 r=6 fill="#fff"/><circle cx=186 cy=72 r=6 fill="#fff"/><circle cx=135 cy=73 r=3 fill="#14120f"/><circle cx=185 cy=73 r=3 fill="#14120f"/></svg>`
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ffb81c"/><path d="M32 8c13 0 20 9 20 22 0 16-7 28-20 28S12 46 12 30C12 17 19 8 32 8Z" fill="#14120f"/><path d="M32 34c9 0 13 6 13 13 0 6-5 11-13 11s-13-5-13-11c0-7 4-13 13-13Z" fill="#fff"/><path d="M26 25h12l-6 9Z" fill="#ff7a4d"/></svg>`
-const CSS = `:root{color-scheme:light dark;--bg:light-dark(#fff,#14120f);--ink:light-dark(#14120f,#f4f1ea);--soft:light-dark(#5b554b,#b9b2a4);--line:light-dark(#e2ddd2,#38332b);--code:light-dark(#f5f2ea,#211e19);--gold:#ffb81c;--bar:light-dark(#b9b2a4,#6b6457);--link:light-dark(#8a4b00,#ffc64a)}
-*{box-sizing:border-box;min-width:0}html{scroll-padding-top:24px}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
-header,.band{padding-inline:max(5vw,16px)}.in{max-width:1080px;margin-inline:auto}header{background:var(--gold);color:#14120f}header .in{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:center;padding-block:14px}header a{color:inherit;text-decoration:none;padding:8px 0;font-weight:500}header a:hover,header a[aria-current]{text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:2px}header .name{font-weight:800;font-size:20px;margin-right:auto}
-.hero{background:var(--gold);color:#14120f}.hero .in{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:40px;align-items:end;padding-top:40px}.hero h1{font-size:clamp(38px,6vw,60px);line-height:1.04;letter-spacing:-.025em;margin:0 0 20px;font-weight:800;text-wrap:balance}.hero p{font-size:clamp(19px,2.2vw,23px);line-height:1.45;margin:0 0 26px;max-width:34em}.hero .text{padding-bottom:56px}.hero svg{display:block;width:100%;max-height:420px;margin-bottom:0}
-.go{display:flex;flex-wrap:wrap;gap:12px}.go a{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:10px;font-weight:650;text-decoration:none;background:#14120f;color:#fff}.go a+a{background:none;color:#14120f;box-shadow:inset 0 0 0 2px #14120f}
-.band{padding-block:clamp(32px,5vw,60px)}.band+.band{border-top:1px solid var(--line)}h1,h2,h3{line-height:1.2;letter-spacing:-.015em}.page h1{font-size:clamp(32px,5vw,46px);margin:0 0 16px}h2{font-size:clamp(25px,3.2vw,32px);margin:0 0 14px}.page h2{margin-top:52px}h3{font-size:20px;margin:32px 0 8px}p,ul{max-width:44em}ul{padding-left:22px}li{margin-block:5px}a{color:var(--link)}
-.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 48px}.two h3{margin-top:0}.steps{list-style:none;padding:0;max-width:none;counter-reset:s}.steps li{counter-increment:s;margin-bottom:28px}.steps b{display:block;font-size:20px;margin-bottom:6px}.steps b::before{content:counter(s) ". "}
-code,pre{font:14.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}:not(pre)>code{background:var(--code);padding:2px 5px;border-radius:5px;overflow-wrap:anywhere}.code{position:relative;margin-block:14px}pre{margin:0;background:var(--code);border-radius:12px;padding:18px;overflow-x:auto}.code button{position:absolute;top:8px;right:8px;min-height:32px;padding:0 12px;font:600 13px system-ui,sans-serif;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer}.code pre{padding-top:48px}
-:focus-visible{outline:3px solid light-dark(#8a4b00,#ffc64a);outline-offset:2px}.scroll{overflow-x:auto;margin-block:16px}table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:15.5px}th,td{text-align:left;vertical-align:top;padding:9px 20px 9px 0;border-bottom:1px solid var(--line)}tbody th{font-weight:500}thead th{color:var(--soft);font-weight:600}
-.bars{display:grid;gap:12px;max-width:760px;margin-block:20px}.bars div{display:grid;grid-template-columns:6em minmax(0,1fr) 4.5em;gap:14px;align-items:center}.bars i{display:block;height:22px;min-width:3px;border-radius:0 4px 4px 0;background:var(--bar)}.bars .us i{background:var(--gold)}.bars .us span:first-child{font-weight:700}.bars span:last-child{text-align:right;font-variant-numeric:tabular-nums}
-.list{display:flex;flex-wrap:wrap;gap:10px;padding:0;list-style:none;max-width:none}.list li{margin:0}.list a{display:block;padding:9px 16px;border:1px solid var(--line);border-radius:10px;color:var(--ink);text-decoration:none;font-weight:550}.list a:hover,.list a[aria-current]{background:var(--gold);color:#14120f;border-color:var(--gold)}.small{color:var(--soft);font-size:15px}footer{padding:28px max(5vw,16px);border-top:1px solid var(--line);color:var(--soft);font-size:15px}footer .in{display:flex;flex-wrap:wrap;gap:8px 24px}
-@media(max-width:700px){.hero .in{grid-template-columns:minmax(0,1fr);gap:0}.hero .text{padding-bottom:24px}.hero svg{max-height:260px}.two{grid-template-columns:minmax(0,1fr)}.bars div{grid-template-columns:minmax(0,1fr) auto;gap:2px 12px}.bars i{grid-column:1/-1;grid-row:2}header .name{width:100%}table{font-size:14px}th,td{padding-right:12px}}`
+// The header and the top of the start page are dark in both modes: color-scheme makes light-dark() choose there.
+const CSS = `:root{color-scheme:light dark;--bg:light-dark(#fff,#12110e);--ink:light-dark(#17150f,#f3f0e9);--soft:light-dark(#5f5a50,#aea798);--line:light-dark(#e6e1d6,#2e2a23);--code:light-dark(#f7f5f0,#1b1915);--gold:#ffb81c;--tint:light-dark(#fff0c7,#40300c);--bar:light-dark(#cfc9bc,#575144);--link:light-dark(#8a4b00,#ffc64a);--c1:light-dark(#6b665c,#9a9385);--c2:light-dark(#166534,#8fd6a0);--c3:light-dark(#a2400b,#ffb86b);--c4:light-dark(#6d28d9,#c4a7ff);--c5:light-dark(#1d4ed8,#8cb8ff)}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:84px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+header,.band,footer{padding-inline:max(5vw,20px)}.in{max-width:1120px;margin-inline:auto}
+header,.hero{color-scheme:dark;color:var(--ink)}
+header{position:sticky;top:0;z-index:5;background:#12110ef2;backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header .in{display:flex;flex-wrap:wrap;gap:0 28px;align-items:center;min-height:60px}
+header a{color:var(--soft);text-decoration:none;font-size:15px;font-weight:500;padding:8px 0;white-space:nowrap}
+header a:hover{color:#fff}header a[aria-current]{color:#fff;box-shadow:inset 0 -2px var(--gold)}
+header .name{display:flex;align-items:center;gap:10px;margin-right:auto;color:#fff;font-weight:700;font-size:18px;letter-spacing:-.01em}header .name svg{width:28px;height:28px}
+.band{padding-block:clamp(48px,7vw,84px)}.band+.band{border-top:1px solid var(--line)}
+.hero{padding-block:0;background:radial-gradient(60% 90% at 88% 0%,#ffb81c24,transparent 70%),var(--bg)}
+.hero .in{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:56px;align-items:center;padding-block:clamp(48px,8vw,104px)}
+.hero h1{font-size:clamp(38px,5.2vw,62px);line-height:1.05;letter-spacing:-.035em;font-weight:750;margin:0 0 22px}.hero h1 span{display:block;color:var(--gold)}
+.hero p{font-size:clamp(18px,1.8vw,20px);line-height:1.55;color:#c9c2b3;margin:0 0 30px;max-width:30em}.hero .meta{font-size:14px;color:var(--soft);margin:26px 0 0}
+.go{display:flex;flex-wrap:wrap;gap:12px}.go a{display:inline-flex;align-items:center;min-height:46px;padding:0 20px;border-radius:10px;font-weight:650;font-size:16px;text-decoration:none;background:var(--gold);color:#17150f}.go a:hover{background:#ffc94d}
+.go a+a{background:none;color:var(--ink);box-shadow:inset 0 0 0 1px #57503f}.go a+a:hover{background:#ffffff14}
+.window{border:1px solid var(--line);border-radius:14px;background:var(--code);box-shadow:0 30px 60px -20px #000c;overflow:hidden}
+.window b{display:block;padding:11px 18px;border-bottom:1px solid var(--line);font:500 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--soft)}
+.window pre{border:0;border-radius:0;background:none;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.2;letter-spacing:-.02em;text-wrap:balance}h2{font-size:clamp(26px,3vw,34px);font-weight:700;margin:0 0 14px}h3{font-size:19px;letter-spacing:-.01em;margin:32px 0 8px}
+p,ul{max-width:44em}ul{padding-left:22px}li{margin-block:5px}a{color:var(--link);text-underline-offset:3px;text-decoration-thickness:1px}.lead{font-size:18px;color:var(--soft)}
+.small{color:var(--soft);font-size:15px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 40px}.two h3{margin-top:0}
+.page{padding-block:clamp(32px,5vw,56px) 80px}.cols{display:grid;grid-template-columns:210px minmax(0,1fr);gap:64px;align-items:start}article{max-width:780px}
+.page h1{font-size:clamp(32px,4.4vw,44px);letter-spacing:-.03em;margin:0 0 18px}.page h2{font-size:clamp(23px,2.6vw,28px);margin-top:56px;padding-top:28px;border-top:1px solid var(--line)}.page h3{margin-top:36px}
+.side{position:sticky;top:92px;max-height:calc(100vh - 110px);overflow-y:auto;font-size:14.5px}.side b{display:block;font-size:12.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);margin-bottom:10px}
+.side ul{list-style:none;margin:0;padding:0;border-left:1px solid var(--line)}.side li{margin:0}
+.side a{display:block;padding:5px 0 5px 14px;margin-left:-1px;border-left:1px solid transparent;color:var(--soft);text-decoration:none;line-height:1.4}.side a:hover{color:var(--ink)}.side a[aria-current]{color:var(--ink);font-weight:600;border-left-color:var(--gold)}
+code,pre{font:14px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}:not(pre)>code{font-size:.87em;background:var(--code);border:1px solid var(--line);padding:1px 5px;border-radius:6px;overflow-wrap:anywhere}
+.code{position:relative;margin-block:16px}pre{margin:0;background:var(--code);border:1px solid var(--line);border-radius:12px;padding:16px 18px;overflow-x:auto;tab-size:2}
+.code button{position:absolute;top:9px;right:9px;min-height:32px;padding:0 11px;font:600 12.5px system-ui,sans-serif;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--soft);cursor:pointer}.code button:hover{color:var(--ink)}
+@media(hover:hover){.code button{opacity:0;transition:opacity .12s}.code:hover button,.code button:focus-visible{opacity:1}}
+pre .c{color:var(--c1);font-style:italic}pre .s{color:var(--c2)}pre .n{color:var(--c3)}pre .k{color:var(--c4)}pre .f{color:var(--c5)}
+:focus-visible{outline:3px solid light-dark(#8a4b00,#ffc64a);outline-offset:2px}
+.scroll{overflow-x:auto;margin-block:18px;width:fit-content;max-width:100%;border:1px solid var(--line);border-radius:12px}table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 16px;border-bottom:1px solid var(--line)}tbody tr:last-child>*{border-bottom:0}tbody th{font-weight:500}thead th{color:var(--soft);font-weight:600;font-size:13.5px;background:var(--code);white-space:nowrap}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-block:28px 24px}.card{border:1px solid var(--line);border-radius:14px;padding:22px 24px}.card h3{margin:0 0 18px;font-size:17px}
+.bars{display:grid;gap:16px}.bars div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 12px;align-items:baseline;font-size:15px}.bars i{grid-column:1/-1;grid-row:2;display:block;height:10px;min-width:3px;border-radius:5px;background:var(--bar)}
+.bars .us i{background:var(--gold)}.bars .us span{font-weight:650}.bars span:last-child{font-variant-numeric:tabular-nums}
+.no{list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-block:20px 0}.no li{margin:0;border:1px solid var(--line);border-radius:14px;padding:18px 20px;color:var(--soft)}.no b{display:block;color:var(--ink);margin-bottom:4px}
+.stats{list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-block:32px 0}.stats li{margin:0;border-left:2px solid var(--gold);padding-left:16px;color:var(--soft);font-size:15px;line-height:1.45}
+.stats b{display:block;color:var(--ink);font-size:clamp(28px,3.4vw,40px);line-height:1.1;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin-bottom:6px}
+.steps{list-style:none;padding:0;margin:32px 0 0;max-width:800px;counter-reset:s}.steps li{counter-increment:s;position:relative;margin:0;padding:0 0 26px 52px}
+.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--gold);color:#17150f;font-weight:700;font-size:15px}
+.steps li:not(:last-child)::after{content:"";position:absolute;left:15.5px;top:40px;bottom:8px;width:1px;background:var(--line)}.steps b{display:block;font-size:19px;line-height:32px;margin-bottom:2px}
+.list{display:flex;flex-wrap:wrap;gap:8px;padding:0;list-style:none;max-width:none}.list li{margin:0}.list a{display:block;padding:7px 14px;border:1px solid var(--line);border-radius:9px;color:var(--ink);text-decoration:none;font-weight:500;font-size:15px}.list a:hover,.list a[aria-current]{background:var(--gold);color:#17150f;border-color:var(--gold)}
+footer{border-top:1px solid var(--line);color:var(--soft);font-size:14.5px;padding-block:32px}footer .in{display:flex;flex-wrap:wrap;gap:8px 28px}footer span{margin-right:auto}footer a{color:inherit}
+.paths{margin:0}.lanes{display:grid;gap:22px}
+.lane{display:grid;grid-template-columns:1.15fr repeat(4,1fr .4fr) 1fr;align-items:center;text-align:center;font-size:15.5px;line-height:1.3}
+.lane h2{margin:0;font-size:19px;text-align:left}
+.lane>span,.lane mark,.fork>*{display:grid;align-content:center;border:1px solid var(--line);border-radius:10px;padding:8px;min-height:68px;font-weight:600;background:var(--code)}
+.lane small{color:var(--soft);font-size:13.5px;font-weight:400}
+.lane mark,.compare mark,.fork b{background:var(--tint);color:var(--ink);border-color:var(--gold)}
+.lane i,.fork span:before{display:block;position:relative;background:var(--soft);height:2px;margin:0 10px}
+.lane i:after,.fork span:after{content:"";position:absolute;right:0;top:50%;width:7px;height:7px;border:solid var(--soft);border-width:2px 2px 0 0;transform:translateY(-50%) rotate(45deg)}
+.lane .direct{grid-column:3/-2;display:grid;place-content:center}
+.direct span{background:var(--bg);padding:6px 16px;font-style:normal;font-weight:600}
+.paths figcaption{color:var(--soft);font-size:15px;margin-top:24px;max-width:52em}
+.compare{margin-top:24px}.compare mark{box-shadow:-3px 0 var(--gold);padding-block:2px}.compare pre,#start pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.grow{align-items:center;margin-top:24px}.fork{display:grid;grid-template-columns:1fr 1.1fr;gap:14px 54px;text-align:center;line-height:1.35}
+.fork b{grid-row:span 2;position:relative}.fork span{position:relative;min-height:58px}.fork span:before{content:"";position:absolute;right:100%;width:34px;top:calc(50% - 1px)}.fork span:after{right:calc(100% + 10px)}
+@media(max-width:900px){
+.hero .in{grid-template-columns:minmax(0,1fr);gap:36px}
+.cols{grid-template-columns:minmax(0,1fr);gap:8px}.side{position:static;max-height:none}.side ul{display:flex;flex-wrap:wrap;gap:8px;border:0}
+.side a,.side a[aria-current]{border:1px solid var(--line);border-radius:9px;padding:6px 12px;margin:0;color:var(--ink)}.side a[aria-current]{background:var(--gold);color:#17150f;border-color:var(--gold)}
+.lane{grid-template-columns:repeat(4,1fr .32fr) 1fr}.lane h2{grid-column:1/-1;margin-bottom:10px}.lane .direct{grid-column:2/-2}
+.lane i{margin:0 6px}.two.compare,.two.grow{gap:20px}
+}
+@media(max-width:700px){
+header .in{padding-block:6px}header .name{width:100%}header a{font-size:14.5px;padding-block:6px}html{scroll-padding-top:104px}
+.two,.cards,.no,.stats{grid-template-columns:minmax(0,1fr)}table{font-size:14px}th,td{padding:9px 12px}
+.lanes{grid-template-columns:1fr 1fr;grid-template-rows:auto repeat(4,auto 34px) auto;gap:0 16px}
+.lane{grid-column:auto;grid-row:1/-1;grid-template-columns:1fr;grid-template-rows:subgrid}
+.lane h2{text-align:center}.lane>span,.lane mark{height:100%;min-height:60px}.lane i{height:auto;align-self:stretch;width:2px;justify-self:center;margin:6px 0}
+.lane i:after{top:auto;bottom:0;right:50%;transform:translateX(50%) rotate(135deg)}
+.lane .direct{grid-column:1;grid-row:3/-2}.direct span{width:7em;padding:12px 0;text-wrap:balance}
+}
+`
 const COPY = `for(const b of document.querySelectorAll('.code button'))b.onclick=async()=>{try{await navigator.clipboard.writeText(b.nextSibling.textContent);b.textContent='Copied'}catch{b.textContent='Select it'}setTimeout(()=>b.textContent='Copy',1500)}`
+// The address of the style sheet changes with its content, so no browser shows a new page with an old style.
+const stamp = s => createHash("sha256").update(s).digest("hex").slice(0, 8), STYLE = `/style.css?${stamp(CSS)}`
+const MARK = ICON.replace("<svg ", "<svg aria-hidden=true ")
 const NAV = [["/docs/", "Docs"], ["/examples/", "Examples"], ["/benchmarks/", "Benchmarks"], [REPO, "GitHub"]], pages = []
 
 function page(path, title, about, body, md) {
@@ -69,14 +191,16 @@ function page(path, title, about, body, md) {
   file(`${path.slice(1)}index.md`, md)
   file(`${path.slice(1)}index.html`, `<!doctype html>
 <html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name=description content="${esc(about)}">
-<link rel=canonical href="${SITE}${path}"><link rel=alternate type="text/markdown" href="${path}index.md"><link rel=icon href="/icon.svg" type="image/svg+xml"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(about)}"><meta property="og:url" content="${SITE}${path}"><meta property="og:type" content=website><link rel=stylesheet href="/style.css"></head>
-<body><header><div class=in><a class=name href="/">EmperorDB</a>${NAV.map(([u, n]) => `<a href="${u}"${path.startsWith(u) ? " aria-current=page" : ""}>${n}</a>`).join("")}</div></header>
+<link rel=canonical href="${SITE}${path}"><link rel=alternate type="text/markdown" href="${path}index.md"><link rel=icon href="/icon.svg" type="image/svg+xml"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(about)}"><meta property="og:url" content="${SITE}${path}"><meta property="og:type" content=website><link rel=stylesheet href="${STYLE}"></head>
+<body><header><div class=in><a class=name href="/">${MARK}EmperorDB</a>${NAV.map(([u, n]) => `<a href="${u}"${path.startsWith(u) ? " aria-current=page" : ""}>${n}</a>`).join("")}</div></header>
 <main>${body}</main>
 <footer><div class=in><span>EmperorDB ${VERSION}, MIT licence, by <a href="https://skelpo.com">Skelpo GmbH</a></span><a href="${path}index.md">This page as text</a><a href="/llms.txt">For language models</a>@@LEGAL@@</div></footer>
-<script src="/copy.js"></script></body></html>
+<script src="/copy.js?${stamp(COPY)}"></script></body></html>
 `.replace("@@LEGAL@@", process.env.LEGAL ? `<a href="${process.env.LEGAL}">Imprint</a>` : ""))
 }
-const doc = body => `<div class="band page"><div class=in>${body}</div></div>`
+// A page of text. With a list of links, the list stands at the side on a wide screen and above the text on a narrow one.
+const doc = (body, side) => `<div class="band page"><div class="in${side ? " cols" : ""}">${side ? `<nav class=side aria-label="${side[0]}"><b>${side[0]}</b>${side[1]}</nav>` : ""}<article>${body}</article></div></div>`
+const sections = md => `<ul>${contents(md).map(c => `<li><a href="#${slug(c)}">${inline(c)}</a></li>`).join("")}</ul>`
 
 // The examples: what one needs, how to run it, the program, and what it prints.
 const LIB = `the C library from the [release page](${REPO}/releases), unpacked into the folder of your program`
@@ -105,11 +229,12 @@ for (const [d] of EXAMPLES) if (!names.delete(d)) throw new Error(`no example ${
 if (names.size) throw new Error(`examples that are not on the site: ${[...names]}`)
 const program = (d, f) => f === "module.modulemap" ? 'module CEmperorDB {\n  header "../emperordb.h"\n  link "emperordb"\n}' : read(`examples/${d}/${f}`).trimEnd().replace(/"(\.\.\/)+js\/emperordb\.mjs"/, '"emperordb"')
 const printed = read("examples/expected.txt").trimEnd()
-const others = now => `<ul class=list>${EXAMPLES.map(([d, n]) => `<li><a href="/examples/${d}/"${d === now ? " aria-current=page" : ""}>${n}</a></li>`).join("")}</ul>`
+const FENCE = { mjs: "js", py: "python", rs: "rust", kt: "kotlin", cs: "csharp", rb: "ruby" }, fence = f => { const e = f.split(".").pop(); return FENCE[e] ?? (WORDS[e] ? e : "") }
+const others = (now, list = " class=list") => `<ul${list}>${EXAMPLES.map(([d, n]) => `<li><a href="/examples/${d}/"${d === now ? " aria-current=page" : ""}>${n}</a></li>`).join("")}</ul>`
 for (const [d, name, files, [needs, run]] of EXAMPLES) {
   const about = `A complete ${name} program that uses EmperorDB: save settings, make a table, add rows, find them, change them, delete one.`
-  const md = `# EmperorDB in ${name}\n\n${about}\n\nThe files are also [on GitHub](${REPO}/tree/main/examples/${d}).\n\n## You need\n\n${needs[0].toUpperCase() + needs.slice(1)}.\n\n## Run it\n\n\`\`\`\n${run}\n\`\`\`\n\n${files.map((f, i) => `## ${f}\n\n${i === 1 && f !== "main.csproj" ? "Copy this file next to your program. It connects " + name + " to the C library.\n\n" : ""}\`\`\`\n${program(d, f)}\n\`\`\``).join("\n\n")}\n\n## It prints\n\n\`\`\`\n${printed}\n\`\`\`\n`
-  page(`/examples/${d}/`, `EmperorDB in ${name}`, about, doc(html(md) + `<h2>Other languages</h2>${others(d)}`), md)
+  const md = `# EmperorDB in ${name}\n\n${about}\n\nThe files are also [on GitHub](${REPO}/tree/main/examples/${d}).\n\n## You need\n\n${needs[0].toUpperCase() + needs.slice(1)}.\n\n## Run it\n\n\`\`\`\n${run}\n\`\`\`\n\n${files.map((f, i) => `## ${f}\n\n${i === 1 && f !== "main.csproj" ? "Copy this file next to your program. It connects " + name + " to the C library.\n\n" : ""}\`\`\`${fence(f)}\n${program(d, f)}\n\`\`\``).join("\n\n")}\n\n## It prints\n\n\`\`\`\n${printed}\n\`\`\`\n`
+  page(`/examples/${d}/`, `EmperorDB in ${name}`, about, doc(html(md) + `<h2>Other languages</h2>${others(d)}`, ["Languages", others(d, "")]), md)
 }
 {
   const about = "The same complete program in every language: save settings, make a table, add rows, find them, change them, delete one."
@@ -119,22 +244,71 @@ for (const [d, name, files, [needs, run]] of EXAMPLES) {
 {
   const guide = links(read("docs/guide.md")), header = read("include/emperordb.h").trimEnd()
   const md = `${guide.trimEnd()}\n\n## The C interface\n\nThis is the whole header, with a comment for each part. All languages except JavaScript use these functions.\n\n\`\`\`c\n${header}\n\`\`\`\n`
-  const [first, ...rest] = md.split("\n")
   page("/docs/", "EmperorDB docs", "How to use EmperorDB, step by step: install, open, save, tables, queries, transactions, backup, errors, limits.",
-    doc(html(first) + `<ul class=list>${contents(md).map(c => `<li><a href="#${slug(c)}">${inline(c)}</a></li>`).join("")}</ul>` + html(rest.join("\n"))), md)
+    doc(html(md), ["On this page", sections(md)]), md)
 }
 const bench = links(read("BENCHMARKS.md"))
 page("/benchmarks/", "EmperorDB benchmarks", "How fast EmperorDB is: a whole app, against SQLite, LMDB, MySQL and Postgres, in 18 language variants, on macOS and Linux, with everything needed to repeat it.",
-  doc(html("# Benchmarks") + `<ul class=list>${contents(bench).map(c => `<li><a href="#${slug(c)}">${inline(c)}</a></li>`).join("")}</ul>` + html(bench.split("\n").slice(1).join("\n"))), bench)
+  doc(html(bench), ["On this page", sections(bench)]), bench)
 
-// The start page. Its numbers come from the first table of BENCHMARKS.md.
-const speed = bench.split("\n## ").find(p => p.startsWith("A whole app")).split("\n").filter(l => /^\| .*·/.test(l)).map(l => l.split("|").slice(1, -1).map(c => c.trim())).map(c => [c[0].replace(/\*\*/g, ""), Number(c[1].split("·")[0].replace(/\D/g, "")), Number(c[2].split("·")[0].replace(/\D/g, ""))])
-const wanted = [["EmperorDB, TypeScript, `node:http`", "EmperorDB"], ["MySQL", "MySQL"], ["SQLite", "SQLite"], ["Postgres", "Postgres"]].map(([k, n]) => { const r = speed.find(s => s[0] === k); if (!r || !(r[1] > 0 && r[2] > 0)) throw new Error(`no numbers for ${k}`); return [n, r[1], r[2]] })
-const bars = k => { const most = Math.max(...wanted.map(w => w[k])); return `<div class=bars>${[...wanted].sort((a, b) => b[k] - a[k]).map(w => `<div${w[0] === "EmperorDB" ? " class=us" : ""} title="${w[0]}: ${w[k].toLocaleString("en")} requests per second"><span>${w[0]}</span><i style="width:${(100 * w[k] / most).toFixed(1)}%"></i><span>${w[k].toLocaleString("en")}</span></div>`).join("")}</div>` }
+// Home. Use the table timings from bench/tables.c, not the HTTP app or the key/value tests.
+const library = bench.split("\n## ").find(s => s.startsWith("The library against SQLite and LMDB"))
+const table = library?.split("\n\n").find(s => s.startsWith("| | EmperorDB | SQLite |"))
+if (!table) throw new Error("Missing in-process C comparison in BENCHMARKS.md")
+const rows = table.replaceAll("**", "").split("\n").slice(2).map(l => l.split("|").slice(1, -1).map(s => s.trim()))
+const measurements = [
+  ["Insert, 1,000 for a commit", "Insert, 1,000 rows per commit"],
+  ["Read by id", "Read by id"]
+].map(([key, label]) => {
+  const values = rows.find(row => row[0] === key)?.slice(1)
+  if (values?.length !== 2 || !values.every(v => Number.isFinite(Number(v)) && Number(v) > 0)) throw new Error(`Missing C benchmark: ${label}`)
+  return { label, values }
+})
+function bars({ label, values }) {
+  const max = Math.max(...values)
+  return `<div class=card><h3>${label}</h3><div class=bars>${values.map((v, i) =>
+    `<div${i === 0 ? " class=us" : ""}><span>${i === 0 ? "EmperorDB" : "SQLite"}</span><i style="width:${100 * v / max}%"></i><span>${v} µs</span></div>`
+  ).join("")}</div></div>`
+}
+
+const HEADLINE = "Your data is already binary.", PROMISE = "Skip the SQL."
+const SUBHEAD = "Save an object. Read it back. Use the same calls in a local app or in your own web server."
+const PATHS = "With SQLite, you translate the operation into SQL. You bind the values separately and can reuse the statement. On a read, you get a row. EmperorDB gives you the object back."
+const ENCODE = "Encode the row in one step"
+const OBJECT = "<span>Your object<small>binary</small></span>", DISK = "<span>Disk<small>binary</small></span>"
+const arrow = "<i aria-hidden=true></i>"
+const diagram = `<figure class=paths>
+<div class=lanes>
+<div class=lane><h2>SQLite</h2>${OBJECT}${arrow}<mark>SQL text</mark>${arrow}<mark>Parse and plan</mark>${arrow}<mark>Encode row</mark>${arrow}${DISK}</div>
+<div class=lane><h2>EmperorDB</h2>${OBJECT}<i class=direct><span>${ENCODE}</span></i>${DISK}</div>
+</div>
+<figcaption>${PATHS}</figcaption></figure>`
+
+const TASK = "Add a post and read it by id. Both examples start with the posts table open in JavaScript."
+const TRANSLATION = "The SQL translation is marked in gold."
+const INPUT = 'const input = { title: "Hello" }'
+const SQL = `${INPUT}
+const add = db.prepare(
+  "INSERT INTO posts (title) VALUES (?)"
+)
+const read = db.prepare(
+  "SELECT id, title, views FROM posts WHERE id = ?"
+)
+
+const id = add.run(input.title).lastInsertRowid
+const row = read.get(id)
+const post = { ...row, id: BigInt(row.id) }
+console.log(post)`
+const ADD = `${INPUT}
+
+const id = posts.insert(input)
+const post = posts.get(id)
+console.log(post)`
+const OPEN = 'const db = open("data")'
 const SAMPLE = `import { open } from "emperordb"
 
 // Your database is the folder "data"
-const db = open("data")
+${OPEN}
 
 // A table with an id, a title and views, sorted by views
 const posts = db.table("posts",
@@ -153,63 +327,145 @@ for (const post of posts.where("views desc")) {
 // Now it is safe, even if the power fails
 db.commit()
 db.close()`
-const YES = ["You want to save data without running a database server.", "One program works with the data: a web app, a command line tool, a desktop app, a device.", "You want it fast, and safe when the power fails."]
-const NO = ["You need SQL or joins. Use SQLite or Postgres.", "Several programs or servers must change the data at the same time. Use Postgres or MySQL.", "You need Windows. It is not there yet.", "You cannot accept a young project. This is version 0.1, and the format of the files can still change."]
-const FAIR = "Requests per second of the same small web app, measured on an Apple M1. EmperorDB runs inside the app, and there the app is compiled; the others are used from Node.js. That is part of the difference."
+
+// The top of the start page shows a short program: every line of it is from the one in "Start in three steps".
+const TOP = `import { open } from "emperordb"
+
+${OPEN}
+const posts = db.table("posts",
+  "id i64, title text, views i32 = 0; index views desc")
+
+const id = posts.insert({ title: "Hello" })
+console.log(posts.get(id))
+
+db.commit()`
+for (const line of TOP.split("\n")) if (!SAMPLE.split("\n").includes(line)) throw new Error(`The program at the top has a line that the one below has not: ${line}`)
+
+const FAIR = "Both databases run inside the same C program, one at a time. Same 500,000 rows. Same two indexes. Same Apple M1. SQLite prepares its statements before timing starts."
+const UNITS = "Microseconds per row. Less is faster."
+// TODO: Measure preparation separately from execution before drawing a breakdown for one insert.
+const BREAKDOWN = "**Where the time goes.** We have not timed each part of an insert yet. We still need times for parsing and planning in SQLite and for encoding and storing the row in both."
+const MORE = "[All measurements](/benchmarks/), including the ones where others are faster."
+
+// TODO: Show the switch to a standalone database server when there is a remote API.
+// In v0.1 open() takes a folder. app/server.ts serves the application, not the database.
+const GROW = "Start in your app. There is no server to run. To serve several users, move the database code into your own web server. Clients send it requests. Only the server opens the folder."
+const LOCAL = "In your local app", SERVER = "In your web server"
+const LIMIT = "EmperorDB runs in the process that opens the folder. Version 0.1 has no remote connection."
+const NO = [
+  "You need ad hoc queries or joins. EmperorDB has no query language to parse. You choose the index.",
+  "Several processes need to write to the same folder at once. Only one can open it for changes.",
+  "You need Windows. It is not there yet.",
+  "You cannot accept a young project. This is version 0.1, and the format of the files can still change."
+]
 const SAFE = "After `commit()` your changes are on the disk. We test that by killing the program while it writes, 30,000 times on macOS and 30,000 times on Linux. No confirmed change was lost. We also test power failures, full disks and damaged files, with simulated disks."
+const KILLS = /([\d,]+) times on macOS and ([\d,]+) times on Linux/.exec(SAFE)
+if (!KILLS) throw new Error("No numbers of kill tests for the start page")
+const PROOF = [[KILLS[1], "kills while writing, on macOS"], [KILLS[2], "kills while writing, on Linux"], ["0", "confirmed changes lost"]]
+const FACTS = `Version ${VERSION} · MIT licence · macOS and Linux`
+const RUNTIME = "For Node.js 26.1 or later, Bun, or Deno."
+const RUN = "node --experimental-ffi main.mjs"
+const OTHER = `Download the C library from the [release page](${REPO}/releases), unpack it into the folder of your program, and copy the example of your language.`
 const YOU = `EmperorDB is written in TypeScript and compiled to a small native library with [Perry](https://github.com/PerryTS/perry). It is as fast as the same engine written in Rust. It is open source under the MIT licence.`
+const js = s => `\`\`\`js\n${s}\n\`\`\``
 const home = `# EmperorDB
 
-${WHAT}
+${HEADLINE} ${PROMISE}
 
-It works with JavaScript, Python, C, Rust, Go, Java and many other languages, on macOS and Linux.
+${SUBHEAD}
 
-## What it looks like
+[Start in three steps](#start-in-three-steps) · [Read the docs](/docs/)
 
-\`\`\`js
-${SAMPLE}
-\`\`\`
+- SQLite: Your object (binary) → SQL text → Parse and plan → Encode row → Disk (binary)
+- EmperorDB: Your object (binary) → ${ENCODE} → Disk (binary)
 
-## Start in three steps
+${PATHS}
 
-1. Install it (Node.js 26.1 or later, Bun, or Deno): \`${INSTALL}\`
-2. Save the code above as \`main.mjs\`.
-3. Run it: \`node --experimental-ffi main.mjs\`
+## Same task, two ways
 
-For other languages, download the C library from ${REPO}/releases, unpack it into the folder of your program, and copy the example of your language: ${SITE}/examples/
+${TASK}
 
-## Use it when
+### SQLite
 
-${YES.map(x => `- ${x}`).join("\n")}
+${js(SQL)}
 
-## Do not use it when
+The SQL translation here includes the two statements and the code that maps the row to an object.
 
-${NO.map(x => `- ${x}`).join("\n")}
+### EmperorDB
 
-## Is it fast?
+${js(ADD)}
+
+## How fast is it?
 
 ${FAIR}
 
-| | Only reading | 5 % of the requests save |
-|---|---|---|
-${wanted.map(w => `| ${w[0]} | ${w[1].toLocaleString("en")} | ${w[2].toLocaleString("en")} |`).join("\n")}
+${UNITS}
 
-All measurements, also those where others are faster: ${SITE}/benchmarks/
+| | EmperorDB | SQLite |
+|---|---|---|
+${measurements.map(({ label, values }) => `| ${label} | ${values.join(" | ")} |`).join("\n")}
+
+${BREAKDOWN}
+
+${MORE}
+
+## Grow without rewriting the database code
+
+${GROW}
+
+The same call opens the folder in either program.
+
+${js(OPEN)}
+
+${LIMIT}
+
+## What you give up
+
+### Do not use it when
+
+${NO.map(x => `- ${x}`).join("\n")}
 
 ## Is it safe?
 
 ${SAFE}
 
+## Start in three steps
+
+1. Install it. ${RUNTIME} \`${INSTALL}\`
+2. Save this as \`main.mjs\`.
+
+${js(SAMPLE)}
+
+3. Run it with Node.js. \`${RUN}\`
+
+### Another language?
+
+${OTHER}
+
+${EXAMPLES.map(([d, n]) => `- [${n}](/examples/${d}/)`).join("\n")}
+
 ## Who makes it?
 
 ${YOU}
 `
-page("/", "EmperorDB: a database inside your program", WHAT + " For JavaScript, Python, C, Rust, Go, Java and more.", `<div class="band hero" style="padding-block:0"><div class=in><div class=text><h1>A database that lives inside your program</h1><p>No server. Your data is a folder on your disk. Works with JavaScript, Python, C, Rust, Go, Java and many more.</p><div class=go><a href="#start">Start in three steps</a><a href="/docs/">Read the docs</a></div></div>${PENGUIN}</div></div>
-<div class=band><div class=in><h2>What it looks like</h2>${code(SAMPLE)}</div></div>
-<div class=band id=start><div class=in><h2>Start in three steps</h2><ol class=steps><li><b>Install it</b>For Node.js 26.1 or later, Bun, or Deno.${code(INSTALL)}</li><li><b>Save the code above as main.mjs</b></li><li><b>Run it</b>${code("node --experimental-ffi main.mjs")}</li></ol><h3>Another language?</h3><p>Download the C library from the <a href="${REPO}/releases">release page</a>, unpack it into the folder of your program, and copy the example of your language.</p>${others("")}</div></div>
-<div class=band><div class="in two"><div><h2>Use it when</h2><ul>${YES.map(x => `<li>${inline(x)}</li>`).join("")}</ul></div><div><h2>Do not use it when</h2><ul>${NO.map(x => `<li>${inline(x)}</li>`).join("")}</ul></div></div></div>
-<div class=band><div class=in><h2>Is it fast?</h2><p>${FAIR}</p><div class=two><div><h3>Only reading</h3>${bars(1)}</div><div><h3>5 % of the requests save</h3>${bars(2)}</div></div><p><a href="/benchmarks/">All measurements</a>, also those where others are faster.</p></div></div>
-<div class=band><div class="in two"><div><h2>Is it safe?</h2><p>${inline(SAFE)}</p></div><div><h2>Who makes it?</h2><p>${inline(YOU)}</p></div></div></div>`, home)
+
+const band = (body, id = "") => `<div class=band${id ? ` id="${id}"` : ""}><div class=in>${body}</div></div>`
+const lead = s => `<p class=lead>${s}</p>`
+page("/", "EmperorDB · Save objects without SQL", WHAT, `<div class="band hero"><div class=in><div class=text><h1>${HEADLINE} <span>${PROMISE}</span></h1><p>${SUBHEAD}</p><div class=go><a href="#start">Start in three steps</a><a href="/docs/">Read the docs</a></div><p class=meta>${FACTS}</p></div><div class=window><b>main.mjs</b>${pre(TOP, "js")}</div></div></div>
+${band(diagram)}
+${band(`<h2>Same task, two ways</h2>${lead(`${TASK} ${TRANSLATION}`)}
+<div class="two compare"><div><h3>SQLite</h3>${code(SQL, "js", /^(  "|const post =)/)}</div>
+<div><h3>EmperorDB</h3>${code(ADD, "js")}</div></div>`)}
+${band(`<h2>How fast is it?</h2>${lead(FAIR)}
+<div class=cards>${measurements.map(bars).join("")}</div>
+<p class=small>${UNITS}</p><p class=small>${inline(BREAKDOWN)}</p><p>${inline(MORE)}</p>`)}
+${band(`<h2>Grow without rewriting the database code</h2>${lead(GROW)}
+<div class="two grow"><div class=fork><b>Your database calls, unchanged</b><span>${LOCAL}</span><span>${SERVER}</span></div>
+<div>${code(OPEN, "js")}<p class=small>${LIMIT}</p></div></div>`)}
+${band(`<h2>What you give up</h2>${lead("Do not use it when")}<ul class=no>${NO.map(x => { const end = x.indexOf(". ") + 1; return `<li><b>${inline(x.slice(0, end))}</b>${inline(x.slice(end + 1))}</li>` }).join("")}</ul>`)}
+${band(`<h2>Is it safe?</h2>${lead(inline(SAFE))}<ul class=stats>${PROOF.map(([n, what]) => `<li><b>${n}</b>${what}</li>`).join("")}</ul>`)}
+${band(`<h2>Start in three steps</h2><ol class=steps><li><b>Install it</b>${RUNTIME}${code(INSTALL, "")}</li><li><b>Save this as main.mjs</b>${code(SAMPLE, "js")}</li><li><b>Run it with Node.js</b>${code(RUN, "")}</li></ol><h3>Another language?</h3><p>${inline(OTHER)}</p>${others("")}`, "start")}
+${band(`<h2>Who makes it?</h2>${lead(inline(YOU))}`)}`, home)
 
 file("style.css", CSS); file("copy.js", COPY); file("icon.svg", ICON)
 const order = ["/", "/docs/", "/benchmarks/", "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
@@ -217,8 +473,8 @@ file("llms.txt", `# EmperorDB\n\n> ${WHAT} For JavaScript, Python, C, Rust, Go, 
 file("llms-full.txt", order.map(p => `<!-- ${SITE}${p.path} -->\n\n${p.md.trimEnd()}\n`).join("\n\n"))
 file("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`)
 file("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${order.map(p => `<url><loc>${SITE}${p.path}</loc></url>`).join("")}</urlset>\n`)
-file("404.html", `<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Not found</title><link rel=stylesheet href="/style.css"><div class="band page"><div class=in><h1>This page does not exist</h1><p><a href="/">Go to the start page</a></p></div></div></html>\n`)
+file("404.html", `<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Not found</title><link rel=stylesheet href="${STYLE}"><div class="band page"><div class=in><h1>This page does not exist</h1><p><a href="/">Go to the start page</a></p></div></div></html>\n`)
 // Every link inside the site must lead somewhere.
 const there = new Set(order.map(p => p.path)); let bad = 0
-for (const p of order) { const h = readFileSync(join(out, p.path, "index.html"), "utf8"), ids = new Set([...h.matchAll(/ id="?([^">\s]+)/g)].map(m => m[1])); for (const [, u] of h.matchAll(/href="([^"]+)"/g)) if (u.startsWith("#") ? !ids.has(u.slice(1)) : !/^https?:/.test(u) && !there.has(u) && !/^\/(style\.css|icon\.svg|llms\.txt)$/.test(u) && !u.endsWith("index.md")) { console.log(`${p.path}: ${u} leads nowhere`); bad = 1 } }
+for (const p of order) { const h = readFileSync(join(out, p.path, "index.html"), "utf8"), ids = new Set([...h.matchAll(/ id="?([^">\s]+)/g)].map(m => m[1])); for (const [, u] of h.matchAll(/href="([^"]+)"/g)) if (u.startsWith("#") ? !ids.has(u.slice(1)) : !/^https?:/.test(u) && !there.has(u) && !/^\/(style\.css\?\w+|icon\.svg|llms\.txt)$/.test(u) && !u.endsWith("index.md")) { console.log(`${p.path}: ${u} leads nowhere`); bad = 1 } }
 console.log(`${order.length} pages in ${out}`); process.exit(bad)
