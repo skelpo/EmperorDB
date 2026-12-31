@@ -1,7 +1,7 @@
 "use native"
 // Sockets, and waiting for many of them at once: kqueue on macOS, epoll on Linux. Functions of the system, called directly.
 import { alloc, i32, i64, type u32, u32 as U32, u64, u8 } from "@perryts/native"
-import { close, errno, fcntl, read, write } from "@perryts/native/c"
+import { close, errno, fcntl, read, unlink, write } from "@perryts/native/c"
 
 declare const __platform__: number // of Perry: 0 is macOS, 4 is Linux
 declare function socket(domain: i32, type: i32, protocol: i32): i32
@@ -20,7 +20,7 @@ declare function epoll_ctl(q: i32, what: i32, fd: i32, event: Uint32Array): i32
 declare function epoll_wait(q: i32, events: Uint32Array, room: i32, ms: i32): i32
 declare function sigprocmask(how: i32, set: BigUint64Array, old: u64): i32
 declare function signalfd(fd: i32, set: BigUint64Array, flags: i32): i32
-declare function getentropy(out: Uint8Array, n: u64): i32
+declare function chmod(path: Uint8Array, mode: u32): i32
 
 const MAC = __platform__ === 0
 const ROOM = 256, SIGINT = 2, SIGPIPE = 13, SIGTERM = 15
@@ -161,6 +161,29 @@ export function listenOn(port: u32, address: u32): i32 {
   close(fd)
   return -1
 }
+export const MOST_PATH = 103 // bytes that the system takes for the place of a socket
+/**
+ * Waits for connections of programs on this machine that may use this file: only those of the same user. Whatever was at this
+ * place is gone, so the caller must know that nobody else is using it.
+ */
+export function listenAt(path: Uint8Array): i32 {
+  if (path.length === 0 || path.length > MOST_PATH) return -1
+  const fd = socket(1, 1, 0)
+  if (fd < 0) return -1
+  using a = alloc(u8, 110)
+  using name = alloc(u8, path.length + 1)
+  a.fill(0)
+  if (MAC) a[0] = path.length + 3
+  a[MAC ? 1 : 0] = 1
+  a.set(path, 2)
+  name.fill(0)
+  name.set(path)
+  unlink(name)
+  // Nobody can connect before `listen`, and by then the file is only for this user.
+  if (bind(fd, a, path.length + 3) === 0 && chmod(name, 0x180) === 0 && listen(fd, 1024) === 0 && unblock(fd)) return fd
+  close(fd)
+  return -1
+}
 /** The next connection; -1 when there is none now, -2 when the system has no room for one. */
 export function acceptOne(listener: i32, one: Int32Array): i32 {
   while (true) {
@@ -203,8 +226,6 @@ export function keepAlive(fd: i32, one: Int32Array): void {
   one[0] = 1
   setsockopt(fd, MAC ? 0xffff : 1, MAC ? 8 : 9, one, 4)
 }
-/** Bytes that nobody can guess. */
-export function randomBytes(out: Uint8Array): boolean { return getentropy(out, BigInt(out.length)) === 0 }
 export function closeSocket(fd: i32): void { close(fd) }
 /** A pipe: fds[0] is read without waiting, fds[1] written. */
 export function newPipe(fds: Int32Array, waits: boolean): boolean { return pipe(fds) === 0 && (waits || unblock(fds[0])) }

@@ -61,6 +61,20 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   return out
 }
 
+{ // what a limited client may do
+  const { db, s } = fresh(4), t = open(s).t, bucket = ask(s, OP.bucket, w => w.short("b")).r.u32(), NO = 13, one = (w: any): void => { w.u32(t); fields(w, { slug: "x" }) }, rows = (): bigint => ask(s, OP.count, w => w.u32(t)).r.i64()
+  is(ask(s, OP.insert, one).status, OK, "all is allowed at first"); is(ask(s, OP.put, w => w.u32(bucket).short("k").value("text", "v").u8(0)).status !== NO, true, "put")
+  is([0, 4, 255].map(x => ask(s, OP.limit, w => w.u8(x)).status), [BAD, BAD, BAD], "no such right"); is(ask(s, OP.limit).status, BAD, "none"); is(ask(s, OP.limit, w => w.u8(2)).status, OK, "write"); is(ask(s, OP.limit, w => w.u8(3)).status, NO, "never more again")
+  const plan = (): number[] => [open(s).status, open(s, "new").status, open(s, "posts", ABOUT + "; index yes").status, ask(s, OP.bucket, w => w.short("b")).status, ask(s, OP.bucket, w => w.short("c")).status]
+  is(plan(), [OK, NO, OTHER, OK, NO], "tables and buckets that are there, and none else"); is(open(s).t, t, "the table stays open for the others"); is(ask(s, OP.update, w => { w.u32(t).i64(1); fields(w, { views: 4 }) }).status, OK, "a change")
+  is(ask(s, OP.limit, w => w.u8(1)).status, OK, "read"); is(plan(), [OK, NO, OTHER, OK, NO], "the same"); is([rows(), all(s, t, "", [], false, 9).length, ask(s, OP.get, w => w.u32(t).i64(1)).status, ask(s, OP.ping).status, ask(s, OP.scan, w => w.u32(bucket).short("").u8(0).u32(5)).status], [1n, 1, OK, OK, OK], "reading")
+  const seq = db.e!.seq; is([OP.insert, OP.update, OP.delete, OP.add, OP.put, OP.remove, OP.transaction, OP.backup, 0, 18, 255].map(x => ask(s, x, one).status), Array(11).fill(NO), "no change, and nothing unknown"); is([db.e!.seq, db.e!.readOnly, rows()], [seq, false, 1n], "nothing has happened")
+  freeService(s); is(L.emperor_close(db), OK, "close")
+  // The same when the table is not open yet: here the engine itself has to notice that something would change.
+  const d2 = L.emperor_open(folder, 1, 0), s2 = newService(d2); ask(s2, OP.limit, w => w.u8(1)); const before = d2.e!.seq
+  is([open(s2, "posts", ABOUT + "; index yes").status, open(s2, "new").status, open(s2).status, open(s2, "posts", ABOUT.replace("note bytes null", "note bytes null, more i32 = 1")).status, d2.e!.seq === before, d2.e!.readOnly], [NO, NO, OK, OTHER, true, false], "nothing changes through a limited client")
+  freeService(s2); is(L.emperor_close(d2), OK, "close")
+}
 { // each request, and wrong ones
   const { db, s } = fresh(3)
   is(ask(s, OP.ping).status, OK, "ping"); is(ask(s, OP.ping, w => w.u8(1)).status, BAD, "a ping with more"); is(ask(s, 99).status, BAD, "no such request"); is(ask(s, 0).status, BAD, "nor 0")

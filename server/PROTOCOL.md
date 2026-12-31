@@ -1,6 +1,6 @@
 # The protocol of the EmperorDB server
 
-One TCP connection, numbers in little-endian order, texts in UTF-8. A client may send many requests without waiting; each has a number, and its answer carries the same one. Answers to requests of one connection come in the order of the requests.
+One connection, numbers in little-endian order, texts in UTF-8. A client may send many requests without waiting; each has a number, and its answer carries the same one. Answers to requests of one connection come in the order of the requests.
 
 ## Messages
 
@@ -15,21 +15,21 @@ A message that is too long, or that is no message, ends the connection. A reques
 
 A value is one byte for its kind and then: 0 null; 1 bool, one byte; 2 i32, four; 3 i64, eight; 4 text or bytes, a length of four bytes and the bytes. A name is a length of two bytes and the bytes. A row is a count of two bytes, and for each value the number of its field, two bytes, and the value.
 
-## Login
+## Connecting
 
-The server speaks first, 60 bytes: `EMPEROR`, the version 1 as a byte, the salt of the password (16 bytes), the rounds (4 bytes) and 32 random bytes. The client answers with 64 bytes: 32 random bytes of its own and its proof. The server says `OK` and gives its own proof, 33 bytes; after a wrong one it waits a second, says `BAD_ARGUMENT` in one byte and ends the connection. A login may take ten seconds, and nothing else is answered before it. A client may send its first requests right behind its proof.
+**On the same machine** the server listens on a Unix socket, the file `socket` in the folder of the database. Only programs of the user that runs the server may open it, and they may do everything.
 
-The proofs are those of SCRAM-SHA-256: the password is never sent, and what the server has stored is not enough to log in.
+**Over the network** it is TLS 1.3 on a TCP port, and nothing else. Both sides show a key, Ed25519. An address has all that a client needs:
 
-```
-key    = PBKDF2-HMAC-SHA-256(password, salt, rounds)
-client = HMAC(key, "Client Key")        stored = SHA-256(client)
-all    = the 60 bytes of the server + the 32 random bytes of the client
-proof of the client = client XOR HMAC(stored, all)
-proof of the server = HMAC(HMAC(key, "Server Key"), all)
-```
+    emperordb://<app>:<secret of the app>@<host>:<port>/<public key of the server>
 
-The connection is not encrypted. The server listens on 127.0.0.1 unless it is told otherwise; between machines use a tunnel (SSH, WireGuard) or a private network.
+Secret and key are 32 bytes each, in base64url. The secret is the seed of the private key (RFC 8032). The name is only for people.
+
+TLS wants certificates, so each side makes one around its key that says nothing else. Only the key counts. The certificate of a client must be byte for byte the DER that `js/keys.mjs` makes: X.509 version 3, serial number 1, issuer and subject `CN=emperordb`, valid from 200101000000Z to 99991231235959Z, no extensions, signed by itself. A client must check that the public key in the certificate of the server is the one of the address, and send nothing before. Names and authorities do not matter.
+
+**The greeting.** The server speaks first, 8 bytes: `EMPEROR` and the version, 1. A 0 instead of the version means that the server does not know this key; then it ends the connection. After the greeting the client may send its requests.
+
+What an app may do is part of its connection. `read` is requests 1, 2, 6, 7, 8, 9, 12, 13 and 17; `write` is also 3, 4, 5, 10, 11, 14 and 16; `manage` is all. Without `manage`, 2 and 9 open only what is there already, and 2 only with the description that the others use. What is not allowed gives the status 13, which only the server has. When an app is removed or gets another right, its connections end.
 
 ## Requests
 
@@ -51,8 +51,9 @@ The connection is not encrypted. The server listens on 127.0.0.1 unless it is to
 | 14 | transaction | conditions, then requests 3, 4, 5, 10, 11 and 16 | the result of each |
 | 15 | backup | name of the copy | |
 | 16 | add | table, id, row: what to add to these numbers | |
+| 17 | limit | 1 read, 2 write, 3 manage | |
 
-After an error of `table` comes the place in the description that is wrong, four bytes, or -1. After an error of `transaction` comes the number of the condition or change that failed, two bytes, counted from 0 through both.
+`limit` takes rights away from this connection for good. After an error of `table` comes the place in the description that is wrong, four bytes, or -1. After an error of `transaction` comes the number of the condition or change that failed, two bytes, counted from 0 through both.
 
 The numbers of tables and buckets are good for one connection. When another client opens a table with a changed description, its old number gives `OTHER_TABLE`.
 

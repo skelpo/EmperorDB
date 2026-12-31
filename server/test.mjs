@@ -1,13 +1,16 @@
-// server/test.mjs <server program> <empty folder>: the server over the network, with the client in js/client.mjs.
-import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs"
+// server/test.mjs <server program> <empty folder> [network]: the server over its local socket, or through the gate, with the client in js/client.mjs.
+import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { connect as dial, createServer } from "node:net"
 import { ConflictError, connect, ConnectionError, EmperorError } from "../js/client.mjs"
+import { resolve } from "node:path"
+import { connect as dialTls } from "node:tls"
+import { identity, keyOf, newSecret, written } from "../js/keys.mjs"
 import { OP, Writer } from "../js/wire.mjs"
 
-const [program, folder] = process.argv.slice(2), PASSWORD = "p\u00e4ss word"
+const [program, folder, how] = [resolve(process.argv[2]), ...process.argv.slice(3)], NET = how === "network"
 let checks = 0, failed = 0, last = "start"
-setTimeout(() => { console.log(`server: no end after "${last}", ${checks} checks`); server?.kill("SIGKILL"); process.exit(1) }, process.env.QUICK ? 30_000 : 80_000).unref()
+setTimeout(() => { console.log(`server: no end after "${last}", ${checks} checks`); server?.kill("SIGKILL"); process.exit(1) }, 80_000).unref()
 const show = v => JSON.stringify(v, (_, x) => typeof x === "bigint" ? x + "n" : x instanceof Uint8Array ? [...x] : x) ?? "undefined"
 function same(got, want, what) { checks++; last = what; const a = show(got), b = show(want); if (a !== b) { failed++; console.log(`FAILED ${what}: ${a.slice(0, 300)}, not ${b.slice(0, 300)}`) } }
 async function fails(work, want, what) {
@@ -20,29 +23,29 @@ const port = await new Promise(done => { const s = createServer().listen(0, "127
 let server = null, output = ""
 process.on("exit", () => server?.kill("SIGKILL")); process.on("SIGTERM", () => process.exit(1)); process.on("SIGALRM", () => process.exit(1))
 /** Starts the server and waits until it is ready; gives its exit code when it is not going to be. */
-function start(where, env = { EMPERORDB_PASSWORD: PASSWORD }, more = []) {
+function start(where, more = [], net = NET) {
   output = ""
-  const { EMPERORDB_PASSWORD, ...rest } = process.env
-  const p = spawn(program, [where, "--port", String(port), "--memory", "256", ...more], { env: { ...rest, ...env } })
+  const p = spawn(program, [where, "--memory", "256", ...(net ? ["--port", String(port), "--host", "127.0.0.1"] : []), ...more])
   return new Promise(done => {
-    const hear = b => { output += b; if (output.includes("ready on")) { server = p; done("ready") } }
+    const hear = b => { output += b; if (/^ready on/m.test(output)) { server = p; done("ready") } }
     p.stdout.on("data", hear); p.stderr.on("data", hear); p.on("exit", code => done(code))
   })
 }
-function stop(signal = "SIGTERM") { const p = server; server = null; return new Promise(done => { if (p.exitCode !== null || p.signalCode !== null) done(p.exitCode); p.on("exit", (code, by) => done(code ?? by)); p.kill(signal) }) }
-/** A connection without the client: sends these bytes, and gives all that comes until the end or for so long. */
-function raw(send, ms = 3000) {
-  return new Promise(done => {
-    const s = dial(port, "127.0.0.1"), got = []; let started = false
-    const end = () => { clearTimeout(timer); s.destroy(); done(Buffer.concat(got)) }, timer = setTimeout(end, ms)
-    s.on("data", b => { got.push(b); if (!started) { started = true; if (send !== null) s.write(send) } }); s.on("close", end); s.on("error", () => {})
-  })
+/** What the program says when it does one thing and ends. */
+const once = (...args) => { const r = spawnSync(program, args, { encoding: "utf8" }); return { code: r.status, out: r.stdout.trim(), err: r.stderr } }
+/** The way to a database for `connect`: with all rights, as the local socket gives them. */
+const ways = new Map()
+function way(where, name = "test", right = "--manage") {
+  if (!NET) return where
+  if (!ways.has(where + name)) { const { code, out, err } = once(where, "add", name, right, "--host", "127.0.0.1", "--port", String(port)); if (code !== 0) throw new Error(err); ways.set(where + name, out) }
+  return ways.get(where + name)
 }
-
-mkdirSync(folder, { recursive: true })
-const where = folder + "/db", copies = folder + "/copies"
-same(await start(where, undefined, ["--backups", copies]), "ready", "start")
-let db = await connect({ port, password: PASSWORD })
+function stop(signal = "SIGTERM") { const p = server; server = null; return new Promise(done => { if (p.exitCode !== null || p.signalCode !== null) done(p.exitCode); p.on("exit", (code, by) => done(code ?? by)); p.kill(signal) }) }
+mkdirSync(folder, { recursive: true }); process.chdir(folder) // a socket has a short path
+const where = "db", copies = "copies"
+const WAY = way(where)
+same(await start(where, ["--backups", copies]), "ready", "start")
+let db = await connect(WAY)
 const ABOUT = "id i64, slug text, views i32 = 0, live bool = true, big i64 null, raw bytes null; unique slug; index views desc, slug"
 let posts = await db.table("posts", ABOUT)
 
@@ -80,7 +83,7 @@ let posts = await db.table("posts", ABOUT)
   same(all.every((b, i) => i % 2 === 0 || (b.length === big.length && b.every(x => x === 9))), true, "large answers between changes")
   // One who sends without a pause does not keep the others waiting, nor the end of the server.
   const loud = await loggedIn(), pings = new Writer(); for (let k = 0; k < 3000; k++) pings.start(k, OP.ping).end(); const block = Buffer.from(pings.bytes()); let sending = true; loud.socket.on("data", () => {}); (function more() { if (sending) loud.socket.write(block, more) })()
-  let worst = 0; for (let i = 0; i < 60; i++) { const t = performance.now(); await things.put("s", "x"); await (await connect({ port, password: PASSWORD })).close(); worst = Math.max(worst, performance.now() - t) } sending = false; loud.socket.destroy()
+  let worst = 0; for (let i = 0; i < 60; i++) { const t = performance.now(); await things.put("s", "x"); await (await connect(WAY)).close(); worst = Math.max(worst, performance.now() - t) } sending = false; loud.socket.destroy()
   same(worst < 1000, true, `changes and logins beside one who sends all the time: ${worst.toFixed(0)} ms at most`)
   // Whoever changes something all the time still gets answers all the time.
   const alone = []; for (let i = 0; i < 20; i++) { const t = performance.now(); await things.put("s", "x"); alone.push(performance.now() - t) }
@@ -94,7 +97,7 @@ let posts = await db.table("posts", ABOUT)
   const e = await fails(() => db.transaction(t => { t.expect(posts, 1); t.expect(posts, 1, { views: 49 }); t.delete(posts, 1) }), ConflictError, "a condition"); same(e.condition, 1, "which one"); same((await posts.get(1)).views, 50, "nothing was changed")
   await fails(() => db.transaction(t => { t.delete(posts, 1); t.insert(posts, { slug: "t1" }) }), /change 1/, "a change that cannot be"); same((await posts.get(1)).views, 50, "the other one is taken back"); await fails(() => db.transaction(async () => {}), TypeError, "async")
   // Twenty clients that count in one row, each by reading and changing under a condition: nothing gets lost.
-  const clients = await Promise.all(Array.from({ length: 20 }, () => connect({ port, password: PASSWORD }))); let conflicts = 0
+  const clients = await Promise.all(Array.from({ length: 20 }, () => connect(WAY))); let conflicts = 0
   await Promise.all(clients.map(async c => {
     const p = await c.table("posts", ABOUT)
     for (let i = 0; i < 10;) { const { views } = await p.get(1); try { await c.transaction(t => { t.expect(p, 1, { views }); t.update(p, 1, { views: views + 1 }) }); i++ } catch (e) { if (!(e instanceof ConflictError)) throw e; conflicts++ } }
@@ -102,38 +105,36 @@ let posts = await db.table("posts", ABOUT)
   }))
   same([(await posts.get(1)).views, conflicts > 0], [250, true], "200 times one more")
 }
-{ // who may come in
-  await fails(() => connect({ port, password: "wrong" }), /password is wrong/, "a wrong password"); await fails(() => connect({ port }), TypeError, "no password")
-  const t = performance.now(), wrong = await raw(Buffer.alloc(64)); same([wrong.length, wrong[60], performance.now() - t > 900], [61, 2, true], "a wrong proof is told so after a second")
-  const early = new Writer().start(1, OP.ping).end().bytes(); same((await raw(Buffer.concat([Buffer.alloc(64), early]))).length, 61, "no request is answered before the login")
-  same((await raw(Buffer.from("GET / HTTP/1.1\r\n\r\n"), 1500)).length, 60, "something else is no login")
-  const from = performance.now(); same([(await raw(null, 14000)).length, performance.now() - from < 13000], [60, true], "a login that never comes is ended")
+{ // where a server is
+  await fails(() => connect(), TypeError, "nowhere"); await fails(() => connect("none"), ConnectionError, "no such folder"); await fails(() => connect({ port }), TypeError, "no address")
+  const secret = written(newSecret()); for (const bad of [`emperordb://a:${secret}@h:1`, `emperordb://a:short@h:1/${secret}`, `http://a:${secret}@h:1/${secret}`, `emperordb://a:${secret}@h/${secret}`]) { const e = await fails(() => connect(bad), TypeError, "a wrong address"); same(e?.message.includes(secret), false, "the error does not show the secret") }
+  same([statSync(where + "/socket").mode & 0o777, once("no/such/folder").code], [0o600, 1], "only for this user"); same(once(where).code, 1, "a second server"); await db.ping()
 }
 { // garbage behind a login, and clients that vanish
   for (const junk of [Buffer.from([1, 0, 0, 0, 9]), Buffer.from([255, 255, 255, 255, 1, 2, 3]), Buffer.alloc(40000)]) {
-    const c = await connect({ port, password: PASSWORD }), p = await c.table("posts", ABOUT), good = p.get(1), write = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(c), "ask").value
+    const c = await connect(WAY), p = await c.table("posts", ABOUT), good = p.get(1), write = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(c), "ask").value
     same((await good).id, 1n, "before"); void write
     const s = await loggedIn(); s.socket.write(junk); same(await Promise.race([s.closed, sleep(3000).then(() => "open")]), "closed", "bytes that are no message close the connection"); await c.close()
   }
-  for (let i = 0; i < 30; i++) { const s = await loggedIn(), w = new Writer(); for (let k = 0; k < 50; k++) { w.start(k, OP.ping).end() } s.socket.write(w.bytes().subarray(0, 100 + 7 * i)); if (i % 2) s.socket.resetAndDestroy(); else s.socket.end(); await Promise.race([s.closed, sleep(3000)]) }
+  for (let i = 0; i < 30; i++) { const s = await loggedIn(), w = new Writer(); for (let k = 0; k < 50; k++) { w.start(k, OP.ping).end() } s.socket.write(w.bytes().subarray(0, 100 + 7 * i)); if (i % 2) s.socket.destroy(); else s.socket.end(); await Promise.race([s.closed, sleep(3000)]) }
   // One that never takes its answers does not stop the others.
   const s = await loggedIn(), w = new Writer(); s.socket.pause(); w.start(1, OP.bucket).short("things").end(); s.socket.write(w.bytes()); await sleep(100)
   const q = new Writer(); for (let k = 0; k < 2000; k++) q.start(k, OP.table).short("posts").long(ABOUT).end(); for (let k = 0; k < 20; k++) s.socket.write(q.bytes())
   const at = performance.now(); for (let i = 0; i < 100; i++) await posts.get(1); same(performance.now() - at < 2000, true, "100 answers beside one who does not listen"); s.socket.destroy()
 }
-/** A connection of our own after a right login. */
+/** A connection of our own, behind the greeting. */
 async function loggedIn() {
-  const { createHash, createHmac, pbkdf2Sync, randomBytes } = await import("node:crypto"), hmac = (k, x) => createHmac("sha256", k).update(x).digest(), socket = dial(port, "127.0.0.1"), closed = new Promise(done => socket.on("close", () => done("closed")))
-  socket.on("error", () => {})
-  const hello = await new Promise(done => socket.once("data", done)), mine = randomBytes(32), key = pbkdf2Sync(PASSWORD, hello.subarray(8, 24), hello.readUInt32LE(24), 32, "sha256"), client = hmac(key, "Client Key"), mask = hmac(createHash("sha256").update(client).digest(), Buffer.concat([hello, mine]))
-  socket.write(Buffer.concat([mine, client.map((x, i) => x ^ mask[i])])); const answer = await new Promise(done => socket.once("data", done)); same([answer.length, answer[0]], [33, 0], "a login by hand")
+  let socket
+  if (NET) { const [, secret] = /:([A-Za-z0-9_-]{43})@/.exec(WAY), { key, cert } = identity(keyOf(secret)); socket = dialTls({ port, host: "127.0.0.1", key, cert, rejectUnauthorized: false }) } else socket = dial(where + "/socket")
+  const closed = new Promise(done => socket.on("close", () => done("closed"))); socket.on("error", () => {})
+  same((await new Promise(done => socket.once("data", done))).toString("latin1"), "EMPEROR\u0001", "the greeting")
   return { socket, closed }
 }
 { // backups while others write, new indexes while others ask
   let on = true, wrote = 0; const writer = (async () => { while (on) { await posts.insert({ slug: "w" + wrote }); wrote++ } })()
   await db.backup("monday"); await fails(() => db.backup("monday"), 7, "a second one of that name"); for (const bad of ["", "../x", "a/b", ".x"]) await fails(() => db.backup(bad), 2, `a name like ${bad}`)
   same((await Promise.all([db.backup("a1"), db.ping(), posts.get(1)]))[2].id, 1n, "requests behind a backup")
-  const other = await connect({ port, password: PASSWORD }), both = await Promise.allSettled([db.backup("b1"), other.backup("b2")]); same([both.some(r => r.status === "fulfilled"), both.every(r => r.status === "fulfilled" || r.reason.status === 9)], [true, true], "two at once"); on = false; await writer; same(wrote > 0, true, "writes meanwhile")
+  const other = await connect(WAY), both = await Promise.allSettled([db.backup("b1"), other.backup("b2")]); same([both.some(r => r.status === "fulfilled"), both.every(r => r.status === "fulfilled" || r.reason.status === 9)], [true, true], "two at once"); on = false; await writer; same(wrote > 0, true, "writes meanwhile")
   // Another description of the same table: the first client is told, and then can open it again.
   const next = await other.table("posts", ABOUT.replace("; unique", ", more i32 = 3; unique") + "; index live, slug")
   await fails(() => posts.get(1), 10, "the old description"); let found = null; for (let i = 0; i < 200 && found === null; i++) try { found = await next.first("live, slug", [true]) } catch (e) { if (e.status !== 11) throw e; await sleep(20) }
@@ -145,12 +146,33 @@ const count = await posts.count()
   const lost = db.ping().then(() => stop()); await lost; await fails(() => posts.get(1), ConnectionError, "no server"); same(output.includes("stopped"), false, "a good end")
   same(await start(where), "ready", "again"); same([await posts.count(), (await posts.get(1)).views], [count, 250], "the same client goes on, and all is there"); await db.close(); await fails(() => db.ping(), /closed/, "closed")
   same(await stop("SIGINT"), 0, "Ctrl-C")
-  same(await start(copies + "/monday"), "ready", "a copy opens"); const c = await connect({ port, password: PASSWORD }), p = await c.table("posts", ABOUT); same([(await p.get(1)).views, (await p.count()) <= count], [250, true], "and has the rows"); await c.close(); await stop()
+  const monday = copies + "/monday", there = way(monday); same(await start(monday), "ready", "a copy opens"); const c = await connect(there), p = await c.table("posts", ABOUT); same([(await p.get(1)).views, (await p.count()) <= count], [250, true], "and has the rows"); await c.close(); await stop()
 }
-{ // a password that the server makes itself
-  same(await start(folder + "/own", {}), "ready", "without a password"); const made = /^password (\S+) /m.exec(output)?.[1]; same([made?.length, statSync(folder + "/own.login").mode & 0o777, readFileSync(folder + "/own.login", "utf8").includes(made)], [24, 0o600, false], "made and kept"); const c = await connect({ port, password: made }); await c.close(); await stop()
-  same(await start(folder + "/own", {}), "ready", "the next start"); same(output.includes("password"), false, "does not show it"); await (await connect({ port, password: made })).close(); await stop()
-  same([await start(folder + "/x", {}, ["--host", "nowhere"]), existsSync(folder + "/x")], [1, false], "a wrong address makes nothing"); same(await start(folder + "/x", {}, ["--prt", "1"]), 1, "a wrong option")
+{ // wrong ways to start it
+  same([await start("x", ["--host", "nowhere", "--port", String(port)], false), await start("x", ["--prt", "1"], false), once("x", "--read").code, once("x", "ad", "blog").code], [1, 1, 1, 1], "wrong options")
+  same(once("x".repeat(120)).err.includes("no socket"), true, "a path that is too long is told")
 }
-console.log(`server: ${checks} checks, ${failed} failed`)
+if (NET) { // the gate: which keys come in, and what they may do
+  const file = "g.access", add = (...a) => once("g", "add", ...a, "--host", "127.0.0.1", "--port", String(port)), reads = add("reads", "--read").out, writes = add("writes").out, manages = add("manages", "--manage").out
+  same([statSync(file).mode & 0o777, once("g", "list").out, reads.split("\n").length], [0o600, "reads read\nwrites write\nmanages manage", 1], "the apps"); same([add("reads").code, add("a b").code, add("x", "--read", "--write").code, once("g", "remove", "none").code], [1, 1, 1, 1], "what cannot be added or removed")
+  const secretOf = a => /:([A-Za-z0-9_-]{43})@/.exec(a)[1], kept = readFileSync(file, "utf8"); same([reads, writes, manages].some(a => kept.includes(secretOf(a))), false, "the secret of an app is not kept")
+  same(await start("g"), "ready", "start"); const m = await connect(manages), about = "id i64, n i32", mt = await m.table("t", about); await mt.insert({ n: 1 })
+  const w = await connect(writes), wt = await w.table("t", about), r = await connect(reads), rt = await r.table("t", about); await wt.insert({ n: 2 }); same([await rt.count(), (await rt.get(2)).n], [2, 2], "one writes, one reads")
+  await fails(() => rt.insert({ n: 3 }), 13, "read: insert"); await fails(() => rt.delete(1), 13, "read: delete"); await fails(() => r.transaction(t => t.delete(rt, 1)), 13, "read: transaction"); await fails(() => r.table("new", about), 13, "read: a new table"); await fails(() => w.table("new", about), 13, "write: a new table"); await fails(() => w.backup("x"), 13, "write: backup"); await fails(() => m.backup("x"), 2, "manage: no folder for backups")
+  // Everybody whose key is not one of these. TLS checks who has the secret; what follows, the gate.
+  const port1 = port, knock = o => new Promise(done => { let got = ""; const c = dialTls({ port: port1, host: "127.0.0.1", rejectUnauthorized: false, ...o }), t = setTimeout(() => c.destroy(), 3000); c.on("data", b => { got += b.toString("latin1") }); c.on("error", () => {}); c.on("close", () => { clearTimeout(t); done(got) }); c.on("secureConnect", () => { const x = new Writer(); x.start(1, OP.ping).end(); c.write(x.bytes()) }) })
+  const { key, cert } = identity(keyOf(secretOf(manages))), stranger = identity(newSecret()), NO = "EMPEROR\0"
+  same([await knock({}), await knock({ key: stranger.key, cert: stranger.cert }), await knock({ key, cert, maxVersion: "TLSv1.2", minVersion: "TLSv1.2" })], [NO, NO, ""], "no key, another key, an old TLS")
+  await fails(() => connect(manages.replace(secretOf(manages), written(newSecret()))), 13, "the client says so"); await fails(() => connect(manages.replace(/[^/]+$/, written(newSecret()))), /another key/, "a server with another key")
+  const plain = await new Promise(done => { let n = 0; const c = dial(port, "127.0.0.1", () => c.write("GET / HTTP/1.1\r\n\r\n")); c.on("data", b => { n += b.toString("latin1").includes("EMPEROR") ? 1 : 0 }); c.on("error", () => {}); c.on("close", () => done(n)) }); same(plain, 0, "without TLS there is nothing")
+  const silent = performance.now(); await new Promise(done => { const c = dial(port, "127.0.0.1"); c.on("error", () => {}); c.on("close", done); setTimeout(() => c.destroy(), 14000) }); same(performance.now() - silent < 13000, true, "who says nothing is sent away")
+  // Taking a key away works at once, also for who is inside, and for nobody else.
+  same(once("g", "remove", "writes").code, 0, "remove"); await sleep(1500); await fails(() => wt.insert({ n: 9 }), Error, "its connection has ended"); await fails(() => connect(writes), 13, "it does not come in again"); same([await rt.count(), (await mt.get(1)).n], [2, 1], "the others stay")
+  const more = add("writes", "--read").out; same(more !== writes, true, "another key"); await (await connect(more)).ping(); await fails(() => connect(writes), 13, "the old one is no good")
+  writeFileSync(file, kept.replace("reads read", "reads raed")); await sleep(1500); await fails(() => mt.count(), Error, "a file that is wrong lets nobody in"); await fails(() => connect(manages), 13, "nobody"); writeFileSync(file, kept); await (await connect(manages)).ping()
+  // One of the two processes never lives on without the other.
+  const kids = execFileSync("pgrep", ["-P", String(server.pid)], { encoding: "utf8" }).trim().split("\n").map(Number); same(kids.length, 1, "two processes"); const gone = () => { try { process.kill(kids[0], 0); return false } catch { return true } }
+  await stop("SIGKILL"); for (let i = 0; i < 50 && !gone(); i++) await sleep(100); same(gone(), true, "without the gate the database ends"); same(await start("g"), "ready", "and starts again"); const kid = Number(execFileSync("pgrep", ["-P", String(server.pid)], { encoding: "utf8" })), p = server; server = null; const ended = new Promise(done => p.on("exit", done)); process.kill(kid, "SIGKILL"); same(await Promise.race([ended, sleep(5000).then(() => "alive")]) !== "alive", true, "without the database the gate ends")
+}
+console.log(`server${NET ? " over the network" : ""}: ${checks} checks, ${failed} failed`)
 process.exit(failed === 0 ? 0 : 1)

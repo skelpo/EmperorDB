@@ -27,7 +27,7 @@ for d in sys.argv[1:]:
 P
   rm -rf "${d:?}" "${p:?}"
 done
-mkdir "$to/npm/js"; cp js/emperordb.mjs js/emperordb.d.mts js/client.mjs js/client.d.mts js/values.mjs js/wire.mjs "$to/npm/js/"; cp -R src lib include "$to/npm/"; rm -f "$to"/npm/lib/*.sh
+mkdir "$to/npm/js"; cp js/emperordb.mjs js/emperordb.d.mts js/client.mjs js/client.d.mts js/keys.mjs js/values.mjs js/wire.mjs "$to/npm/js/"; cp -R src lib include "$to/npm/"; rm -f "$to"/npm/lib/*.sh
 cp README.md BENCHMARKS.md FORMATS.md LICENSE "$to/npm/"
 # The engine needs calls of @perryts/native that its version on npm does not have yet, so the package brings its own copy along.
 mkdir -p "$to/npm/node_modules/@perryts"; cp -R vendor/perry-native "$to/npm/node_modules/@perryts/native"; rm -rf "$to/npm/node_modules/@perryts/native/node_modules"

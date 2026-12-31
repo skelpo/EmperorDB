@@ -1,6 +1,6 @@
 // What the embedded database and the client of the server have in common: errors, and which values a field can have.
 export const OK = 0, NOT_FOUND = 1, MORE = 11
-export const WHY = ["", "not found", "wrong use", "the disk is full or broken", "the files are damaged", "", "too little memory", "it exists already", "too large", "in use", "the table in the database does not fit to the description", "there is more to do", "opened for reading only"]
+export const WHY = ["", "not found", "wrong use", "the disk is full or broken", "the files are damaged", "", "too little memory", "it exists already", "too large", "in use", "the table in the database does not fit to the description", "there is more to do", "opened for reading only", "this key may not do that"]
 
 export class EmperorError extends Error {
   constructor(status, what) { super(`EmperorDB: ${what}: ${WHY[status] || "status " + status}`); this.name = "EmperorError"; this.status = status }

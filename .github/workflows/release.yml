@@ -51,6 +51,7 @@ jobs:
           fi
           EMPERORDB=$PWD/out/release-lib/$([ "$(uname)" = Darwin ] && echo libemperordb.dylib || echo libemperordb.so) node --experimental-ffi --no-warnings js/test.mjs "$(mktemp -d)"
           node server/test.mjs out/release-lib/emperordb-server "$(mktemp -d)"
+          node server/test.mjs out/release-lib/emperordb-server "$(mktemp -d)" network
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "lib-${{ matrix.system }}", path: out/release-lib, if-no-files-found: error }
 

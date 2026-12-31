@@ -5,7 +5,8 @@ export class EmperorError extends Error { status: number }
 export class ConnectionError extends Error {}
 /** A condition of a transaction did not hold, so nothing was changed. */
 export class ConflictError extends Error { condition: number }
-export function connect(how: { host?: string; port?: number; password: string; connections?: number }): Promise<Client>
+/** `where` is the folder of the database of a server on this machine, or the address emperordb://… that the server has shown for this app. */
+export function connect(where: string, how?: { connections?: number }): Promise<Client>
 export class Client {
   ping(): Promise<void>
   table<R extends object = Row>(name: string, description: string): Promise<Table<R>>

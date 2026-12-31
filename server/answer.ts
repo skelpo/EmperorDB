@@ -3,13 +3,15 @@
 // what came: whatever a message says, the functions of the library check it, and this file only looks that it does not end too early.
 import { alloc, free, type i32, type i64, type u32, u8 } from "@perryts/native"
 import { r16, r32, r64, w16, w32, w64 } from "../src/bytes.ts"
-import { BAD_ARGUMENT, CHANGED, EXISTS, MORE, NOT_FOUND, OK, OTHER_TABLE, TOO_LARGE } from "../src/engine.ts"
+import { BAD_ARGUMENT, CHANGED, EXISTS, MORE, NOT_FOUND, OK, OTHER_TABLE, READ_ONLY, TOO_LARGE } from "../src/engine.ts"
 import { MAX_KEY } from "../src/record.ts"
 import { BOOL, I32, I64, TEXT } from "../src/row.ts"
 import { emperor_begin, emperor_bucket, emperor_db, emperor_delete, emperor_delete_row, emperor_end, emperor_get, emperor_get_bool, emperor_get_i32, emperor_get_i64, emperor_get_text, emperor_insert, emperor_is_null, emperor_put, emperor_query, emperor_query_free, emperor_query_new, emperor_query_next, emperor_read, emperor_row, emperor_row_clear, emperor_row_free, emperor_row_id, emperor_row_new, emperor_scan_free, emperor_scan_key, emperor_scan_new, emperor_scan_next, emperor_scan_value, emperor_set_bool, emperor_set_i32, emperor_set_i64, emperor_set_null, emperor_set_text, emperor_status, emperor_table, emperor_table_close, emperor_table_mistake, emperor_table_open, emperor_table_rows, emperor_table_status, emperor_table_tidy, emperor_undo, emperor_update, emperor_where_bool, emperor_where_from, emperor_where_i32, emperor_where_i64, emperor_where_null, emperor_where_text } from "../lib/emperordb.ts"
 
 export const PING = 1, TABLE = 2, INSERT = 3, UPDATE = 4, DELETE = 5, GET = 6, QUERY = 7, COUNT = 8
-export const BUCKET = 9, PUT = 10, REMOVE = 11, VALUE = 12, SCAN = 13, TRANSACTION = 14, BACKUP = 15, ADD = 16
+export const BUCKET = 9, PUT = 10, REMOVE = 11, VALUE = 12, SCAN = 13, TRANSACTION = 14, BACKUP = 15, ADD = 16, LIMIT = 17
+// What a client may do. `NOT_ALLOWED` is a status that only the server has.
+export const READING = 1, WRITING = 2, MANAGING = 3, NOT_ALLOWED = 13
 const FULL: u32 = 8 << 20 // an answer with more than this says that there is more
 const MOST_TABLES = 500
 
@@ -28,6 +30,7 @@ export class Service {
   first: Open | null = null
   tables: u32 = 0
   last: u32 = 0 // number given
+  right: u32 = MANAGING // of the client whose message it is
   // the message
   b: Uint8Array | null = null
   at: u32 = 0
@@ -155,16 +158,21 @@ function table(s: Service): i32 {
     o = o!.next
   }
   if (o !== null && same(o!.text!, text)) return described(s, o!)
+  // Changing it or closing it for the others is not for every client. The engine says whether opening it would change anything.
+  const limited = s.right < MANAGING
+  if (o !== null && limited) return OTHER_TABLE
   if (o === null && s.tables === MOST_TABLES) return TOO_LARGE
   if (o !== null) { // two descriptions of one table cannot be open at the same time
     emperor_row_free(o!.row!)
     emperor_table_close(o!.t!)
   }
+  if (limited) s.db!.e!.readOnly = true
   const t = emperor_table_open(s.db!, name, text), status = emperor_table_status(t)
+  if (limited) s.db!.e!.readOnly = false
   s.mistake = emperor_table_mistake(t)
   if (status !== OK) {
     emperor_table_close(t)
-    if (o === null) return status
+    if (o === null) return limited && status === READ_ONLY ? NOT_ALLOWED : status
     // Nothing has changed, so the others go on with the one from before.
     o!.t = emperor_table_open(s.db!, o!.name!, o!.text!)
     o!.row = emperor_row_new(o!.t!)
@@ -473,6 +481,8 @@ function scan(s: Service): i32 {
 }
 
 function act(s: Service, what: u32, start: u32): i32 {
+  if (!allowed(s.right, what)) return NOT_ALLOWED
+  if (what === LIMIT) return limit(s)
   if (emperor_status(s.db!) !== OK) return emperor_status(s.db!)
   if (what === GET) return get(s)
   if (what === QUERY) return query(s)
@@ -491,8 +501,11 @@ function act(s: Service, what: u32, start: u32): i32 {
   if (what === BUCKET) {
     const n = get16(s), at = skip(s, n)
     if (!whole(s)) return BAD_ARGUMENT
+    const limited = s.right < MANAGING
+    if (limited) s.db!.e!.readOnly = true
     const bucket = emperor_bucket(s.db!, s.b!.subarray(at, at + n))
-    if (bucket === 0) return failure(s)
+    if (limited) s.db!.e!.readOnly = false
+    if (bucket === 0) return limited && n > 0 && emperor_status(s.db!) === OK ? NOT_ALLOWED : failure(s)
     put32(s, bucket)
     return OK
   }
@@ -504,6 +517,20 @@ function act(s: Service, what: u32, start: u32): i32 {
   if (status === OK) return emperor_end(s.db!)
   const undone = emperor_undo(s.db!)
   return undone === OK ? status : undone
+}
+/** What is not named here needs all rights, so that nobody gets something new by accident. */
+export function allowed(right: u32, what: u32): boolean {
+  if (what === PING || what === LIMIT || what === TABLE || what === GET || what === QUERY || what === COUNT || what === BUCKET || what === VALUE || what === SCAN) return right >= READING
+  if (what === INSERT || what === UPDATE || what === DELETE || what === ADD || what === PUT || what === REMOVE || what === TRANSACTION) return right >= WRITING
+  return right >= MANAGING
+}
+/** From now on this client may do less. It never gets back what it gave up. */
+function limit(s: Service): i32 {
+  const right = get8(s)
+  if (!whole(s) || right < READING || right > MANAGING) return BAD_ARGUMENT
+  if (right > s.right) return NOT_ALLOWED
+  s.right = right
+  return OK
 }
 /**
  * Answers the message in `b[at..end]`: number, what to do, and the rest. The answer is added to `out`, with its length in front.

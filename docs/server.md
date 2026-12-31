@@ -6,27 +6,50 @@ One program that keeps a database and serves it to other programs over the netwo
 
     ./emperordb-server data
 
-The first start makes the database in the folder `data`, and shows a password once. `data.login` keeps what is needed to check it, not the password itself. To choose the password yourself, set `EMPERORDB_PASSWORD`.
+This makes the database in the folder `data`, or opens it. Now programs on the same machine can use it, as long as they run as the same user. There is no password: the system itself looks after who may open the folder.
 
 | Option | Default | |
 |---|---|---|
-| `--port` | 7700 | |
-| `--host` | 127.0.0.1 | The address it listens on. `0.0.0.0` is all networks of the machine. |
+| `--port` | none | Lets apps in over the network too, on this port. |
+| `--host` | 0.0.0.0 | The address for it. The default is all networks of the machine. |
 | `--memory` | 256 | MB that the database may keep in memory. |
 | `--backups` | none | The folder for backups. Without it clients cannot make any. |
 
 `Ctrl+C` or `kill` ends it: it saves everything first. After a crash it repairs the database at the next start.
 
-**The network must be private.** The password is never sent, but everything else is sent as it is, not encrypted. Between machines, use a VPN or an SSH tunnel.
+## Let an app in over the network
+
+Every app gets a key of its own:
+
+    ./emperordb-server data add blog --write --host db.example.com
+    ./emperordb-server data --port 7700
+
+The first line shows an address, `emperordb://blog:…@db.example.com:7700/…`. Give it to the app, for example in an environment variable. **It is shown only once, and it is a secret:** whoever has it can do what the app can do. The server keeps only the public part, so nobody can come in with what is stored there.
+
+| | |
+|---|---|
+| `--read` | read everything |
+| `--write` | also add, change and delete (the default) |
+| `--manage` | also make and change tables and buckets, and make backups |
+
+    ./emperordb-server data list
+    ./emperordb-server data remove blog
+
+Removing an app works while the server runs: its connections end within a second, and all others go on. To give an app a new key, remove it and add it again.
+
+Everything is encrypted with TLS 1.3, and that cannot be turned off. The address also has the key of the server, so an app never talks to somebody who only pretends to be your server. There are no user accounts: the people who use your app belong into a table of your app.
+
+`data.access` has the secret of the server and the list of apps. Keep it together with your backups, or all apps need new addresses. Nobody else may read it.
 
 ## Use it from JavaScript
 
-The client comes with `npm install emperordb`. It is plain JavaScript without a native library, and works in Node.js and Bun.
+The client comes with `npm install emperordb`. It is plain JavaScript without a native library, and works in Node.js.
 
 ```js
 import { connect } from "emperordb/client"
 
-const db = await connect({ host: "127.0.0.1", port: 7700, password: process.env.EMPERORDB_PASSWORD })
+// The folder of the database, like "data", or an address: emperordb://…
+const db = await connect(process.env.DATABASE)
 const authors = await db.table("authors", "id i64, name text, posts i32 = 0")
 const posts = await db.table("posts", "id i64, slug text, author i64, title text; unique slug; index author, slug")
 
@@ -44,6 +67,8 @@ console.log((await authors.get(ada)).posts)
 
 await db.close()
 ```
+
+This program makes its tables itself, so over the network it needs `--manage`. An app with `--read` or `--write` can only open tables that are there, with the same description.
 
 The descriptions of tables, the kinds of fields and the queries are those of the [guide](guide.md). Every call gives a promise.
 
@@ -68,6 +93,7 @@ If it is not true any more, nothing is changed and you get a `ConflictError`: re
 ## Errors
 
 - `EmperorError`: the server has refused. `status` is a number of the [guide](guide.md), and nothing has changed.
+- Status 13: the key of this app may not do that, or is not known any more.
 - `ConflictError`: a condition of a transaction was not true. Nothing has changed.
 - `ConnectionError`: the connection is gone. A change that was under way may have been made or not: look before you repeat it.
 

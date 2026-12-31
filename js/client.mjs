@@ -1,6 +1,6 @@
 // The client of the EmperorDB server, for Node.js, Bun and Deno: the calls of the embedded database, each with `await`.
 //
-//   const db = await connect({ password: "…" })
+//   const db = await connect("data")                      // a server on this machine, or connect("emperordb://…") over the network
 //   const posts = await db.table("posts", "id i64, slug text, views i32 = 0; unique slug; index views desc")
 //   const id = await posts.insert({ slug: "hello" })      // from here on it survives a power failure
 //   await posts.first("slug", ["hello"])                  // { id: 1n, slug: "hello", views: 0 }
@@ -8,14 +8,14 @@
 //
 // Requests made at the same time go out together on one connection: `Promise.all` is as fast as many connections.
 
-import { createHash, createHmac, pbkdf2, randomBytes, timingSafeEqual } from "node:crypto"
 import { connect as dial } from "node:net"
+import { connect as dialTls } from "node:tls"
+import { identity, keyIn, keyOf } from "./keys.mjs"
 import { bytes, EmperorError, kindsOf, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
 import { OP, Reader, Writer } from "./wire.mjs"
 export { EmperorError }
 
-const HELLO = 60, MOST = 16 << 20, BAD = 2, OTHER_TABLE = 10
-const hmac = (key, what) => createHmac("sha256", key).update(what).digest()
+const GREETING = 8, MOST = 16 << 20, OTHER_TABLE = 10, NOT_ALLOWED = 13, BAD = 2
 
 /** The connection was lost. A change that was under way may have been made or not. */
 export class ConnectionError extends Error { constructor(why, cause) { super(`EmperorDB: ${why}`, cause === undefined ? undefined : { cause }); this.name = "ConnectionError" } }
@@ -32,17 +32,28 @@ class Connection {
   #planned = false
   #parts = []
   #size = 0
-  #need = HELLO
-  #hello = null // what takes the bytes of the login
+  #need = GREETING
+  #hello = null // who waits for the greeting
   #number = 0
 
-  static open({ host, port, password }) {
+  static open(where) {
     const c = new Connection()
     return new Promise((done, failed) => {
-      const socket = c.#socket = dial({ host, port, noDelay: true, keepAlive: true })
-      c.#hello = { password, done: () => done(c), failed }
-      socket.on("data", b => { try { c.#take(b) } catch (error) { c.end(error) } })
-      socket.on("error", error => c.end(new ConnectionError(`${host}:${port}: ${error.message}`, error)))
+      c.#hello = { done: () => done(c), failed }
+      const { path, host, port, tls, server } = where, name = path ?? `${host}:${port}`
+      const socket = c.#socket = path !== undefined ? dial(path) : dialTls({ host, port, key: tls.key, cert: tls.cert, minVersion: "TLSv1.3", rejectUnauthorized: false })
+      // The certificate counts for nothing, only the key in it: it must be the one that stands in the address.
+      let known = path !== undefined
+      if (!known) {
+        socket.setNoDelay(true)
+        socket.setKeepAlive(true)
+        socket.on("secureConnect", () => {
+          known = keyIn(socket.getPeerCertificate()?.raw)?.equals(server) === true
+          if (!known) c.end(new ConnectionError(`${name} is not the server of this address: it has another key`))
+        })
+      }
+      socket.on("data", b => { try { if (known) c.#take(b) } catch (error) { c.end(error) } })
+      socket.on("error", error => c.end(new ConnectionError(`${name}: ${error.message}`, error)))
       socket.on("close", () => c.end(new ConnectionError("the server has closed the connection")))
     })
   }
@@ -84,10 +95,14 @@ class Connection {
     if (this.#size < this.#need) return
     let all = this.#parts.length === 1 ? b : Buffer.concat(this.#parts), at = 0
     this.#parts = []
-    while (this.#hello !== null) {
-      const n = this.#login(all.subarray(at))
-      if (n === 0) { this.#keep(all.subarray(at)); return }
-      at += n
+    if (this.#hello !== null) {
+      if (all.toString("latin1", 0, 7) !== "EMPEROR") throw new ConnectionError("this is no EmperorDB server")
+      if (all[7] === 0) throw new EmperorError(NOT_ALLOWED, "the server does not let this app in")
+      if (all[7] !== 1) throw new ConnectionError(`the server speaks version ${all[7]}, and this client version 1`)
+      const { done } = this.#hello
+      this.#hello = null
+      at = GREETING
+      done()
     }
     const v = new DataView(all.buffer, all.byteOffset, all.length)
     for (;;) {
@@ -105,42 +120,22 @@ class Connection {
     this.#keep(all.subarray(at))
   }
   #keep(rest) { this.#parts = rest.length > 0 ? [rest] : []; this.#size = rest.length }
-  /** The proofs are in server/PROTOCOL.md. Returns how many bytes it has used. */
-  #login(b) {
-    const h = this.#hello
-    if (h.proof === undefined) {
-      if (b.length < HELLO) return 0
-      if (b.toString("latin1", 0, 7) !== "EMPEROR" || b[7] !== 1) throw new ConnectionError("this is no EmperorDB server of version 1")
-      const mine = randomBytes(32), all = Buffer.concat([b.subarray(0, HELLO), mine]), rounds = b.readUInt32LE(24)
-      if (rounds < 1000 || rounds > 10_000_000) throw new ConnectionError("the server asks for an unreasonable number of rounds")
-      h.proof = null
-      this.#need = 1
-      pbkdf2(h.password, Buffer.from(b.subarray(8, 24)), rounds, 32, "sha256", (error, key) => {
-        if (error) { this.end(error); return }
-        if (this.broken !== null) return
-        const client = hmac(key, "Client Key"), mask = hmac(createHash("sha256").update(client).digest(), all)
-        h.proof = hmac(hmac(key, "Server Key"), all)
-        this.#socket.write(Buffer.concat([mine, client.map((x, i) => x ^ mask[i])]))
-      })
-      return HELLO
-    }
-    if (b.length === 0) { this.#need = 1; return 0 }
-    if (h.proof === null) throw new ConnectionError("the server spoke too early")
-    if (b[0] !== OK) throw new EmperorError(BAD, "the password is wrong")
-    if (b.length < 33) { this.#need = 33; return 0 }
-    if (!timingSafeEqual(b.subarray(1, 33), h.proof)) throw new ConnectionError("the server does not know the password: it is another one")
-    this.#hello = null
-    this.#hold()
-    h.done()
-    return 33
-  }
 }
 
+/** Where a server is: the folder of its database on this machine, or the address that `emperordb-server <folder> add <app>` has shown. */
+function placeOf(where) {
+  if (typeof where !== "string" || where === "") throw new TypeError("EmperorDB: connect needs the folder of the database or an address emperordb://…")
+  if (!where.includes("://")) return { path: where.replace(/\/+$/, "") + "/socket" }
+  // The address has a secret, so no error shows it.
+  const m = /^emperordb:\/\/([A-Za-z0-9_-]+):([A-Za-z0-9_-]+)@(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+):(\d{1,5})\/([A-Za-z0-9_-]+)$/.exec(where), secret = m && keyOf(m[2]), server = m && keyOf(m[5])
+  if (!secret || !server) throw new TypeError("EmperorDB: this is not an address of a server: emperordb://<app>:<key>@<host>:<port>/<key of the server>")
+  return { host: m[3].replace(/^\[|\]$/g, ""), port: Number(m[4]), tls: identity(secret), server }
+}
 /** Connects to a server. More `connections` than one only help when single answers are very large. */
-export async function connect({ host = "127.0.0.1", port = 7700, password, connections = 1 } = {}) {
-  if (typeof password !== "string") throw new TypeError("EmperorDB: connect needs the password")
+export async function connect(where, { connections = 1 } = {}) {
+  const place = placeOf(where)
   if (!Number.isInteger(connections) || connections < 1) throw new RangeError("EmperorDB: connections is a number from 1 on")
-  const db = new Client(() => Connection.open({ host, port, password }), connections)
+  const db = new Client(() => Connection.open(place), connections)
   await db.ping()
   return db
 }

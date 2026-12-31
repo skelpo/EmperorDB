@@ -1,12 +1,16 @@
 # server/plants.py <server sources> <perry> <empty folder>: mistakes in the server that server/test.mjs must find.
 import concurrent.futures as cf, os, shutil, subprocess, sys
 here, perry, work = [os.path.abspath(x) for x in sys.argv[1:4]]
-P = [("server/loop.ts", "  c.at = PROOF\n", "  c.at = 0\n"), ("server/loop.ts", "s.now + LOGIN", "s.now + 1000n * LOGIN"), ("server/loop.ts", "  c.deadline = s.now + SECOND\n", "  c.deadline = s.now\n"),
+P = [("server/loop.ts", "  c.right = service.right\n", ""), ("server/loop.ts", "BACKUP && allowed(service.right, BACKUP)", "BACKUP"), ("src/net.ts", "chmod(name, 0x180) === 0 && ", ""),
  ("server/loop.ts", "    if (s.held > 0 && e.seq === e.durable) release(s, true)", "    if (s.held > 5000) release(s, true)"), ("server/loop.ts", "size + 4 > c.b!.length) {", "size > c.b!.length) {"),
  ("server/loop.ts", "    c.safe -= c.from\n", ""), ("server/loop.ts", "  if (status === OK && s.backing) status = IN_USE\n", ""), ("server/loop.ts", "b[from] === 46 ? BAD", "b[from] === 0 ? BAD"), ("server/loop.ts", "  if (bad) {", "  if (false) {"),
- ("server/loop.ts", "  c.backing = false\n  emptyOut", "  emptyOut"), ("server/login.ts", "return timingSafeEqual(createHash(\"sha256\").update(client).digest(), l.stored) ?", "return said.length > 0 ?"), ("server/login.ts", '"wx", 0o600', '"wx", 0o644'),
- ("server/loop.ts", "        if (c.phase === PROVING) return i >>> 0\n      }\n      rest(s, 0n)\n", "        if (c.phase === PROVING) return i >>> 0\n      }\n"),
- ("server/loop.ts", "else if (c.covered > c.safe) c.safe = c.covered", "else if (false) c.safe = c.covered")]
+ ("server/loop.ts", "  c.backing = false\n  emptyOut", "  emptyOut"), ("server/loop.ts", "        turn(s, i)\n      }\n      rest(s, 0n)\n", "        turn(s, i)\n      }\n"), ("server/loop.ts", "else if (c.covered > c.safe) c.safe = c.covered", "else if (false) c.safe = c.covered"),
+ ("server/loop.ts", "  if (parent && !interest(s.poll!, 0, 0, READ, END)) return null\n", ""),
+ # the gate
+ ("server/gate.ts", "if (app === undefined || inside", "if (inside"), ("server/gate.ts", "a => a.key === key)", "a => true)"), ("server/gate.ts", 'minVersion: "TLSv1.3"', 'minVersion: "TLSv1.2"'),
+ ("server/gate.ts", "17, app.right", "17, 3"), ("server/gate.ts", "a.key === app.key && a.right === app.right)) c.destroy()", "a.key === app.key || a.key !== \"\")) c.destroy()"), ("server/gate.ts", "  setInterval(again, 1000)\n", ""), ("server/gate.ts", "handshakeTimeout: 10_000", "handshakeTimeout: 100_000"),
+ ("server/gate.ts", 'access = { secret: "", apps: [] }; console', "console"), ("server/access.ts", "right < 1 || ", ""), ("server/access.ts", '"wx", 0o600', '"wx", 0o644'),
+ ("js/client.mjs", "if (!known) c.end(", "if (false) c.end("), ("server/main.ts", 'process.exit(code || (c ?? 1))', 'void c')]
 def one(i):
     f, a, b = P[i]; d = f"{work}/{i}"; shutil.copytree(here, d, symlinks=True, ignore=shutil.ignore_patterns("out", ".git", "node_modules")); os.symlink(here + "/node_modules", d + "/node_modules")
     s = open(f"{d}/{f}").read()
@@ -14,7 +18,8 @@ def one(i):
     open(f"{d}/{f}", "w").write(s.replace(a, b))
     c = subprocess.run([perry, "compile", "server/main.ts", "-o", "server.out"], cwd=d, capture_output=True, text=True)
     if c.returncode: return f"{i}: not compiled: {[x for x in c.stdout.splitlines() + c.stderr.splitlines() if 'rror' in x][:2]}"
-    r = subprocess.run(["node", "server/test.mjs", d + "/server.out", d + "/data"], cwd=d, capture_output=True, text=True, env={**os.environ, "QUICK": "1"}); shutil.rmtree(d)
-    return None if r.returncode else f"{i} MISSED {a!r}"
+    # A mistake in the gate can only show over the network.
+    ways = ["network"] if f != "server/loop.ts" and f != "src/net.ts" else ["local", "network"]; r = [subprocess.run(["node", "server/test.mjs", d + "/server.out", d + "/" + w, w], cwd=d, capture_output=True, text=True).returncode for w in ways]; shutil.rmtree(d)
+    return None if any(r) else f"{i} MISSED {a!r}"
 with cf.ThreadPoolExecutor(6) as x: bad = [r for r in x.map(one, range(len(P))) if r]
 print(f"{len(P)} mistakes, {len(bad)} not found", *bad, sep="\n"); sys.exit(bool(bad))

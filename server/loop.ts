@@ -9,18 +9,17 @@ import { beginBackup, stepBackup } from "../src/backup.ts"
 import { diskSync } from "../src/disk.ts"
 import { BAD_ARGUMENT, type Engine, IN_USE, IO_ERROR, MORE, OK } from "../src/engine.ts"
 import { makeFolder } from "../src/folder.ts"
-import { acceptOne, closeSocket, give, interest, keepAlive, listenOn, newPipe, newPoll, type Poll, randomBytes, READ, take, ticks, wait, watchEnd, WRITE } from "../src/net.ts"
+import { acceptOne, closeSocket, give, interest, listenAt, newPipe, newPoll, type Poll, READ, take, ticks, wait, watchEnd, WRITE } from "../src/net.ts"
 import { commit, synced, writeGroup } from "../src/store.ts"
-import { answer, BACKUP, emptyOut, onlyStatus, type Service, tidyService } from "./answer.ts"
+import { allowed, answer, BACKUP, emptyOut, MANAGING, onlyStatus, type Service, tidyService } from "./answer.ts"
 
 const MOST = 1024, FIRST: u32 = 32768 // connections, bytes of a new buffer
 const MOST_MESSAGE: u32 = 16 << 20 // what follows its length
 const TURN: u32 = 65536, MANY: u32 = 256 // bytes of answers and messages after which the next connection has its turn
 const WAITING: u32 = 1 << 20 // a client that does not take its answers gets no more of them
-export const HELLO = 60, PROOF = 64 // bytes that the server says first, and that the client answers
-const FREE = 0, NEW = 1, PROVING = 2, IN = 3, LEAVING = 4
+const FREE = 0, IN = 1
 const LISTENER: u64 = 0xffffffff00000001n, END: u64 = 0xffffffff00000002n, WAKE: u64 = 0xffffffff00000003n
-const SECOND: i64 = 1000000n, LOGIN: i64 = 10000000n
+const SECOND: i64 = 1000000n
 
 export class Conn {
   fd: i32 = -1
@@ -40,8 +39,7 @@ export class Conn {
   end: u32 = 0
   covered: u32 = 0 // up to here they are safe when the sync under way has ended
   need: u64 = 0n // the last change that the answers behind `safe` tell of
-  hello: Uint8Array | null = null
-  deadline: i64 = 0n // of the login
+  right: u32 = 0 // what it may do
 }
 class Job {
   ask: i32 = -1
@@ -65,7 +63,7 @@ export class Loop {
   queueEnd: u32 = 0
   one: Int32Array | null = null
   byte: Uint8Array | null = null
-  greeting: Uint8Array | null = null // what every greeting starts with
+  greeting: Uint8Array | null = null // what the server says first
   now: i64 = 0n
   second: i64 = 0n
   held: u32 = 0 // connections with answers that are not safe yet
@@ -102,16 +100,16 @@ function work(j: Job): void {
   free(b)
 }
 
-/** Null when the address is not free. `greeting` is all that the server says first, up to the random bytes. */
-export function newLoop(service: Service, port: u32, address: u32, greeting: Uint8Array, backups: Uint8Array): Loop | null {
-  const listener = listenOn(port, address)
+/** Null when there can be no socket at `path`. With `parent` it also ends when nobody holds the other end of the standard input any more. */
+export function newLoop(service: Service, path: Uint8Array, greeting: Uint8Array, backups: Uint8Array, parent: boolean): Loop | null {
+  const listener = listenAt(path)
   if (listener < 0) return null
   const s = new Loop(), e = service.db!.e!, j = new Job(), fds = alloc(i32, 2)
   s.service = service
   s.e = e
   s.listener = listener
   s.poll = newPoll()
-  s.greeting = alloc(u8, HELLO)
+  s.greeting = alloc(u8, greeting.length)
   s.greeting!.set(greeting)
   s.backups = alloc(u8, backups.length)
   s.backups!.set(backups)
@@ -137,6 +135,7 @@ export function newLoop(service: Service, port: u32, address: u32, greeting: Uin
   j.told = fds[1]
   free(fds)
   if (!interest(s.poll!, s.told, 0, READ, WAKE) || !watchEnd(s.poll!, END)) return null
+  if (parent && !interest(s.poll!, 0, 0, READ, END)) return null
   s.accepting = interest(s.poll!, listener, 0, READ, LISTENER)
   e.shared = true
   s.thread = thread(work, j)
@@ -169,8 +168,6 @@ function drop(s: Loop, i: u32): void {
   c.b = null
   if (c.out !== null) free(c.out!)
   c.out = null
-  free(c.hello!)
-  c.hello = null
   s.free![s.freeCount] = i
   s.freeCount++
   if (!s.accepting) s.second = 0n // others wait for this place
@@ -180,11 +177,11 @@ function acceptAll(s: Loop): void {
     const fd = acceptOne(s.listener, s.one!)
     if (fd === -1) return
     if (fd < 0) break
-    keepAlive(fd, s.one!)
     s.freeCount--
     const i = s.free![s.freeCount], c = s.conns![i]
     c.fd = fd
-    c.phase = NEW
+    c.phase = IN
+    c.right = MANAGING
     c.waits = 0
     c.b = alloc(u8, FIRST)
     c.n = 0
@@ -197,11 +194,8 @@ function acceptAll(s: Loop): void {
     c.end = 0
     c.covered = 0
     c.need = 0n
-    c.deadline = s.now + LOGIN
-    c.hello = alloc(u8, HELLO)
-    c.hello!.set(s.greeting!)
     want(s, i, READ)
-    if (c.waits === 0 || !randomBytes(c.hello!.subarray(HELLO - 32)) || !say(s, i, c.hello!, HELLO)) drop(s, i)
+    if (c.waits === 0 || !say(s, i, s.greeting!, s.greeting!.length)) drop(s, i)
   }
   // No room for more: they wait in the system until `tick` looks again.
   if (interest(s.poll!, s.listener, READ, 0, LISTENER)) s.accepting = false
@@ -307,12 +301,6 @@ function turn(s: Loop, i: u32): void {
     want(s, i, 0)
     return
   }
-  if (c.phase === LEAVING) { // nobody reads what comes now
-    c.at = c.n
-    if (c.more && !receive(s, i)) drop(s, i)
-    else if (c.phase === LEAVING && c.last) drop(s, i)
-    return
-  }
   if (c.end - c.from > WAITING) { // it comes back when some of them have gone
     want(s, i, c.from < c.safe ? WRITE : 0)
     return
@@ -321,23 +309,19 @@ function turn(s: Loop, i: u32): void {
     drop(s, i)
     return
   }
-  if (c.phase !== IN) {
-    if (c.n >= PROOF) c.phase = PROVING
-    else if (c.last) drop(s, i)
-    else if (c.more) enqueue(s, i)
-    return
-  }
   e.seen = 0n
+  service.right = c.right
   emptyOut(service)
   let count: u32 = 0
   while (whole(c) && service.n < TURN && count < MANY && !c.backing) {
     const at = c.at + 4, end = at + r32(c.b!, c.at)
     if (end - at < 5 || end - at > MOST_MESSAGE) break
-    if (c.b![at + 4] === BACKUP) startBackup(s, i, at, end)
+    if (c.b![at + 4] === BACKUP && allowed(service.right, BACKUP)) startBackup(s, i, at, end)
     else answer(service, c.b!, at, end)
     c.at = end
     count++
   }
+  c.right = service.right
   const bad = c.n - c.at >= 4 && (r32(c.b!, c.at) < 5 || r32(c.b!, c.at) > MOST_MESSAGE)
   if (service.n > 0) {
     const seen = seenSeq(e)
@@ -365,28 +349,6 @@ function turn(s: Loop, i: u32): void {
 function leave(s: Loop, i: u32): void {
   const c = s.conns![i]
   if (c.last && c.from === c.end && !c.backing && !c.again && !whole(c)) drop(s, i)
-}
-
-// Login: regular code computes the proof, `run` gives it the connection.
-
-/** Copies what the server said and what the client answered. */
-export function proofOf(s: Loop, i: u32, out: Uint8Array): void {
-  const c = s.conns![i]
-  out.set(c.hello!)
-  out.set(c.b!.subarray(0, PROOF), HELLO)
-}
-/** Lets a client in with the proof that the server knows the password too (32 bytes), or tells it no and closes a second later. */
-export function admit(s: Loop, i: u32, ok: boolean, proof: Uint8Array): void {
-  const c = s.conns![i]
-  using b = alloc(u8, 33)
-  b[0] = OK
-  b.set(proof, 1)
-  c.at = PROOF
-  c.phase = ok ? IN : LEAVING
-  c.deadline = s.now + SECOND
-  if (!ok) return // a guess costs a second: `tick` says no
-  if (!say(s, i, b, 33)) drop(s, i)
-  else enqueue(s, i)
 }
 
 // Backups go on between the requests, one at a time.
@@ -455,16 +417,9 @@ function rest(s: Loop, us: i64): void {
   }
   if (s.now >= s.second) tick(s)
 }
-/** Once a second: logins that take too long, wrong ones whose second is over, and room for new connections. */
+/** A few times a second: room for new connections. */
 function tick(s: Loop): void {
   s.second = s.now + SECOND / 4n
-  for (let i: u32 = 0; i < MOST; i++) {
-    const c = s.conns![i]
-    if ((c.phase !== NEW && c.phase !== LEAVING) || s.now < c.deadline) continue
-    s.byte![0] = BAD_ARGUMENT
-    if (c.phase === LEAVING) say(s, i, s.byte!, 1)
-    drop(s, i)
-  }
   if (!s.accepting && s.freeCount > 0) s.accepting = interest(s.poll!, s.listener, 0, READ, LISTENER)
 }
 /** Tells whose answers have become safe. After an error nobody is told that something was saved. */
@@ -508,19 +463,18 @@ function landed(s: Loop): void {
   release(s, status === OK)
 }
 
-/** The connection whose login regular code has to check, or -1 when the program is asked to end or the database has failed. */
-export function run(s: Loop): i32 {
+/** Works until the program is asked to end or the database has failed. */
+export function run(s: Loop): void {
   const e = s.e!
   while (true) {
     // Everyone in the queue has one turn. Then the others are looked at too, however much one of them sends.
     if (s.queueAt !== s.queueEnd) {
       const end = s.queueEnd
       while (s.queueAt !== end) {
-        const i = s.queue![s.queueAt], c = s.conns![i]
+        const i = s.queue![s.queueAt]
         s.queueAt = (s.queueAt + 1) % (2 * MOST)
-        c.again = false
+        s.conns![i].again = false
         turn(s, i)
-        if (c.phase === PROVING) return i >>> 0
       }
       rest(s, 0n)
     }
@@ -528,7 +482,7 @@ export function run(s: Loop): i32 {
       s.woken = false
       landed(s)
     }
-    if (s.ended || e.status !== OK) return -1
+    if (s.ended || e.status !== OK) return
     if (s.backing) goOnWithBackup(s)
     if (!s.flight && e.seq > e.durable) {
       if (s.queueAt === s.queueEnd) {
