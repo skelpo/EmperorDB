@@ -101,6 +101,8 @@ export function planOf(id, indexes, groups, order, limited) {
   return best
 }
 
+/** One value for all that mean the same: 1 and 1n, and two arrays with the same bytes. */
+export const asKey = v => typeof v === "number" ? BigInt(v) : v instanceof Uint8Array ? "bytes " + v.join() : v
 const TOTALS = { sum: 0, min: 1, max: 2, count: 3 }
 /** { revenue: "sum total", orders: "count" } as [name, field or null, what]. */
 export function totalsOf(kinds, totals) {

@@ -6,7 +6,7 @@ import { checkpointCount, copyValueOut, durableSeq, isUnsynced, lastSeq, letOthe
 import { treeProblem } from "../src/check.ts"
 import { find } from "../src/tree.ts"
 import { beginCheckpoint } from "../src/checkpoint.ts"
-import { syncLog } from "./lib-inside.ts"
+import { syncLog } from "./large-inside.ts"
 import { simCalls, simCrash, simPlan, simReset } from "../src/disk.ts"
 
 const every = Number(process.argv[2] ?? 1), BLOCK = 4096, MB = 1 << 20

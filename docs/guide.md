@@ -178,7 +178,7 @@ orders.find({
 // [{ id: 1n, customerId: 7n, …, customer: { id: 7n, … }, lines: [{ … }, { … }] }]
 ```
 
-Both take `where`, `any`, `fields` and their own `with`. For `of`, give the other table an index on the field: `index orderId`. To choose rows by what is in another table, ask that table first: `orders.find({ where: { customerId: customers.find({ where: … }).map(c => c.id) } })`.
+If your ids are texts, say which field has them with `key`: `customers.by("customerId", { key: "code" })`, `lines.of("orderCode", { key: "code" })`. Both take `where`, `any`, `fields` and their own `with`. For `of`, give the other table an index on the field: `index orderId`. To choose rows by what is in another table, ask that table first: `orders.find({ where: { customerId: customers.find({ where: … }).map(c => c.id) } })`.
 
 ### Totals
 

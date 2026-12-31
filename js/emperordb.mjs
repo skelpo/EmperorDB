@@ -10,7 +10,7 @@
 //
 // An i64 is a bigint, a field of the kind `bytes` a Uint8Array; the other kinds are what one expects.
 
-import { amount, conditionsOf, indexesOf, IS_NULL, knows, NOT_NULL, partsOf, planOf, textOfParts, totalsOf } from "./find.mjs"
+import { amount, asKey as same, conditionsOf, indexesOf, IS_NULL, knows, NOT_NULL, partsOf, planOf, textOfParts, totalsOf } from "./find.mjs"
 import { Saves } from "./saves.mjs"
 import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
 export { EmperorError }
@@ -345,26 +345,29 @@ export class Table {
   }
   /** The first of them, or null. */
   findOne(how = {}) { return this.find({ ...how, limit: 1 })[0] ?? null }
-  /** For `with`: the row here whose id is in this field of the other row, or null. */
+  /** For `with`: the row here whose id is in this field of the other row, or null. `key` names another field here than the id, a unique one. */
   by(field, how = {}) {
-    knows(how, "where", "any", "fields", "with")
-    const id = this.#fields[0][0]
+    knows(how, "where", "any", "fields", "with", "key")
+    const key = how.key ?? this.#fields[0][0]
+    this.#number(key)
     return { needs: field, bring: (rows, as) => {
-      const ids = [...new Set(rows.map(row => row[field]).filter(v => v !== null))], found = new Map()
-      for (const row of this.#some(how, id, ids)) { found.set(BigInt(row[id]), row); if (how.fields !== undefined && !how.fields.includes(id)) delete row[id] }
-      for (const row of rows) row[as] = row[field] === null ? null : found.get(BigInt(row[field])) ?? null
+      const found = new Map()
+      for (const row of this.#some(how, key, rows.map(row => row[field]))) { found.set(same(row[key]), row); if (how.fields !== undefined && !how.fields.includes(key)) delete row[key] }
+      for (const row of rows) row[as] = row[field] === null ? null : found.get(same(row[field])) ?? null
     } }
   }
-  /** For `with`: the rows here that have the id of the other row in this field, as a list. */
+  /** For `with`: the rows here that have the id of the other row in this field, as a list. `key` names another field there than the id. */
   of(field, how = {}) {
-    knows(how, "where", "any", "order", "fields", "with")
+    knows(how, "where", "any", "order", "fields", "with", "key")
     this.#number(field)
-    return { bring: (rows, as, id) => {
-      const lists = new Map(rows.map(row => [row[id], row[as] = []]))
-      for (const row of this.#some(how, field, rows.map(row => row[id]))) { lists.get(BigInt(row[field])).push(row); if (how.fields !== undefined && !how.fields.includes(field)) delete row[field] }
+    return { needs: how.key, bring: (rows, as, id) => {
+      const key = how.key ?? id, lists = new Map()
+      for (const row of rows) { if (row[key] !== null && !lists.has(same(row[key]))) lists.set(same(row[key]), []); row[as] = lists.get(same(row[key])) ?? [] }
+      for (const row of this.#some(how, field, rows.map(row => row[key]))) { lists.get(same(row[field])).push(row); if (how.fields !== undefined && !how.fields.includes(field)) delete row[field] }
     } }
   }
-  #some(how, field, ids) {
+  #some({ key, ...how }, field, keys) {
+    const ids = [...new Map(keys.filter(k => k !== null).map(k => [same(k), k])).values()]
     if (ids.length === 0) return []
     if (how.where !== undefined && Object.hasOwn(how.where, field)) throw new TypeError(`EmperorDB: ${field} is what the rows are brought by, so it cannot be in \`where\``)
     return this.find({ ...how, where: { ...how.where, [field]: ids }, ...how.fields === undefined ? {} : { fields: [...how.fields, field] } })

@@ -20,5 +20,9 @@
   ["js/emperordb.mjs", "what === 3 ? Number(v) : ", ""],
   ["js/emperordb.mjs", "BigInt(c.group_value(q, total, 3)) === 0n ? null : ", ""],
   ["js/emperordb.mjs", "(row[name] % per + per) % per", "0n"],
-  ["js/emperordb.mjs", "for (const [, , name] of join) if (!fields.includes(name)) for (const row of rows) delete row[name]", ""]
+  ["js/emperordb.mjs", "for (const [, , name] of join) if (!fields.includes(name)) for (const row of rows) delete row[name]", ""],
+  ["js/find.mjs", "typeof v === \"number\" ? BigInt(v) : ", ""],
+  ["js/find.mjs", "v instanceof Uint8Array ? \"bytes \" + v.join() : v", "v"],
+  ["js/emperordb.mjs", "keys.filter(k => k !== null).map", "keys.map"],
+  ["js/emperordb.mjs", "row[key] !== null && !lists.has(same(row[key]))", "row[key] !== null"]
 ]

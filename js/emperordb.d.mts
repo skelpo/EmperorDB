@@ -40,8 +40,8 @@ export class Table<R extends object = Row> {
   sum(field: Name<R>, how?: Which<R>): bigint
   group(by: string | string[], totals?: Record<string, string>, how?: Which<R> & { limit?: number; skip?: number; per?: number | bigint }): Row[]
   how(how?: Question<R>): { index: string; equal: number; list: number; range: boolean; checks: number; sorts: boolean }
-  by(field: string, how?: Which<R> & { fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R | null>
-  of(field: Name<R>, how?: Which<R> & { order?: string; fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R[]>
+  by(field: string, how?: Which<R> & { key?: Name<R>; fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R | null>
+  of(field: Name<R>, how?: Which<R> & { key?: string; order?: string; fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R[]>
   tidy(most?: number): boolean
   close(): void
 }
