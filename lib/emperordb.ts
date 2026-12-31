@@ -3,14 +3,16 @@
 // include/emperordb.h is its description, and the names here are the names there. Unlike the engine, these functions check
 // what they are given: a wrong field number or kind is BAD_ARGUMENT, or a value of nothing, but never a wrong place in memory.
 import { alloc, free, type i32, i64, u32, type u64, u8 } from "@perryts/native"
-import { r16 } from "../src/bytes.ts"
+import { r16, r32, w32 } from "../src/bytes.ts"
 import { idAt, keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "../src/key.ts"
 import { indexIsReady, openBucket, tidyTable, treeOfTable } from "../src/catalog.ts"
 import { beginBackup, stepBackup } from "../src/backup.ts"
 import { Cursor, cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { Description, freeDescription, openDescribed, readDescription, takeParts } from "../src/describe.ts"
 import { diskClose, diskLock, diskSyncEnd, diskSyncIsDone, diskSyncStart, SyncJob } from "../src/disk.ts"
+import { addCondition, canAsk, type Filter, freeFilter, IS_NULL, newFilter, NOT_NULL, passes } from "../src/filter.ts"
 import { makeFolder, openFolder, whatIs } from "../src/folder.ts"
+import { addField, addRow, addToGroup, addTotal, type Found, freeFound, newFound, NUMBER, sortAll, totalOf } from "../src/found.ts"
 import { Engine, BAD_ARGUMENT, CHANGED, EXISTS, IN_USE, IO_ERROR, MORE, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { readValue, valueSize } from "../src/long.ts"
 import { beginOperation, fix } from "../src/pool.ts"
@@ -83,6 +85,18 @@ export class emperor_query {
   lastEnd: u32 = 0
   started: boolean = false
   status: i32 = OK
+  top: Uint8Array | null = null // no row comes behind this key and those that begin with it
+  topEnd: u32 = 0
+  others: Uint8Array | null = null // more of what the index must have: for each the lengths of the key, of its equal part and of the top, then key and top
+  othersEnd: u32 = 0
+  other: u32 = 0 // where the next one starts
+  filter: Filter | null = null
+  found: Found | null = null // when the rows are wanted in another order, or in groups
+  grouped: boolean = false
+  row: emperor_row | null = null // for rows that only the engine looks at
+  skip: i64 = 0n
+  most: i64 = -1n // -1 for all
+  given: i64 = 0n
 }
 export class emperor_scan {
   db: emperor_db | null = null
@@ -577,11 +591,28 @@ export function emperor_query_clear(q: emperor_query): void {
   q.lastEnd = 0
   q.started = false
   q.ranged = false
+  q.topEnd = 0
+  q.othersEnd = 0
+  q.other = 0
+  q.skip = 0n
+  q.most = -1n
+  q.given = 0n
+  if (q.filter !== null) {
+    freeFilter(q.filter!)
+    q.filter = null
+  }
+  if (q.found !== null) {
+    freeFound(q.found!)
+    q.found = null
+  }
+  q.grouped = false
   if (q.status === NOT_FOUND) q.status = OK
 }
+/** Whether this part of the rows has none, before any was looked for: a value was longer than those of an index can be. */
+function isEmpty(q: emperor_query): boolean { return q.status === NOT_FOUND && !q.started }
 /** Adds the next field to the key: a null, a number, or a text. */
 function addPart(q: emperor_query, kind: u32, v: i64, text: Uint8Array): i32 {
-  if (q.status !== OK) return q.status
+  if (q.status !== OK) return isEmpty(q) ? OK : q.status
   if (q.started || q.ranged) return BAD_ARGUMENT
   const t = q.table!.t!, k = q.key!, from = q.keyEnd
   let at = from
@@ -643,28 +674,268 @@ function beforeLast(q: emperor_query): u32 {
   }
   return at
 }
-export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
-  if (q.status !== OK) return q.status
-  if (r.table !== q.table) return BAD_ARGUMENT
-  const t = q.table!.t!, e = q.table!.db!.e!, tree: u32 = q.index < 0 ? t.tree : t.indexes![4 * q.index]
-  if (e.status !== OK) return e.status
-  if (!q.started) {
-    q.last!.set(q.key!.subarray(0, q.keyEnd))
-    q.lastEnd = q.keyEnd
+/** The last value is where the rows end, and it is not part of the key any more: a value to start from can follow. */
+export function emperor_where_until(q: emperor_query): i32 {
+  if (q.status !== OK) return q.status === NOT_FOUND ? OK : q.status
+  if (q.part === 0 || q.ranged || q.started || q.topEnd > 0) return BAD_ARGUMENT
+  if (q.top === null) q.top = alloc(u8, MAX_KEY + 9 * 256 + 8)
+  q.top!.set(q.key!.subarray(0, q.keyEnd))
+  q.topEnd = q.keyEnd
+  q.keyEnd = beforeLast(q)
+  q.equal = q.keyEnd
+  q.part--
+  return OK
+}
+/** What was given so far is one part of the rows, and what follows another one. */
+export function emperor_where_or(q: emperor_query): i32 {
+  if (isEmpty(q)) {
+    q.status = OK
+    nothingGiven(q)
+    return OK
   }
-  const at = step(e, q.c!, tree, q.last!, q.lastEnd, q.started)
-  q.started = true
-  if (at === 0 || !startsWith(e, at, q.key!, q.equal)) {
-    emperor_row_clear(r)
-    q.status = e.status === OK ? NOT_FOUND : e.status
+  if (q.status !== OK) return q.status
+  if (q.started) return BAD_ARGUMENT
+  const size: u32 = 12 + q.keyEnd + q.topEnd
+  if (q.others === null) q.others = alloc(u8, 4096)
+  if (q.othersEnd + size > q.others!.length) {
+    if (q.others!.length >= 1 << 28) return TOO_LARGE
+    const small = q.others!, large = alloc(u8, 2 * small.length + size)
+    large.set(small.subarray(0, q.othersEnd))
+    free(small)
+    q.others = large
+  }
+  const o = q.others!, at = q.othersEnd
+  w32(o, at, q.keyEnd)
+  w32(o, at + 4, q.equal)
+  w32(o, at + 8, q.topEnd)
+  o.set(q.key!.subarray(0, q.keyEnd), at + 12)
+  if (q.topEnd > 0) o.set(q.top!.subarray(0, q.topEnd), at + 12 + q.keyEnd)
+  q.othersEnd = at + size
+  nothingGiven(q)
+  return OK
+}
+function nothingGiven(q: emperor_query): void {
+  q.part = 0
+  q.keyEnd = 0
+  q.equal = 0
+  q.topEnd = 0
+  q.ranged = false
+}
+/** Before the first row: the last part is the one that no `or` followed. False when there is no part with rows. */
+function takeParted(q: emperor_query): boolean {
+  if (q.othersEnd === 0) return q.status === OK
+  if (q.other > 0) return true
+  const status = emperor_where_or(q)
+  if (status !== OK) {
+    q.status = status
+    return false
+  }
+  return nextPart(q)
+}
+/** Takes the next part of the rows; false when there is none. */
+function nextPart(q: emperor_query): boolean {
+  if (q.other >= q.othersEnd) return false
+  const o = q.others!, at = q.other
+  q.keyEnd = r32(o, at)
+  q.equal = r32(o, at + 4)
+  q.topEnd = r32(o, at + 8)
+  q.key!.set(o.subarray(at + 12, at + 12 + q.keyEnd))
+  if (q.topEnd > 0) {
+    if (q.top === null) q.top = alloc(u8, MAX_KEY + 9 * 256 + 8)
+    q.top!.set(o.subarray(at + 12 + q.keyEnd, at + 12 + q.keyEnd + q.topEnd))
+  }
+  q.other = at + 12 + q.keyEnd + q.topEnd
+  q.started = false
+  return true
+}
+/** Whether the entry at `at` is behind the top. */
+function isBehind(q: emperor_query, e: Engine, at: u32): boolean {
+  const n = r16(e.mem!, at)
+  return compare(e.mem!, at + 4, n < q.topEnd ? n : q.topEnd, q.top!, 0, q.topEnd) > 0
+}
+
+// Conditions on any field. Those with the same number `any` follow each other, and one of them must hold.
+
+function addMatch(q: emperor_query, any: u32, field: u32, kind: u32, op: u32, v: i64, text: Uint8Array): i32 {
+  const t = q.table!
+  if (t.status !== OK) return t.status
+  if (q.started || field >= t.d!.count || (kind !== 0 && t.d!.kinds![field] !== kind) || !canAsk(t.d!.kinds![field], op)) return BAD_ARGUMENT
+  if (q.filter === null) q.filter = newFilter()
+  addCondition(q.filter!, any, t.d!.place![field], op, v, text)
+  return OK
+}
+export function emperor_match_null(q: emperor_query, any: u32, field: u32, is: boolean): i32 { return addMatch(q, any, field, 0, is ? IS_NULL : NOT_NULL, 0n, q.key!.subarray(0, 0)) }
+export function emperor_match_bool(q: emperor_query, any: u32, field: u32, op: u32, v: boolean): i32 { return op > 6 ? BAD_ARGUMENT : addMatch(q, any, field, BOOL, op, v ? 1n : 0n, q.key!.subarray(0, 0)) }
+export function emperor_match_i32(q: emperor_query, any: u32, field: u32, op: u32, v: i32): i32 { return op > 6 ? BAD_ARGUMENT : addMatch(q, any, field, I32, op, BigInt(v), q.key!.subarray(0, 0)) }
+export function emperor_match_i64(q: emperor_query, any: u32, field: u32, op: u32, v: i64): i32 { return op > 6 ? BAD_ARGUMENT : addMatch(q, any, field, I64, op, v, q.key!.subarray(0, 0)) }
+export function emperor_match_text(q: emperor_query, any: u32, field: u32, op: u32, v: Uint8Array): i32 { return op > 8 ? BAD_ARGUMENT : addMatch(q, any, field, TEXT, op, 0n, v) }
+
+/** Reads the fields in a text like "views desc, slug" into `x`. */
+function takeOrder(q: emperor_query, x: Found, text: Uint8Array): boolean {
+  const d = q.table!.d!, was = d.text!, at = d.at
+  using parts = alloc(u8, 512)
+  d.text = text
+  d.at = 0
+  const n = takeParts(d, parts, 0), whole = d.at === text.length
+  d.text = was
+  d.at = at
+  if (n === 0 || !whole) return false
+  for (let i: u32 = 0; i < n; i++) if (!addField(x, d.place![parts[2 * i]], parts[2 * i + 1] === 1)) return false
+  return true
+}
+export function emperor_query_order(q: emperor_query, fields: Uint8Array): i32 {
+  if (q.status !== OK && !isEmpty(q)) return q.status
+  if (q.started || q.found !== null) return BAD_ARGUMENT
+  const x = newFound()
+  q.found = x
+  return takeOrder(q, x, fields) ? OK : BAD_ARGUMENT
+}
+export function emperor_query_limit(q: emperor_query, skip: i64, most: i64): i32 {
+  if (q.started || skip < 0n || most < -1n) return BAD_ARGUMENT
+  q.skip = skip
+  q.most = most
+  return OK
+}
+/** How many rows there are, however many of them are wanted; -1 after an error. */
+export function emperor_query_count(q: emperor_query): i64 {
+  if (q.started) return -1n
+  if (!takeParted(q)) return q.status === NOT_FOUND ? 0n : -1n
+  let n: i64 = 0n
+  const r = rowOf(q)
+  while (nextFit(q, r, q.filter !== null) === OK) n++
+  return q.status === NOT_FOUND ? n : -1n
+}
+function rowOf(q: emperor_query): emperor_row {
+  if (q.row === null) q.row = emperor_row_new(q.table!)
+  return q.row!
+}
+
+// Groups
+
+export function emperor_group_by(q: emperor_query, fields: Uint8Array, per: i64): i32 {
+  if (q.status !== OK && !isEmpty(q)) return q.status
+  if (q.started || q.found !== null || per < 0n) return BAD_ARGUMENT
+  const x = newFound()
+  q.found = x
+  q.grouped = true
+  x.per = per
+  return fields.length === 0 || takeOrder(q, x, fields) ? OK : BAD_ARGUMENT
+}
+export function emperor_group_total(q: emperor_query, field: u32): i32 {
+  const t = q.table!
+  if (!q.grouped || q.started || field >= t.d!.count || t.d!.kinds![field] === TEXT) return -1
+  return addTotal(q.found!, t.d!.place![field])
+}
+export function emperor_group_rows(q: emperor_query): i64 {
+  const x = q.found
+  return !q.grouped || x === null || x!.rows === null || x!.next === 0 ? 0n : x!.rows![x!.order![x!.next - 1]]
+}
+export function emperor_group_value(q: emperor_query, total: u32, what: u32): i64 {
+  const x = q.found
+  return !q.grouped || x === null || x!.rows === null || x!.next === 0 || total >= x!.wantedCount || what > NUMBER ? 0n : totalOf(x!, x!.order![x!.next - 1], total, what)
+}
+
+/** Reads all rows that fit, for their order or their groups. */
+function gather(q: emperor_query): i32 {
+  const x = q.found!, r = rowOf(q), e = q.table!.db!.e!, t = q.table!.t!, wanted: i64 = q.skip + q.most
+  if (!q.grouped && q.most >= 0n && wanted < 1000000n) x.most = wanted > 0n ? Number(wanted) : 1
+  if (q.filter === null) q.filter = newFilter() // it has the room for texts
+  let status = nextFit(q, r, true)
+  while (status === OK) {
+    if (q.grouped) addToGroup(e, t, x, q.filter!, r.id, r.got!)
+    else addRow(e, t, x, q.filter!, r.id, r.got!)
+    if (x.tooMuch) {
+      q.status = TOO_LARGE
+      return TOO_LARGE
+    }
+    status = e.status === OK ? nextFit(q, r, true) : e.status
+  }
+  if (status !== NOT_FOUND) return status
+  q.status = OK
+  sortAll(x)
+  return OK
+}
+export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
+  if (r.table !== q.table) return BAD_ARGUMENT
+  if (!q.started && !takeParted(q)) return q.status
+  if (q.status !== OK) return q.status
+  if (q.most >= 0n && q.given >= q.most) return ended(q, r)
+  if (q.found === null) {
+    while (q.skip > 0n) {
+      const status = nextFit(q, r, q.filter !== null)
+      if (status !== OK) return status
+      q.skip--
+    }
+    q.given++
+    return nextFit(q, r, true)
+  }
+  const x = q.found!, t = q.table!.t!, e = q.table!.db!.e!
+  if (!q.started) {
+    const status = gather(q)
+    q.started = true
+    if (status !== OK) {
+      q.status = status
+      return status
+    }
+    x.next = q.skip < BigInt(x.count) ? Number(q.skip) : x.count
+  }
+  while (x.next < x.count) {
+    const id = x.ids![x.order![x.next]]
+    x.next++
+    const status = load(r, id, findOnly(e, t, id))
+    if (status === OK || q.grouped) { // the first row of a group may have gone meanwhile, but its totals are there
+      q.given++
+      return status === NOT_FOUND ? OK : status
+    }
+    if (status !== NOT_FOUND) {
+      q.status = status
+      return status
+    }
+  }
+  return ended(q, r)
+}
+function ended(q: emperor_query, r: emperor_row): i32 {
+  emperor_row_clear(r)
+  q.status = NOT_FOUND
+  return NOT_FOUND
+}
+/** The next row in the order of the index that fits; only with `whole` it is read. */
+function nextFit(q: emperor_query, r: emperor_row, whole: boolean): i32 {
+  const t = q.table!.t!, e = q.table!.db!.e!, tree: u32 = q.index < 0 ? t.tree : t.indexes![4 * q.index]
+  if (e.status !== OK) {
+    q.status = e.status
     return q.status
   }
-  q.lastEnd = r16(e.mem!, at)
-  q.last!.set(e.mem!.subarray(at + 4, at + 4 + q.lastEnd))
-  const id = entryId(e, at)
-  return load(r, id, q.index < 0 ? at + ROW_AT : findOnly(e, q.table!.t!, id)) // by id the entry is the row
+  while (true) {
+    if (!q.started) {
+      q.last!.set(q.key!.subarray(0, q.keyEnd))
+      q.lastEnd = q.keyEnd
+    }
+    const at = step(e, q.c!, tree, q.last!, q.lastEnd, q.started)
+    q.started = true
+    if (at === 0 || !startsWith(e, at, q.key!, q.equal) || (q.topEnd > 0 && isBehind(q, e, at))) {
+      if (e.status === OK && nextPart(q)) continue
+      emperor_row_clear(r)
+      q.status = e.status === OK ? NOT_FOUND : e.status
+      return q.status
+    }
+    q.lastEnd = r16(e.mem!, at)
+    q.last!.set(e.mem!.subarray(at + 4, at + 4 + q.lastEnd))
+    if (!whole) return OK
+    const id = entryId(e, at), status = load(r, id, q.index < 0 ? at + ROW_AT : findOnly(e, t, id)) // by id the entry is the row
+    if (status !== OK) return status
+    if (q.filter === null || passes(e, t, q.filter!, id, r.got!)) return OK
+    if (e.status !== OK) {
+      q.status = e.status
+      return q.status
+    }
+  }
 }
 export function emperor_query_free(q: emperor_query): void {
+  emperor_query_clear(q)
+  if (q.row !== null) emperor_row_free(q.row!)
+  if (q.top !== null) free(q.top!)
+  if (q.others !== null) free(q.others!)
   freeCursor(q.c!)
   free(q.key!)
   free(q.last!)

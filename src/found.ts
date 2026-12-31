@@ -1,0 +1,296 @@
+"use native"
+// The rows that a query has found, when they are wanted in another order than an index has, or in groups with their totals.
+// Of a row only a key is kept, whose bytes sort as its fields do (key.ts), and its id.
+import { alloc, free, i64, type i32, u32, u8 } from "@perryts/native"
+import type { Engine } from "./engine.ts"
+import { bringText, type Filter } from "./filter.ts"
+import { keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "./key.ts"
+import { BOOL, getBool, getI32, getI64, I32, I64, isNull, TEXT } from "./row.ts"
+import type { Table } from "./table.ts"
+
+const MOST_FIELDS = 32
+const TEXT_PART = 256 // of a text only so many bytes decide the order; a group has all of it in common
+const ROOM = MOST_FIELDS * (2 * TEXT_PART + 3) + 9 // for one key
+const MOST_BYTES = 1 << 30
+const SLOTS = 4 // of a total: sum, lowest, highest, and how many were not null
+export const SUM = 0
+export const LOWEST = 1
+export const HIGHEST = 2
+export const NUMBER = 3
+
+export class Found {
+  fields: Uint8Array | null = null // field, then 1 if it goes down
+  fieldCount: u32 = 0
+  per: i64 = 0n // an i64 is divided by it: so all times of a day are one
+  key: Uint8Array | null = null
+  keys: Uint8Array | null = null
+  keyEnd: u32 = 0
+  from: Uint32Array | null = null // where the key of each starts; it ends where the next one starts
+  ids: BigInt64Array | null = null
+  count: u32 = 0
+  order: Uint32Array | null = null
+  most: u32 = 0 // only the first ones are wanted, 0 for all
+  next: u32 = 0
+  // Groups
+  slots: Uint32Array | null = null // hash -> 1 more than a group
+  rows: BigInt64Array | null = null
+  wanted: Uint32Array | null = null // fields with totals
+  wantedCount: u32 = 0
+  totals: BigInt64Array | null = null
+  tooMuch: boolean = false // a sum that no i64 can have, or more keys than there is room for
+}
+export function newFound(): Found {
+  const x = new Found()
+  x.fields = alloc(u8, 2 * MOST_FIELDS)
+  x.key = alloc(u8, ROOM)
+  x.wanted = alloc(u32, MOST_FIELDS)
+  return x
+}
+export function freeFound(x: Found): void {
+  forget(x)
+  free(x.fields!)
+  free(x.key!)
+  free(x.wanted!)
+  free(x)
+}
+/** Lets go of all rows and groups. */
+export function forget(x: Found): void {
+  if (x.keys !== null) free(x.keys!)
+  if (x.from !== null) free(x.from!)
+  if (x.ids !== null) free(x.ids!)
+  if (x.order !== null) free(x.order!)
+  if (x.slots !== null) free(x.slots!)
+  if (x.rows !== null) free(x.rows!)
+  if (x.totals !== null) free(x.totals!)
+  x.keys = null
+  x.from = null
+  x.ids = null
+  x.order = null
+  x.slots = null
+  x.rows = null
+  x.totals = null
+  x.count = 0
+  x.keyEnd = 0
+  x.next = 0
+  x.tooMuch = false
+}
+export function addField(x: Found, field: u32, down: boolean): boolean {
+  if (x.fieldCount === MOST_FIELDS) return false
+  x.fields![2 * x.fieldCount] = field
+  x.fields![2 * x.fieldCount + 1] = down ? 1 : 0
+  x.fieldCount++
+  return true
+}
+/** The number of the total, or -1. */
+export function addTotal(x: Found, field: u32): i32 {
+  if (x.wantedCount === MOST_FIELDS) return -1
+  x.wanted![x.wantedCount] = field
+  x.wantedCount++
+  return x.wantedCount - 1
+}
+
+/** Down to the next whole number, also below 0. */
+export function divided(v: i64, by: i64): i64 {
+  const q: i64 = v / by
+  return v % by < 0n ? q - 1n : q
+}
+
+/** Writes the key of the row in `b` to `x.key`, of texts at most `part` bytes; how many bytes it has. */
+function keyOf(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Array, part: u32): u32 {
+  const l = t.layout!
+  let at: u32 = 0, k = x.key!
+  for (let i: u32 = 0; i < x.fieldCount; i++) {
+    const f: u32 = x.fields![2 * i], kind: u32 = t.kinds![f], start = at
+    if (isNull(b, 0, f)) at = keyNull(k, at)
+    else {
+      at = keyThere(k, at)
+      if (kind === BOOL) at = keyBool(k, at, getBool(l, b, 0, f))
+      else if (kind === I32) at = keyI32(k, at, getI32(l, b, 0, f))
+      else if (kind === I64) at = keyI64(k, at, x.per > 1n ? divided(getI64(l, b, 0, f), x.per) : getI64(l, b, 0, f))
+      else {
+        const all = bringText(e, t, texts, id, b, f), n: u32 = all < part ? all : part
+        if (at + 2 * n + ROOM > k.length) {
+          const large = alloc(u8, 2 * (at + 2 * n + ROOM))
+          large.set(k.subarray(0, at))
+          free(k)
+          x.key = large
+          k = large
+        }
+        at = keyText(k, at, texts.text!, n)
+      }
+    }
+    if (x.fields![2 * i + 1] === 1) turnRound(k, start, at)
+  }
+  return at
+}
+
+/** Room for one more key of `n` bytes. */
+function makeRoom(x: Found, n: u32): boolean {
+  if (x.keys === null) {
+    x.keys = alloc(u8, 4096)
+    x.from = alloc(u32, 65)
+    x.ids = alloc(i64, 64)
+  }
+  if (x.keyEnd + n > x.keys!.length) {
+    if (x.keys!.length >= MOST_BYTES) return false
+    const small = x.keys!, large = alloc(u8, 2 * small.length + n)
+    large.set(small.subarray(0, x.keyEnd))
+    free(small)
+    x.keys = large
+  }
+  if (x.count === x.ids!.length) {
+    const from = x.from!, ids = x.ids!, more: u32 = 2 * x.count, wide = alloc(u32, more + 1), many = alloc(i64, more)
+    wide.set(from)
+    many.set(ids)
+    free(from)
+    free(ids)
+    x.from = wide
+    x.ids = many
+  }
+  return true
+}
+function add(x: Found, id: i64, n: u32): void {
+  x.keys!.set(x.key!.subarray(0, n), x.keyEnd)
+  x.from![x.count] = x.keyEnd
+  x.ids![x.count] = id
+  x.keyEnd += n
+  x.count++
+  x.from![x.count] = x.keyEnd
+}
+
+/** One more row for the order. Rows that are the same in it are in the order of their ids. */
+export function addRow(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Array): void {
+  let n = keyOf(e, t, x, texts, id, b, TEXT_PART)
+  n = keyI64(x.key!, n, id)
+  if (x.most > 0 && x.count >= 1024 && x.count >= 4 * x.most) keepFirst(x)
+  if (!makeRoom(x, n)) { x.tooMuch = true; return }
+  add(x, id, n)
+}
+/** Lets go of the rows behind the first `most`. */
+function keepFirst(x: Found): void {
+  sortAll(x)
+  const keys = x.keys!, from = x.from!, ids = x.ids!, order = x.order!, most = x.most
+  let size: u32 = 0
+  for (let i: u32 = 0; i < most; i++) size += from[order[i] + 1] - from[order[i]]
+  const keysNow = alloc(u8, 4 * size + 4096), fromNow = alloc(u32, ids.length + 1), idsNow = alloc(i64, ids.length)
+  let at: u32 = 0
+  for (let i: u32 = 0; i < most; i++) {
+    const one = order[i], start = from[one], end = from[one + 1]
+    keysNow.set(keys.subarray(start, end), at)
+    fromNow[i] = at
+    idsNow[i] = ids[one]
+    at += end - start
+  }
+  fromNow[most] = at
+  free(keys)
+  free(from)
+  free(ids)
+  free(order)
+  x.order = null
+  x.keys = keysNow
+  x.from = fromNow
+  x.ids = idsNow
+  x.keyEnd = at
+  x.count = most
+}
+
+function before(x: Found, a: u32, b: u32): boolean {
+  const k = x.keys!, from = x.from!, aEnd = from[a + 1], bEnd = from[b + 1]
+  let i = from[a], j = from[b]
+  while (i < aEnd && j < bEnd) {
+    if (k[i] !== k[j]) return k[i] < k[j]
+    i++
+    j++
+  }
+  return aEnd - from[a] < bEnd - from[b]
+}
+/** Brings `order` into the order of the keys: runs of 1, 2, 4 and so on are put together. */
+export function sortAll(x: Found): void {
+  const count = x.count
+  if (x.order !== null) free(x.order!)
+  let a = alloc(u32, count > 0 ? count : 1), b = alloc(u32, count > 0 ? count : 1)
+  for (let i: u32 = 0; i < count; i++) a[i] = i
+  for (let run: u32 = 1; run < count; run *= 2) {
+    for (let start: u32 = 0; start < count; start += 2 * run) {
+      const middle: u32 = start + run < count ? start + run : count, end: u32 = start + 2 * run < count ? start + 2 * run : count
+      let i = start, j = middle
+      for (let to = start; to < end; to++) {
+        if (j === end || (i < middle && !before(x, a[j], a[i]))) b[to] = a[i++]
+        else b[to] = a[j++]
+      }
+    }
+    const c = a
+    a = b
+    b = c
+  }
+  free(b)
+  x.order = a
+}
+
+/** One more row for the groups. */
+export function addToGroup(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Array): void {
+  const n = keyOf(e, t, x, texts, id, b, 0xffffffff), g = groupOf(x, id, n)
+  if (x.tooMuch) return
+  x.rows![g] = x.rows![g] + 1n
+  const l = t.layout!, totals = x.totals!
+  for (let i: u32 = 0; i < x.wantedCount; i++) {
+    const f = x.wanted![i], kind: u32 = t.kinds![f], at: u32 = SLOTS * (g * x.wantedCount + i)
+    if (isNull(b, 0, f)) continue
+    const v: i64 = kind === BOOL ? (getBool(l, b, 0, f) ? 1n : 0n) : kind === I32 ? BigInt(getI32(l, b, 0, f)) : getI64(l, b, 0, f)
+    const was = totals[at + SUM], sum: i64 = BigInt.asIntN(64, was + v)
+    if ((v > 0n && sum < was) || (v < 0n && sum > was)) x.tooMuch = true
+    totals[at + SUM] = sum
+    if (totals[at + NUMBER] === 0n || v < totals[at + LOWEST]) totals[at + LOWEST] = v
+    if (totals[at + NUMBER] === 0n || v > totals[at + HIGHEST]) totals[at + HIGHEST] = v
+    totals[at + NUMBER] = totals[at + NUMBER] + 1n
+  }
+}
+function hashOf(k: Uint8Array, from: u32, to: u32): u32 {
+  let h: u32 = 2166136261
+  for (let i = from; i < to; i++) h = Math.imul(h ^ k[i], 16777619) >>> 0
+  return (h ^ h >>> 15) >>> 0
+}
+/** The group with the key in `x.key`, a new one if there is none. */
+function groupOf(x: Found, id: i64, n: u32): u32 {
+  if (x.slots === null) {
+    x.slots = alloc(u32, 256)
+    x.rows = alloc(i64, 64)
+    x.totals = alloc(i64, 64 * SLOTS * (x.wantedCount + 1))
+  }
+  const key = x.key!
+  let mask: u32 = x.slots!.length - 1, at: u32 = hashOf(key, 0, n) & mask
+  while (x.slots![at] !== 0) {
+    const g: u32 = x.slots![at] - 1, from = x.from![g]
+    if (x.from![g + 1] - from === n) {
+      let i: u32 = 0
+      while (i < n && x.keys![from + i] === key[i]) i++
+      if (i === n) return g
+    }
+    at = (at + 1) & mask
+  }
+  if (!makeRoom(x, n)) { x.tooMuch = true; return 0 }
+  add(x, id, n)
+  x.slots![at] = x.count
+  if (x.count === x.rows!.length) {
+    const rows = x.rows!, totals = x.totals!, manyRows = alloc(i64, 2 * rows.length), manyTotals = alloc(i64, 2 * totals.length)
+    manyRows.set(rows)
+    manyTotals.set(totals)
+    free(rows)
+    free(totals)
+    x.rows = manyRows
+    x.totals = manyTotals
+  }
+  if (2 * x.count > x.slots!.length) {
+    const slots = alloc(u32, 2 * x.slots!.length)
+    mask = slots.length - 1
+    for (let g: u32 = 0; g < x.count; g++) {
+      let to: u32 = hashOf(x.keys!, x.from![g], x.from![g + 1]) & mask
+      while (slots[to] !== 0) to = (to + 1) & mask
+      slots[to] = g + 1
+    }
+    free(x.slots!)
+    x.slots = slots
+  }
+  return x.count - 1
+}
+export function totalOf(x: Found, g: u32, total: u32, what: u32): i64 { return x.totals![SLOTS * (g * x.wantedCount + total) + what] }
