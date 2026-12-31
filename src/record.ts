@@ -7,13 +7,14 @@ import { TREES } from "./page.ts"
 export const BLOCK = 4096
 export const RECORD_HEADER = 48
 export const CHANGE_HEADER = 12
-export const MAX_TRANSACTION = 1 << 19 // bytes of payload
+export const MAX_TRANSACTION = 1 << 19 // bytes of payload; a larger transaction does not go into the log, see `end` in store.ts
 export const PUT = 1
 export const DELETE = 2
 export const FIRST_OF_GROUP = 1
 export const MAX_KEY = 1024
 export const MAX_INLINE = 4096 // the longest value in a cell
-export const MAX_VALUE = 1 << 18
+export const MAX_VALUE = 1 << 24
+export const MAX_LOGGED = 1 << 18 // a transaction with a longer value does not go into the log either
 const VERSION = 1
 const TRANSACTION = 1
 const MAGIC = 0x0000474f4c474e45n // ENGLOG
@@ -86,7 +87,7 @@ export function claimedLength(b: Uint8Array, at: u32): u32 {
 export function changeEnd(b: Uint8Array, at: u32, limit: u32): u32 {
   if (at + CHANGE_HEADER > limit) return 0
   const op = b[at + 4], kn = r16(b, at + 6), vn = r32(b, at + 8)
-  if (r32(b, at) >= TREES || kn === 0 || kn > MAX_KEY || vn > MAX_VALUE || (op !== PUT && (op !== DELETE || vn !== 0))) return 0
+  if (r32(b, at) >= TREES || kn === 0 || kn > MAX_KEY || vn > MAX_LOGGED || (op !== PUT && (op !== DELETE || vn !== 0))) return 0
   const end: u32 = at + CHANGE_HEADER + kn + vn
   return end <= limit ? end : 0
 }

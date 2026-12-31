@@ -180,12 +180,12 @@ function split(e: Engine, g: u32, at: u32, k: Uint8Array, kn: u32, v: Uint8Array
   return sn
 }
 
-/** Keeps for undo.ts what a key had: the cell at `c`, or nothing when that is 0. */
 /** Whether the leaf that `descend` has found is the last one. */
 function isLast(e: Engine, t: u32): boolean {
   for (let depth: u32 = 0; depth + 1 < e.heights![t]; depth++) if (e.slot![depth] + 1 !== r16(e.mem!, fixed(e, e.path![depth]) + 18)) return false
   return true
 }
+/** Keeps for undo.ts what a key had: the cell at `c`, or nothing when that is 0. */
 function saveOld(e: Engine, t: u32, k: Uint8Array, kn: u32, c: u32): void {
   const m = e.mem!, b = e.undo!, from = e.undoEnd, vn: u32 = c === 0 ? 0 : r16(m, c + 2), size = vn & SIZE, at: u32 = from + kn + size
   b.set(k.subarray(0, kn), from)

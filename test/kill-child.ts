@@ -24,7 +24,7 @@ if (confirmed !== "new") { // first for reading only: what the kill left must be
 const made = create(folder, 16 * 4096) // a small log, so that checkpoints are frequent
 if (made !== 0 && (made !== 7 || confirmed === "new")) process.exit(20 + made)
 if (none && made !== 0) process.exit(47)
-const e = openStore(folder, 100)
+const e = openStore(folder, 160)
 if (storeStatus(e) !== 0) process.exit(30 + storeStatus(e))
 if (there >= 0n && lastSeq(e) !== there) process.exit(46)
 const two = openStore(folder, 56)

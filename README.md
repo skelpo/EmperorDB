@@ -99,11 +99,11 @@ Queries walk an index: some first fields with given values, then the rows in its
 ## Safety and limits
 
 - `commit` waits for the disk itself (`F_FULLFSYNC` on macOS, `fdatasync` on Linux). Many changes for one commit are much faster than a commit for each.
-- Changes between `begin` and `end` (`transaction` in JavaScript) are one: after a crash all of them are there or none. One such group can have 512 KB of changes. A commit can cover any number of groups.
+- Changes between `begin` and `end` (`transaction` in JavaScript) are one: after a crash all of them are there or none. One such group can change about half of the memory that the database may use (32 MB, unless you give it more). With more than 512 KB of changes it is saved at its end already, without waiting for `commit`. A commit can cover any number of groups.
 - One process can have a database open for changes; a second gets `IN_USE`. Many can read one that nobody changes (`EMPEROR_ONLY_READ`).
 - One thread at a time may use a database. With several threads, put a lock around it.
 - `commit` blocks the thread for some milliseconds. A server that saves for many users at once can share commits: the [EmperorDB server](docs/server.md) does.
-- Keys up to 1,024 bytes, values and texts up to 256 KB, 1,000 trees in one database: a bucket is one, and so is a table and each of its indexes.
+- Keys up to 1,024 bytes, values and texts up to 16 MB, 1,000 trees in one database: a bucket is one, and so is a table and each of its indexes.
 - Every page has a checksum. Damage is reported as `DAMAGED`, never given out as data or as "not found", and no new database is ever made over a damaged one. Files are not encrypted.
 - `emperor_backup` copies a database that is open, and checks every page. If several programs copy into one folder at once, one gets it and the others `IN_USE` or `EXISTS`. Do not copy the files of an open one yourself.
 - It does not have: SQL, joins, replication, full-text search.

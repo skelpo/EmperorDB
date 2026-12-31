@@ -73,6 +73,7 @@ let posts = await db.table("posts", ABOUT)
   same([await things.getText("\u00e4"), await things.get("none"), (await things.get("big")).length, await things.delete("big"), await things.delete("big")], ["\u20ac", null, 262144, true, false], "a bucket")
   await Promise.all(Array.from({ length: 200 }, (_, i) => things.put("k" + String(i).padStart(3, "0"), "v" + i)))
   const keys = []; for await (const [k, v] of things.entries("k100")) keys.push(new TextDecoder().decode(k) + new TextDecoder().decode(v)); same([keys.length, keys[0], keys[99]], [101, "k100v100", "k199v199"], "entries"); await fails(() => things.put("", "x"), 2, "no key")
+  const huge = new Uint8Array(12 << 20).map((_, i) => i * 7 >>> 3); await things.put("huge", huge); same(Buffer.compare(Buffer.from(await things.get("huge")), Buffer.from(huge)), 0, "a value of 12 MB"); same(await things.delete("huge"), true, "and gone")
   // Answers of many megabytes, more than anybody wants at a time: 300 values of 256 KB.
   await things.put("big", big); same((await Promise.all(Array.from({ length: 300 }, () => things.get("big")))).every(b => b.length === big.length && b[5] === 7), true, "75 MB of answers")
 }

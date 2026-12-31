@@ -82,7 +82,7 @@ settings.delete("theme")  // true when it was there
 for (const [key, value] of settings.entries("user:")) { /* keys from "user:" on, in order, as bytes */ }
 ```
 
-Keys are in the order of their bytes. A key can have 1 to 1,024 bytes, a value up to 256 KB.
+Keys are in the order of their bytes. A key can have 1 to 1,024 bytes, a value up to 16 MB.
 
 ## Tables
 
@@ -110,8 +110,8 @@ The kinds of fields:
 | `bool` | true or false | `boolean` |
 | `i32` | whole number, 32 bits | `number` |
 | `i64` | whole number, 64 bits | `bigint` |
-| `text` | text in UTF-8, up to 256 KB | `string` |
-| `bytes` | any bytes, up to 256 KB | `Uint8Array` |
+| `text` | text in UTF-8, up to 16 MB | `string` |
+| `bytes` | any bytes, up to 16 MB | `Uint8Array` |
 
 An `i64` can also be given as a `number`, but only up to 2^53 (`Number.MAX_SAFE_INTEGER`). JavaScript rounds larger ones, and then they could mean another row. So these are an error: use a `bigint` like `9007199254740993n`. The same goes for ids.
 
@@ -184,7 +184,7 @@ db.transaction(() => {
 db.commit()
 ```
 
-After a crash either both changes are there or none. If your function throws an error, all its changes are taken back. It must not be `async`: such a function is refused before it starts. If it returns a promise in another way, it is taken back too, and the database takes no changes until that promise has ended. One transaction can have up to 512 KB of changes; a commit can cover any number of transactions.
+After a crash either both changes are there or none. If your function throws an error, all its changes are taken back. It must not be `async`: such a function is refused before it starts. If it returns a promise in another way, it is taken back too, and the database takes no changes until that promise has ended. One transaction can change about half of the memory that the database may use: 32 MB, or more with a larger `memory` in `open`. If it has more than 512 KB of changes or a value over 256 KB, it is saved at its end already, without waiting for `commit`. A commit can cover any number of transactions.
 
 ## Backup
 
@@ -219,7 +219,7 @@ After 3, 4 or 6 the database takes no further calls. Close it and open it again:
 - One program at a time can have a database open for changes.
 - One thread at a time may use it. With several threads, put a lock around it.
 - `commit` blocks the thread until the disk is done.
-- Keys up to 1,024 bytes, texts and values up to 256 KB.
+- Keys up to 1,024 bytes, texts and values up to 16 MB.
 - Up to 1,000 trees in one database. A bucket is one, and so is a table and each of its indexes.
 - Files are not encrypted.
 - No SQL, no joins, no replication, no full-text search.

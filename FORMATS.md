@@ -50,7 +50,7 @@ A record:
 | 40-47 | reserved, 0 |
 | 48- | payload: the changes of the transaction, one after the other |
 
-A change: tree (4), less than 1,000, operation 1 put or 2 delete (1), 0 (1), key length (2), value length (4), key, value. A transaction has one record and one sequence number, so its checksum decides over all of its changes.
+A change: tree (4), less than 1,000, operation 1 put or 2 delete (1), 0 (1), key length (2), value length (4), key, value. A transaction has one record and one sequence number, so its checksum decides over all of its changes. One that is larger than a record, or has a value of more than 262,144 bytes, is not in the log at all: a checkpoint begins and ends with it, so its number is the last one of the checkpoint, and the log goes on after it.
 
 Records of a group follow each other without gaps. A group starts at a block and is padded with zeros to the end of its last block.
 

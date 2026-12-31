@@ -1,5 +1,12 @@
 # Changes
 
+## Not released yet
+
+The files are the same, but 0.2 cannot check a database that has values over 256 KB.
+
+- **Large transactions.** One transaction can change about half of the memory of the database. Until now 512 KB of changes were the most.
+- **Large values.** Values and texts can have up to 16 MB, until now 256 KB.
+
 ## 0.2.0
 
 The files are the same: a database of 0.1 opens as it is.

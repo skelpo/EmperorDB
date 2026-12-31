@@ -70,8 +70,11 @@ same([t.first("name", ["gone"]), db.transaction(() => t.insert({ name: "stays" }
 fails(() => db.transaction(async () => { t.insert({ name: "early" }) }), /must not be async/, "a function that waits")
 same(t.first("name", ["early"]), null, "nothing of that either")
 fails(() => db.transaction(() => db.transaction(() => {})), 2, "one in another")
-fails(() => db.transaction(() => { for (let i = 0; i < 9; i++) b.put("k" + i, big.slice(0, 100000)) }), 8, "a transaction too large")
+fails(() => db.transaction(() => { for (let i = 0; i < 900; i++) b.put("k" + i, big.slice(0, 100000)) }), 8, "a transaction too large for the memory")
 same([b.get("k0"), t.first("name", ["stays"]).name], [null, "stays"], "nothing of it")
+db.transaction(() => { for (let i = 0; i < 100; i++) b.put("k" + i, big.slice(0, 100000 + i)) })
+same([b.get("k0").length, b.get("k99").length], [100000, 100099], "10 MB in one"); b.put("huge", "y".repeat(5000000)); same(b.getText("huge").length, 5000000, "a value of 5 MB")
+fails(() => b.put("huge", new Uint8Array(16777217)), 8, "one of more than 16 MB"); for (let i = 0; i < 100; i++) b.delete("k" + i); b.delete("huge")
 
 // Another description, a mistake in one, a backup, closing
 fails(() => db.table("all", TEXT), 9, "the same table twice")

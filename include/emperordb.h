@@ -53,8 +53,8 @@ int32_t emperor_close(emperor_db *db);
 
 /* All changes between begin and end are one: a crash leaves all of them or none. Without a begin each is one of its own.
  * If a change fails with something else than NOT_FOUND, EXISTS or BAD_ARGUMENT, `end` takes all back and returns why.
- * One such group can have up to 512 KB of changes, with each entry of an index as one; more is TOO_LARGE. There is no such
- * limit for what one commit covers: end the group and begin the next. */
+ * One such group can change up to about half of the memory of `emperor_open`; more is TOO_LARGE. If it has more than 512 KB
+ * of changes or a value over 256 KB, `end` waits for the disk, as `commit` does. A commit can cover any number of groups. */
 int32_t emperor_begin(emperor_db *db);
 int32_t emperor_end(emperor_db *db);
 int32_t emperor_undo(emperor_db *db); /* instead of end: takes all back */

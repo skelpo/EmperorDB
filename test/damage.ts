@@ -44,7 +44,7 @@ const LOG = 2
   const e = start(3, 1)
   check(put(e, 0, keyOf(1), 0, value, 1, 0n) === BAD_ARGUMENT, "an empty key")
   check(put(e, 0, new Uint8Array(1025), 1025, value, 1, 0n) === BAD_ARGUMENT, "a key of 1025 bytes")
-  check(put(e, 0, keyOf(1), 3, new Uint8Array(262145), 262145, 0n) === BAD_ARGUMENT, "a value of 262145 bytes")
+  check(put(e, 0, keyOf(1), 3, new Uint8Array(16777217), 16777217, 0n) === BAD_ARGUMENT, "a value of 16777217 bytes")
   check(put(e, 0, new Uint8Array(1024), 1024, value, 4096, 0n) === OK, "the largest row")
   check(del(e, 0, keyOf(9), 3, 0n) === NOT_FOUND && Number(lastSeq(e)) === 4, "a delete of nothing is no change")
   check(find(e, 0, keyOf(2), 3) !== 0 && find(e, 0, keyOf(3), 3) === 0, "find")

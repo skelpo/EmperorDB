@@ -4,7 +4,6 @@ import { alloc, free, u32, type i32, type i64, u64, u8 } from "@perryts/native"
 import { SyncJob } from "./disk.ts"
 import { journalHeaderSize } from "./journal.ts"
 import { LONG_CELL, PAGE, TREES } from "./page.ts"
-import { MAX_TRANSACTION } from "./record.ts"
 
 export const OK = 0
 export const NOT_FOUND = 1
@@ -27,7 +26,7 @@ export const GROUP = 1 << 20 // bytes of a group that the engine writes by itsel
 export const GROUP_ROOM = 4 << 20 // most bytes of a group, when others write and sync it: then more changes come during one sync
 
 export const MAX_DEPTH = 16
-const MOST_OLD = MAX_TRANSACTION / 8 // more changes than a transaction can have: each takes CHANGE_HEADER bytes and a key
+export const FIRST_OLD = 1024
 export const NO_PAGE = 0 // page 0 is the meta page, so no list or tree refers to it
 
 /** The copy that is being made, see backup.ts */
@@ -63,6 +62,7 @@ export class Engine {
   taken: u32 = 1 // frames in use, frame 0 included
   hand: u32 = 1
   dirtyCount: u32 = 0
+  dropped: u32 = 0 // pages that became free since the transaction began: taking it back may need as many new ones
   mostDirty: u32 = 0 // with more, a transaction could have too little room: a checkpoint must end first
   manyDirty: u32 = 0 // time to begin one, so that it can go on in steps
   operation: u32 = 1
@@ -82,7 +82,7 @@ export class Engine {
   lower: Uint8Array | null = null // the one before it
   child: Uint8Array | null = null // 4 bytes: the page number beside that key
   longOne: Uint8Array | null = null // what the cell of a long value gets
-  old: Uint32Array | null = null // first and last page and two pieces of each long value that this record replaced or removed
+  old: Uint32Array | null = null // grows with the transaction; first and last page and two pieces of each long value that this record replaced or removed
   oldCount: u32 = 0
   oldPages: u32 = 0 // at most so many pages change when they are freed
 
@@ -99,8 +99,9 @@ export class Engine {
   refused: i32 = OK // why a change of this transaction was refused; then all of it is
   time: u64 = 0n
   changeEnd: u32 = 0 // where its next change goes in `group`
+  unlogged: boolean = false // it is too large for a record, so `end` brings `pages` to its state instead
   saving: boolean = false // changes of the tree keep what was there before
-  undo: Uint8Array | null = null
+  undo: Uint8Array | null = null // grows with the transaction
   undoEnd: u32 = 0
   list: Uint8Array | null = null // the header of the journal
   generation: u64 = 0n
@@ -163,7 +164,7 @@ export function newEngine(frames: u32): Engine {
   e.lower = alloc(u8, 1024)
   e.child = alloc(u8, 4)
   e.longOne = alloc(u8, LONG_CELL + 8)
-  e.old = alloc(u32, 4 * MOST_OLD)
+  e.old = alloc(u32, 4 * FIRST_OLD)
   e.withRoom = alloc(u32, 3)
   e.group = alloc(u8, GROUP_ROOM)
   e.undo = alloc(u8, GROUP)

@@ -3,7 +3,7 @@
 // or two pieces of an eighth, a quarter or half of a page, which it shares with the rests of other values; if that would take
 // seven eighths, into a page of its own too. The cell has length (4), first page (4), last page (4), and for each piece its
 // page * 8 + its slot (4), the larger piece first. FORMATS.md has the layout.
-import { type i32, type u32 } from "@perryts/native"
+import { alloc, free, type i32, u32 } from "@perryts/native"
 import { r16, r32, w32 } from "./bytes.ts"
 import { Engine, NO_PAGE, OK } from "./engine.ts"
 import { LONG, LONG_CELL, PAGE, PAGE_HEADER, SHARED, VALUE } from "./page.ts"
@@ -170,6 +170,12 @@ export function writeLong(e: Engine, v: Uint8Array, vn: u32): boolean {
 export function leaveOld(e: Engine, c: u32): void {
   const m = e.mem!, vn = r16(m, c + 2)
   if (vn < LONG) return
+  if (4 * e.oldCount === e.old!.length) {
+    const small = e.old!, large = alloc(u32, 2 * small.length)
+    large.set(small)
+    free(small)
+    e.old = large
+  }
   const v: u32 = c + 4 + r16(m, c), old = e.old!, n: u32 = 4 * e.oldCount
   old[n] = r32(m, v + 4)
   old[n + 1] = r32(m, v + 8)

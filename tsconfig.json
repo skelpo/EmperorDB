@@ -24,7 +24,7 @@
   "exclude": [
     "server/answer.test.ts", "test/crash.ts", "test/backup.ts", "test/alter.ts", "test/lib.ts",
     "test/damage.ts",
-    "test/transactions.ts",
+    "test/transactions.ts", "test/large.ts",
     "test/tables.ts",
     "test/shared.ts",
     "test/errors.ts", "test/catalog.ts", "test/steps.ts", "test/long-sim.ts",

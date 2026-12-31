@@ -107,6 +107,7 @@ export function newPage(e: Engine, type: u32): u32 {
 
 export function dropPage(e: Engine, g: u32): void {
   const mem = e.mem!, number = r32(mem, g + 4)
+  e.dropped++
   touch(e, g)
   initPage(mem, g, number, FREE)
   w64(mem, g + 8, e.seq)

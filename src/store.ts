@@ -13,9 +13,9 @@ import { beginMaking, endMaking, JOURNAL, LOG_0, LOG_1, openFile, openOld, PAGES
 import { freeOld, pagesOf } from "./long.ts"
 import { metaIsWhole, PAGE, pageIsWhole, sealPage, TREE_LIST, TREES, WITH_ROOM, writeMeta } from "./page.ts"
 import { growTable } from "./pool.ts"
-import { addChange, BLOCK, CHANGE_HEADER, changeEnd, claimedLength, DELETE, finishRecord, FIRST_OF_GROUP, logHeaderIsWhole, MAX_INLINE, MAX_KEY, MAX_TRANSACTION, MAX_VALUE, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "./record.ts"
+import { addChange, BLOCK, CHANGE_HEADER, changeEnd, claimedLength, DELETE, finishRecord, FIRST_OF_GROUP, logHeaderIsWhole, MAX_INLINE, MAX_KEY, MAX_LOGGED, MAX_TRANSACTION, MAX_VALUE, padGroup, PUT, RECORD_HEADER, recordEnd, writeLogHeader, writeRecord } from "./record.ts"
 import { insert, remove } from "./tree.ts"
-import { takeBack, undoHasRoom } from "./undo.ts"
+import { shrinkUndo, takeBack, undoHasRoom } from "./undo.ts"
 
 const MOST_PAGES = 1 << 22 // of a journal; a larger count is no count
 
@@ -136,7 +136,8 @@ function badChange(e: Engine): i32 {
 /** Whether a change with a value of `vn` bytes may need more pages than are left for it. */
 function memoryIsShort(e: Engine, vn: u32): boolean {
   const pages: u32 = vn <= MAX_INLINE ? 0 : pagesOf(vn)
-  return e.dirtyCount + e.oldPages + pages + FRAMES_OF_ONE >= e.frames
+  const changed: u32 = e.dirtyCount + e.oldPages // freeing old values can change the same pages again and again
+  return (changed < e.pages ? changed : e.pages) + (e.inside ? e.dropped : 0) + pages + FRAMES_OF_ONE >= e.frames
 }
 
 function memoryIsFull(e: Engine): boolean { return e.dirtyCount >= e.mostDirty }
@@ -165,6 +166,7 @@ function record(e: Engine, t: u32, op: u32, time: u64, k: Uint8Array, kn: u32, v
 /**
  * Starts a transaction: the changes up to `end` are all there after a crash, or none.
  * `find` and cursors see them at once. `time` goes into the log for all of them.
+ * Half of the pages in memory can change in it. When its changes are too many for a record of the log, `end` makes a checkpoint.
  */
 export function begin(e: Engine, time: u64): i32 {
   if (e.status !== OK) return e.status
@@ -177,14 +179,23 @@ export function begin(e: Engine, time: u64): i32 {
   e.time = time
   e.changeEnd = e.groupEnd + RECORD_HEADER
   e.undoEnd = 0
+  e.unlogged = false
+  e.dropped = 0
   return OK
+}
+
+/** Whether the pages for one more change are there. The end of an open checkpoint can set some free. */
+function changeHasRoom(e: Engine, kn: u32, vn: u32): boolean {
+  if (memoryIsShort(e, vn) && e.phase !== 0) finishCheckpoint(e)
+  return !memoryIsShort(e, vn) && undoHasRoom(e, kn)
 }
 
 function changeInside(e: Engine, t: u32, op: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32): i32 {
   if (e.status !== OK) return e.status
   if (e.refused !== OK) return e.refused
   const from = e.changeEnd, first: u32 = e.groupEnd + RECORD_HEADER
-  if (from + CHANGE_HEADER + kn + vn > first + MAX_TRANSACTION || !undoHasRoom(e, kn) || memoryIsShort(e, vn)) {
+  if (!changeHasRoom(e, kn, vn)) {
+    if (e.status !== OK) return e.status
     e.refused = TOO_LARGE
     return TOO_LARGE
   }
@@ -195,7 +206,9 @@ function changeInside(e: Engine, t: u32, op: u32, k: Uint8Array, kn: u32, v: Uin
     return NOT_FOUND
   }
   if (status !== OK) return fail(e, status)
-  e.changeEnd = addChange(e.group!, from, t, op, k, kn, v, vn)
+  if (vn > MAX_LOGGED || from + CHANGE_HEADER + kn + vn > first + MAX_TRANSACTION) e.unlogged = true
+  if (!e.unlogged) e.changeEnd = addChange(e.group!, from, t, op, k, kn, v, vn)
+  else if (from === first) e.changeEnd = from + 1 // so that it is seen to have a change
   return OK
 }
 
@@ -215,6 +228,9 @@ export function end(e: Engine): i32 {
   if (e.changeEnd === e.groupEnd + RECORD_HEADER) return OK // no change
   const status = freeOld(e)
   if (status !== OK) return fail(e, status)
+  shrinkUndo(e)
+  // The checkpoint has all of it or nothing. The log has nothing of it, and goes on after it.
+  if (e.unlogged) return checkpoint(e)
   finishRecord(e.group!, e.groupEnd, e.changeEnd, e.seed, e.groupEnd === 0 ? FIRST_OF_GROUP : 0, e.seq, e.time)
   e.groupEnd = e.changeEnd
   return OK
@@ -229,6 +245,7 @@ export function undo(e: Engine): i32 {
   if (e.changeEnd === e.groupEnd + RECORD_HEADER) return OK // no change
   e.seq--
   const status = takeBack(e)
+  shrinkUndo(e)
   return status === OK ? OK : fail(e, status === NOT_FOUND ? DAMAGED : status)
 }
 
@@ -236,8 +253,15 @@ export function undo(e: Engine): i32 {
 export function put(e: Engine, t: u32, k: Uint8Array, kn: u32, v: Uint8Array, vn: u32, time: u64): i32 {
   if (t >= TREES || kn === 0 || kn > MAX_KEY || vn > MAX_VALUE) return badChange(e)
   if (e.inside) return changeInside(e, t, PUT, k, kn, v, vn)
-  let status = prepare(e, RECORD_HEADER + CHANGE_HEADER + kn + vn, vn)
+  const large = vn > MAX_LOGGED
+  let status = prepare(e, RECORD_HEADER + (large ? MAX_TRANSACTION : CHANGE_HEADER + kn + vn), vn)
   if (status !== OK) return status
+  if (large) {
+    status = begin(e, time)
+    if (status !== OK) return status
+    changeInside(e, t, PUT, k, kn, v, vn)
+    return end(e)
+  }
   e.seq++
   status = insert(e, t, k, kn, v, vn)
   if (status === OK) status = freeOld(e)

@@ -11,7 +11,7 @@ import { find } from "../src/tree.ts"
 declare function write(fd: i32, b: Uint8Array, n: i64): i64
 
 const KEYS = 500 // number i is in tree i % 3
-const LONGEST = 44100 // bytes of a value
+const LONGEST = 330000 // bytes of a value
 
 function mix(seed: u32, n: u32): u32 {
   let x = (Math.imul(n, 0x9e3779b1) ^ seed) >>> 0
@@ -27,7 +27,8 @@ function keyOf(i: u32, k: Uint8Array): u32 {
   return n
 }
 function valueOf(r: u32, n: u32, v: Uint8Array): u32 {
-  const size: u32 = (r >>> 5 & 63) === 0 ? 4097 + (r >>> 12) % 40000 : (r >>> 12) % 400 // some are long
+  // Some are long. The first one of a transaction can be so long that the log does not take it, and the pages have to.
+  const size: u32 = (r >>> 5 & 63) === 0 ? 4097 + (r >>> 12) % 40000 : (n & 3) === 0 && (r >>> 5 & 63) === 1 ? 262145 + (r >>> 12) % 60000 : (r >>> 12) % 400
   for (let i: u32 = 0; i < size; i++) v[i] = (n + i) & 255
   return size
 }

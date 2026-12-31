@@ -150,7 +150,7 @@ function digest(e: Engine): number {
   check(set(e, 2, 1, 1) === OK && commit(e) === OK, "the engine is fine")
   closeStore(e)
 }
-for (const [what, frames, size, grow] of [["bytes", 1000, 4096, true], ["memory", 60, 2000, true], ["old values", 1000, 4096, false]] as const) { // too much for one
+for (const [what, frames, size, grow] of [["much memory", 1000, 4096, true], ["memory", 60, 2000, true], ["old values", 200, 4096, false]] as const) { // too much for one
   const e = start(frames, 2048 * BLOCK)
   for (let i = 0; i < 1000; i++) set(e, i, size, 1)
   commit(e)
@@ -233,7 +233,7 @@ for (const blocks of [1, 100, 126, 127, 128, 129, 130, 200, 254, 255, 256, 257])
   const sizes = [4096, 4097, 6132, 6133, 8177, 10221, 12264, 12265, 16352, 16353, 18397, 32704, 32705, 100000, 262144]
   const e = start(400, 1024 * BLOCK)
   sizes.forEach((n, i) => check(set(e, i, n, i + 1) === OK, "a value of " + n))
-  check(set(e, 99, 262145, 1) === BAD_ARGUMENT, "one that is too long")
+  check(put(e, 0, keyOf(99), 3, value, 16777217, 0n) === BAD_ARGUMENT, "one that is too long")
   const right = (f: Engine): boolean => sizes.every((n, i) => get(f, i) === n * 256 + i + 1) && treeProblem(f) === 0
   check(right(e) && commit(e) === OK, "they are there")
   simCrash()

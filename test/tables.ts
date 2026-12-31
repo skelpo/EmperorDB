@@ -22,7 +22,7 @@ function random(n: number): number { rng ^= rng << 13; rng ^= rng >>> 17; rng ^=
 const KINDS = new Uint8Array([I64, TEXT, TEXT, I32, BOOL, I64, TEXT, TEXT, TEXT, TEXT]), OPTIONAL = new Uint8Array([0, 0, 0, 0, 0, 1, 0, 1, 1, 1])
 const ROWS = 3, TEXTS = 4, BY_SLUG = 5, BY_LIVE = 6, BY_TAG = 7, TREES = [ROWS, TEXTS, BY_SLUG, BY_LIVE, BY_TAG]
 type Row = { id: bigint; kind: Uint8Array; slug: Uint8Array; locale: number; live: boolean; at: bigint | null; title: Uint8Array; body: Uint8Array | null; note: Uint8Array | null; tag: Uint8Array | null; seq?: number }
-const layout = newLayout(1, KINDS), b = new Uint8Array(1_100_000), w = newWriter(layout, b), got = new Uint8Array(4096), text = new Uint8Array(262144), key = new Uint8Array(2048)
+const layout = newLayout(1, KINDS), b = new Uint8Array(17_000_000), w = newWriter(layout, b), got = new Uint8Array(4096), text = new Uint8Array(262144), key = new Uint8Array(2048)
 function newPages(): Table {
   const t = newTable(1, KINDS, OPTIONAL, ROWS, TEXTS)
   addIndex(t, BY_SLUG, true, new Uint8Array([1, 2, 3]), new Uint8Array([0, 0, 0]))
@@ -127,7 +127,7 @@ const mapOf = (...rows: Row[]): Map<bigint, Row> => new Map(rows.map(r => [r.id,
     write(two); putNull(w, 6)
     check(updateRow(e, t, b, 0n) === BAD_ARGUMENT, "a null where none may be")
     check(insert(e, t, page(3, "x".repeat(1010))) === TOO_LARGE, "a key that is too long")
-    check(insert(e, t, page(3, "a", { body: new Uint8Array(262145) })) === TOO_LARGE, "a text that is too long")
+    check(insert(e, t, page(3, "a", { body: new Uint8Array(16777217) })) === TOO_LARGE, "a text that is too long")
     write(page(3, "a", { body: big }), [7])
     check(insertRow(e, t, b, 0n) === BAD_ARGUMENT, "an insert keeps nothing")
     check(update(e, t, { ...one, body: big }, [7]) === BAD_ARGUMENT && update(e, t, { ...two, body: fill(5001, 2) }, [7]) === BAD_ARGUMENT, "nor is there anything to keep")
@@ -145,12 +145,11 @@ const mapOf = (...rows: Row[]): Map<bigint, Row> => new Map(rows.map(r => [r.id,
   const row = (title: number, body: number, note: number): Row => page(1, "s", { title: fill(title, 1), body: fill(body, 2), note: fill(note, 3) })
   const fixed = layoutSize() + 4 + 1 // page, s
   const steps: [Row, string][] = [[row(1000, 1000, 1000), ""], [row(1500, 1600, 1400), "7"], [row(3000, 3000, 2900), "67"], [row(100, 4096 - fixed - 100, 0), ""], [row(100, 4096 - fixed - 99, 0), "7"],
-    [row(0, 0, 200000), "8"], [row(10, 262144, 262144), ""], [row(5, 5, 5), ""]]
+    [row(0, 0, 200000), "8"], [row(10, 262144, 262144), "78"], [row(5, 5, 5), ""]]
   check(insert(e, t, steps[0][0]) === OK, "insert")
   let now = steps[0][0]
   for (const [r, want] of steps) {
     const status = update(e, t, r)
-    if (r.body!.length === 262144) { check(status === TOO_LARGE, "more than one transaction can take"); compare(e, t, mapOf(now)); continue }
     now = r
     check(status === OK && outside(r) === want, `outside is ${outside(r)}, not ${want}`)
     compare(e, t, mapOf(r))

@@ -8,6 +8,7 @@
 import { alloc, free, i32, type i64, u32, u8 } from "@perryts/native"
 
 const ROOM = 12 << 20 // bytes a file can have
+const LARGE_ROOM = 40 << 20 // and `pages`, `journal` and `pages-new` of the first folder
 const HEAP = 48 << 20 // bytes of writes that no sync has covered
 const SECTOR = 512
 const BLOCK = 4096
@@ -99,15 +100,15 @@ export function simNoFolders(): void {
 export function simReset(seed: u32): void {
   if (disk === null) {
     const d = new Disk()
-    d.f0 = newFile(ROOM)
-    d.f1 = newFile(ROOM)
+    d.f0 = newFile(LARGE_ROOM)
+    d.f1 = newFile(LARGE_ROOM)
     d.f2 = newFile(ROOM)
     d.f3 = newFile(ROOM)
     d.f4 = newFile(ROOM)
     d.f5 = newFile(ROOM)
     d.f6 = newFile(ROOM)
     d.f7 = newFile(ROOM)
-    d.f8 = newFile(ROOM)
+    d.f8 = newFile(LARGE_ROOM)
     d.f9 = newFile(ROOM)
     d.f10 = newFile(1)
     d.f11 = newFile(1)
@@ -374,7 +375,7 @@ export function diskWrite(fd: i32, b: Uint8Array, from: u32, n: u32, at: i64): b
     }
     d.left = fits ? d.left - more : 0
   }
-  if (start + n > ROOM || d.heapEnd + n > HEAP || d.writes === MOST_WRITES) return false
+  if (start + n > f.now!.length || d.heapEnd + n > HEAP || d.writes === MOST_WRITES) return false
   d.heap!.set(b.subarray(from, from + part), d.heapEnd)
   d.file![d.writes] = fd & 15
   d.at![d.writes] = start
