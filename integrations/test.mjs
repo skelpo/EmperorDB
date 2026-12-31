@@ -197,48 +197,40 @@ test("cache expires old entries and skips oversized results", async t => {
   assert.equal([...bucket.entries()].length, 0)
 })
 
-test("TCP queries use the live table, preserve ids, limit rows and handle concurrent readers", async t => {
-  const { listen } = await import("./servers/tcp.mjs")
+test("standalone queries and both mappings", { skip: !process.env.EMPEROR_SERVER }, async t => {
+  const { spawn } = await import("node:child_process")
+  const { connect } = await import("emperordb/client")
   const { emperorClient } = await import("./servers/clients.mjs")
-  using db = open(folder(t))
-  const posts = typeormTable(db, Post)
-  for (let i = 0; i < 12; i++) posts.insert({ slug: "p" + i, title: "title", author: 1 })
-  const id = 9007199254740993n
-  posts.insert({ id, slug: "other", title: "other", author: 2 })
-  const { server, stop } = listen(posts)
-  await once(server, "listening")
-  const client = emperorClient(server.address().port)
-  try {
-    assert.equal(await client.one("missing"), undefined)
-    assert.equal((await client.one("other")).id, String(id))
-    posts.update(id, { title: "changed" })
-    assert.equal((await client.one("other")).title, "changed")
-    const results = await Promise.all(Array.from({ length: 40 }, (_, i) => client.list(i % 2 + 1)))
-    for (const [i, list] of results.entries()) {
-      assert.equal(list.length, i % 2 ? 1 : 10)
-      assert.ok(list.every(row => row.author === i % 2 + 1))
-      const names = list.map(row => row.slug)
-      assert.deepEqual(names, names.toSorted())
-    }
-  } finally { await client.close(); stop() }
-})
-
-test("TCP server accepts fragmented requests and rejects invalid operations", async () => {
-  const { listen } = await import("./servers/tcp.mjs")
-  const { createConnection } = await import("node:net")
-  const { server, stop } = listen({ *where() { yield { id: 1n } } })
-  await once(server, "listening")
-  try {
-    const connect = () => createConnection(server.address().port, "127.0.0.1").setEncoding("utf8")
-    const socket = connect()
-    socket.write('{"index":"slug","equal":"abc",')
-    socket.write('"limit":1}\n')
-    assert.deepEqual(JSON.parse((await once(socket, "data"))[0]), [{ id: "1" }])
-    socket.end()
-    for (const request of ["invalid", '{"index":"slug","equal":"abc","limit":101}', '{"op":"delete"}']) {
-      const bad = connect()
-      bad.write(request + "\n")
-      await once(bad, "close")
-    }
-  } finally { stop() }
+  const dir = folder(t)
+  const server = spawn(process.env.EMPEROR_SERVER, [dir])
+  t.after(() => server.kill())
+  await once(server.stdout, "data", { signal: AbortSignal.timeout(10000) })
+  await using db = await connect(dir)
+  const remote = await import("emperordb-plugins/client")
+  const cache = remote.typeormCache(await db.bucket("cache"))()
+  const item = { identifier: "id", query: "select 1", time: Date.now(), duration: 60000, result: "1" }
+  await cache.storeInCache(item)
+  assert.deepEqual(await cache.getFromCache(item), item)
+  await cache.clear()
+  assert.equal(await cache.getFromCache(item), undefined)
+  const posts = await remote.typeormTable(db, Post)
+  await db.transaction(tx => {
+    for (let i = 0; i < 12; i++) tx.insert(posts, { slug: "p" + i, title: "title", author: 1 })
+    tx.insert(posts, { id: 9007199254740993n, slug: "other", title: "other", author: 2 })
+  })
+  const sql = new Sequelize({ dialect: "sqlite", storage: ":memory:", logging: false })
+  t.after(() => sql.close())
+  for (const model of [undefined, definePost(sql)]) {
+    const client = await emperorClient(dir, model)
+    try {
+      assert.equal((await client.one("other")).id, 9007199254740993n)
+      assert.equal((await client.list(1)).length, 10)
+      assert.equal(await client.one("missing"), null)
+      const table = client.store.tables().posts
+      assert.equal(await table.count({ where: { author: 1 } }), 12)
+      assert.deepEqual(await table.group("author"), [{author: 1, count: 12}, {author: 2, count: 1}])
+      assert.equal(await table.sum("views"), 0n)
+      assert.equal((await Promise.all(Array.from({ length: 20 }, () => client.one("p1")))).every(x => x.author === 1), true)
+    } finally { await client.close() }
+  }
 })

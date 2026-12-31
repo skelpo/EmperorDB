@@ -1,4 +1,8 @@
-# EmperorDB plugins for Node.js
+# EmperorDB framework integrations
+
+[Embedded and server measurements](RESULTS.md) cover the Node.js adapters below, [Statamic and Payload](CMS.md), [Axum, Gin and Blood](HTTP.md), [Django](django) and [WordPress](wordpress). The latter two keep SQLite for SQL execution. Each extension is available from source in this directory.
+
+## Node.js
 
 Use a TypeORM or Sequelize model to open a native EmperorDB table. In Express and Fastify, open the tables once and use them from any route. For an existing TypeORM app that keeps its SQL database, there is also a query cache provider.
 
@@ -12,7 +16,7 @@ This package ships separately from the engine. From this directory, build a loca
 
 In your app, install the archive and whichever ORM or framework you use. For example, for TypeORM and Express run
 
-    npm install emperordb /tmp/emperordb-plugins-0.1.0.tgz typeorm@0.3 express@5
+    npm install emperordb /tmp/emperordb-plugins-0.2.0.tgz typeorm@0.3 express@5
     node --experimental-ffi app.mjs
 
 Use Node.js 26.1 or later on a system supported by the EmperorDB npm package. The plugins do not install the ORMs or web frameworks. The examples below use ES modules.
@@ -81,6 +85,32 @@ Both adapters return a native `Table`. They reuse model definitions. They do not
 - Single and compound unique keys and ordinary indexes map to native indexes. Name them by their fields when querying, for example `posts.where("author, slug", [2])`. Sequelize also supports `{ name: "views", order: "DESC" }` in index fields.
 - Opening a table applies its description, including removing indexes omitted from the model. Keep one authoritative model per table. After adding indexes to a populated table, call `posts.tidy()` until it returns false and commit. Open each table just once per database handle.
 - Use `db.transaction(() => { ... })` for synchronous groups and `db.commit()` before confirming a durable write. A commit blocks the Node.js thread.
+
+## Standalone server
+
+Version 0.3 supports the same table queries from both deployments. Install the plugin archive as above. Import the client entry point to avoid loading the embedded library. Open each table once, then supply the handles to Express or Fastify.
+
+```js
+import { connect } from "emperordb/client"
+import { typeormTable, expressEmperor } from "emperordb-plugins/client"
+import express from "express"
+import { Post } from "./posts.mjs"
+
+const db = await connect(process.env.EMPEROR_URL)
+const posts = await typeormTable(db, Post)
+const app = express()
+app.use(expressEmperor({ db, tables: () => ({ posts }) }))
+app.get("/posts", async (req, res) => {
+  const rows = await req.emperor.tables.posts.find({
+    where: { author: 2, views: { ">=": 10 } },
+    order: "slug", fields: ["slug", "title"], limit: 10
+  })
+  res.json(rows)
+})
+app.listen(3000).once("close", () => db.close())
+```
+
+Supply a local directory or a private server address. The caller owns the client. A Sequelize model works with `await sequelizeTable(db, model)`. Pass the same options to `app.register(fastifyEmperor, options)` in Fastify. For a remote TypeORM cache pass `await db.bucket("queries")` to `typeormCache`. Keep the dedicated cache bucket separate from application data.
 
 ## Express
 
@@ -171,8 +201,8 @@ The two numbers are rounds and operations per round. Each run creates temporary 
 
 ### App server and database server
 
-Use the [server benchmark](https://github.com/skelpo/EmperorDB/tree/main/integrations/servers) to compare a Node.js app connected over TCP to MySQL, PostgreSQL and a read-only EmperorDB benchmark server. It times embedded EmperorDB separately as a reference. Run from the repository with MySQL and PostgreSQL installed.
+Use the [server benchmark](https://github.com/skelpo/EmperorDB/tree/main/integrations/servers) to compare a Node.js app connected over TCP to MySQL, PostgreSQL and the standalone EmperorDB server with a read-only TLS key. It times embedded EmperorDB separately as a reference. Run from the repository with MySQL and PostgreSQL installed.
 
-    npm run bench:servers -- 4 1000 1,10,100
+    EMPEROR_SERVER=/path/to/emperordb-server npm run bench:servers -- 4 1000 1,10
 
 Run `npm run bench:db` on a separate database host to get the corresponding port forwarding and app commands. These scripts use temporary database instances and synthetic data.

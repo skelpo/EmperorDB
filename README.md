@@ -47,7 +47,7 @@ Node.js needs version 26.1 or later and `--experimental-ffi`; Deno needs `--allo
 
 In a local test of 1,000 HTTP reads, switching the data access code from TypeORM on SQLite to native EmperorDB tables saved **90 ms in Express**. Switching from Sequelize on SQLite saved **192 ms in Fastify**. [Measurements, including prepared SQLite](BENCHMARKS.md#nodejs-plugins).
 
-[Compare a separate app and database server](BENCHMARKS.md#app-server-and-database-server) with MySQL, PostgreSQL and a small read-only benchmark server for EmperorDB over TCP. The runner also measures embedded EmperorDB. For real use there is the [EmperorDB server](docs/server.md).
+[Compare the standalone server and embedded library](integrations/RESULTS.md) with the same app workload, including MySQL and PostgreSQL controls. Source integrations include [Statamic and Payload](integrations/CMS.md), [Axum, Gin and Blood](integrations/HTTP.md), [Django](integrations/django) and [WordPress](integrations/wordpress). Django and WordPress use a SQLite storage adapter.
 
 ## Languages
 

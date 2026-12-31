@@ -26,3 +26,15 @@ app.get("/", (req, res) => res.send(req.emperor.tables.posts.get(1)?.title))
 const server = Fastify()
 server.register(fastifyEmperor, { folder: "data", tables: db => ({ posts: typeormTable<Post>(db, schema) }) })
 server.get("/", req => req.emperor.tables.posts.get(1)?.title)
+
+import { connect } from "emperordb/client"
+import * as remote from "emperordb-plugins/client"
+async function connected(url: string) {
+  const db = await connect(url)
+  const posts = await remote.typeormTable<Post>(db, schema)
+  const other = await remote.sequelizeTable<Post>(db, model)
+  express().use(remote.expressEmperor({ db, tables: () => ({ posts }) }))
+  Fastify().register(remote.fastifyEmperor, { db, tables: () => ({ other }) })
+  remote.typeormCache(await db.bucket("queries"))
+  return posts.find({ where: { title: { starts: "T" } }, fields: ["id"] })
+}

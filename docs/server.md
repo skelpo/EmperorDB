@@ -122,7 +122,7 @@ console.log(await authors.find({ with: { articles: posts.of("author") } }))
 - `how`, `by` and `of` run locally. `how` describes the planned index. While a new index is building, the client can retry the read with another plan.
 - `with` loads related rows in batches using their keys. The client includes any missing join fields in the projection and removes them before returning the result. Use `key` to join on a field such as a unique text identifier.
 - Each reply carries up to 65,536 results and stops after the row that reaches 8 MiB. The client repeats the query with an increased offset for further results. Related reads and additional replies may see concurrent changes. Use a deterministic order with a unique tie breaker for pagination.
-- Upgrade the server first. Existing clients can keep using the original operations. New queries need [operation 18](../server/PROTOCOL.md#find-18).
+- Upgrade the server first. Existing clients can keep using the original operations. New queries need [operation 18](https://github.com/skelpo/EmperorDB/blob/main/server/PROTOCOL.md#find-18).
 
 ## Transactions
 

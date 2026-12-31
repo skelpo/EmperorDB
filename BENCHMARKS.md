@@ -62,27 +62,22 @@ The same TypeORM repository query lists ten posts, cycling through 20 authors. T
 
 ## App server and database server
 
-The [server benchmark](https://github.com/skelpo/EmperorDB/tree/main/integrations/servers) puts the app and each database in separate processes. It keeps an embedded EmperorDB run alongside them to show the cost of the extra hop. The HTTP client also runs in its own process.
+The [server benchmark](https://github.com/skelpo/EmperorDB/tree/main/integrations/servers) uses the standalone EmperorDB 0.3.0 binary, MySQL and PostgreSQL in separate processes. For the embedded run the Node app opens its own copy of the same data. Each operation reads the same post by slug over HTTP. The server connection uses TLS for EmperorDB and plain TCP for SQL.
 
-The Node.js app sends one query per request over a pool of up to ten TCP connections. MySQL and PostgreSQL use prepared queries, TypeORM or Sequelize. The EmperorDB benchmark server accepts an index, a value and a row limit over TCP and returns rows as JSON. It supports the two reads used here. It has no writes, authentication or general query protocol. It is older than the [EmperorDB server](https://emperordb.dev/server/) and is not that server, whose own measurements against MySQL and PostgreSQL are on its page.
+Median milliseconds per 1,000 HTTP reads over four rounds on an Apple M1 Max, 31 December 2026. All processes ran on the same busy machine. The last column compares embedded to standalone EmperorDB. A separate network host would change the results.
 
-**Loopback sample on a busy machine.** Here are the median milliseconds for 1,000 HTTP reads with ten concurrent clients. This run used an Apple M1 Max on 31 December 2026, MySQL 9.6.0, PostgreSQL 16.13 and EmperorDB 0.1.0.
+| Workload | Clients | Standalone TLS | Embedded | MySQL | PostgreSQL | Embedded time saved |
+|---|---|---|---|---|---|---|
+| Express / TypeORM | 1 | 334.13 | 181.04 | 338.22 | 358.25 | +45.8% |
+| Express / TypeORM | 10 | 103.89 | 77.83 | 123.58 | 120.36 | +25.1% |
+| Fastify / Sequelize | 1 | 362.08 | 184.09 | 410.89 | 355.18 | +49.2% |
+| Fastify / Sequelize | 10 | 122.23 | 68.73 | 157.47 | 186.79 | +43.8% |
 
-| HTTP workload | MySQL | PostgreSQL | EmperorDB TCP | Embedded |
-|---|---|---|---|---|
-| Express / Prepared | 235.98 | 161.97 | 174.77 | 120.55 |
-| Express / TypeORM | 391.48 | 402.91 | 259.18 | 232.01 |
-| Fastify / Sequelize | 257.50 | 313.35 | 152.50 | 180.64 |
-
-The app and databases shared a machine running other jobs. Load varied enough for the same EmperorDB TCP lookup to take nearly three times as long in one run as another. Treat these numbers as a check of the setup. [All 27 measurements](https://github.com/skelpo/EmperorDB/blob/main/integrations/servers/results.md) include throughput and p99 latency. The percentages there compare the three server paths.
-
-Run from the repository with MySQL and PostgreSQL installed. The arguments select four rounds, 1,000 operations per round and 1, 10 and 100 concurrent clients.
+[Full Node.js measurements](https://github.com/skelpo/EmperorDB/blob/main/integrations/servers/results.md) include the prepared SQL controls and p99 latency. [Framework measurements](https://github.com/skelpo/EmperorDB/blob/main/integrations/RESULTS.md) cover Statamic, Payload, Axum, Gin, Blood, Django and WordPress, including writes.
 
     cd integrations
     npm ci
-    npm run bench:servers -- 4 1000 1,10,100
-
-For separate machines, run `npm run bench:db` on the database host. It prints the SSH forwarding command and the `bench:app` command for the app host. Include the tunnel and network latency when interpreting those timings.
+    EMPEROR_SERVER=/path/to/emperordb-server npm run bench:servers -- 4 1000 1,10
 
 ## The library against SQLite and LMDB
 

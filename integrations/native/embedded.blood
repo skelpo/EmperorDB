@@ -1,0 +1,53 @@
+namespace emperor
+
+@derive(Copy)
+pub enum Error { Protocol, Server(u8), TooLarge }
+
+// Every use of a handle is serialized by the Routes layer's mutex.
+shareable extern service Local {
+    fn open(dir: [u8], name: [u8]) -> u64 = "edb_open"
+    fn close(handle: u64) = "edb_close"
+    fn call(handle: u64, op: u8, key: [u8], data: [u8], mut out: [u8]) -> i32 = "edb_call"
+}
+
+pub linear struct Bucket {
+    handle: u64
+}
+
+pub fn Bucket.new(directory: str, name: str) -> Bucket needs { Local } {
+    Bucket { handle: Local.open(std.bytes.of_str(directory), std.bytes.of_str(name)) }
+}
+
+pub fn Bucket.close(move bucket: Bucket) needs { Local } {
+    let Bucket { handle } = move bucket
+    Local.close(handle)
+}
+
+priv fn call(mut bucket: Bucket, op: u8, key: str, value: [u8]) -> Option<Vec<u8>> needs { Local } fails { Error } {
+    if value.len() > 1048576 { fail Error.TooLarge }
+    let size: u64 = if op == 12 { 4096 } else { 0 }
+    let buf = std.bytes.Bytes.zeroed(size)
+    loop {
+        let n = Local.call(bucket.handle, op, std.bytes.of_str(key), value, mut buf.slice_mut(0, size))
+        if n == -1 { return .None }
+        if n < 0 || n > 1048576 { fail Error.Protocol }
+        if n.to_u64() <= size {
+            buf.truncate(n.to_u64())
+            return .Some(std.bytes.Bytes.into_vec(move buf))
+        }
+        size = n.to_u64()
+        buf.resize(size, 0)
+    }
+}
+
+pub fn Bucket.get(mut bucket: Bucket, key: str) -> Option<Vec<u8>> needs { Local } fails { Error } {
+    call(mut bucket, 12, key, [])?
+}
+
+pub fn Bucket.put(mut bucket: Bucket, key: str, value: [u8]) needs { Local } fails { Error } {
+    let _ = call(mut bucket, 10, key, value)?
+}
+
+pub fn Bucket.delete(mut bucket: Bucket, key: str) -> bool needs { Local } fails { Error } {
+    call(mut bucket, 11, key, [])?.is_some()
+}

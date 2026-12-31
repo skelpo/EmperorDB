@@ -1,0 +1,8 @@
+{
+  "name": "emperordb/statamic",
+  "description": "Statamic entry repository backed by native EmperorDB server tables",
+  "type": "library",
+  "license": "MIT",
+  "require": {"php": "^8.2", "php-64bit": "*", "statamic/cms": "^6.45"},
+  "autoload": {"psr-4": {"EmperorDB\\Statamic\\": "src/"}}
+}

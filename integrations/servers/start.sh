@@ -23,11 +23,11 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 ln -s "$mysql" "$DB/bin-mysql"
 ln -s "$postgres" "$DB/bin-postgres"
-# Ask the OS for two distinct available ports.
-read -r MYSQL_PORT PG_PORT < <(node --input-type=module -e '
+# Ask the OS for three distinct available ports.
+read -r MYSQL_PORT PG_PORT EMPEROR_PORT < <(node --input-type=module -e '
   import { createServer } from "node:net"
   import { once } from "node:events"
-  const servers = [createServer(), createServer()]
+  const servers = [createServer(), createServer(), createServer()]
   await Promise.all(servers.map(s => once(s.listen(0, "127.0.0.1"), "listening")))
   console.log(...servers.map(s => s.address().port))
   for (const s of servers) s.close()
@@ -37,19 +37,24 @@ for engine in mysql postgres; do
   ../app/servers.sh start "$engine"
   kill -0 "$(cat "$DB/$engine.pid")" || { tail "$DB/$engine.log"; exit 1; }
 done
-node --experimental-ffi servers/database.mjs &
+node --experimental-ffi servers/database.mjs
+binary=${EMPEROR_SERVER:-../out/lib/emperordb-server}
+umask 077
+"$binary" "$DB/emperor" add bench --read --host 127.0.0.1 --port "$EMPEROR_PORT" >"$DB/address"
+"$binary" "$DB/emperor" --host 127.0.0.1 --port "$EMPEROR_PORT" --memory "$MEMORY" >"$DB/emperor.log" &
 pid=$!
 for i in $(seq 300); do
-  [ -s "$DB/port" ] && break
+  grep -q '^ready on' "$DB/emperor.log" && break
   kill -0 "$pid" || exit 1
   sleep 0.1
 done
-EMPEROR_PORT=$(cat "$DB/port")
-export EMPEROR_PORT
+grep -q '^ready on' "$DB/emperor.log" || { cat "$DB/emperor.log"; exit 1; }
+EMPEROR_URL=$(cat "$DB/address")
+export EMPEROR_URL
 if [ "${1:-}" = --serve ]; then
   echo "Forward all three ports from the app host with:"
-  echo "ssh -N -o ExitOnForwardFailure=yes -L 14761:127.0.0.1:$MYSQL_PORT -L 14762:127.0.0.1:$PG_PORT -L 14763:127.0.0.1:$EMPEROR_PORT USER@DATABASE_HOST"
-  echo "Then run on the app host: MYSQL_PORT=14761 PG_PORT=14762 EMPEROR_PORT=14763 npm run bench:app"
+  echo "ssh -N -o ExitOnForwardFailure=yes -L 14761:127.0.0.1:$MYSQL_PORT -L 14762:127.0.0.1:$PG_PORT -L $EMPEROR_PORT:127.0.0.1:$EMPEROR_PORT USER@DATABASE_HOST"
+  echo "Set EMPEROR_URL from the private file $DB/address on this host. Run MYSQL_PORT=14761 PG_PORT=14762 npm run bench:app on the app host."
   wait "$pid"
 else
   node --experimental-ffi servers/app.mjs "$@"

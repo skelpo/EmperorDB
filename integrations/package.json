@@ -1,6 +1,6 @@
 {
   "name": "emperordb-plugins",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Use EmperorDB tables with TypeORM and Sequelize models, Express and Fastify",
   "license": "MIT",
   "type": "module",
@@ -8,6 +8,10 @@
     ".": {
       "types": "./index.d.mts",
       "default": "./index.mjs"
+    },
+    "./client": {
+      "types": "./client.d.mts",
+      "default": "./client.mjs"
     }
   },
   "files": [
@@ -15,7 +19,9 @@
     "index.d.mts",
     "models.mjs",
     "http.mjs",
-    "cache.mjs"
+    "cache.mjs",
+    "client.d.mts",
+    "client.mjs"
   ],
   "engines": {
     "node": ">=26.1"
@@ -29,7 +35,7 @@
     "bench:app": "node --experimental-ffi servers/app.mjs"
   },
   "peerDependencies": {
-    "emperordb": ">=0.1.0 <0.3.0"
+    "emperordb": "^0.3.0"
   },
   "dependencies": {
     "fastify-plugin": "^5.1.0"
@@ -42,7 +48,6 @@
     "mysql2": "^3.27.0",
     "pg": "^8.23.1",
     "sequelize": "^6.37.8",
-    "sequelize-pool": "^7.1.0",
     "sqlite3": "^6.0.1",
     "typeorm": "^0.3.31",
     "typescript": "^7.1.2"

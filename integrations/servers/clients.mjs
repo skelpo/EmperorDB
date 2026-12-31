@@ -1,52 +1,23 @@
-import { once } from "node:events"
-import { createConnection } from "node:net"
 import mysql from "mysql2/promise"
 import pg from "pg"
-import { Pool } from "sequelize-pool"
+import { connect } from "emperordb/client"
+import { typeormTable, sequelizeTable } from "emperordb-plugins"
 import { Sequelize } from "sequelize"
 import { DataSource } from "typeorm"
 import { Post, definePost } from "../posts.mjs"
-import { limit } from "../workload.mjs"
+import { native, limit } from "../workload.mjs"
 
 const host = "127.0.0.1", max = 10
 
-// One outstanding query per TCP socket, including for EmperorDB.
-export function emperorClient(port) {
-  const pool = new Pool({
-    max, min: 0, idleTimeoutMillis: 60000,
-    async create() {
-      const socket = createConnection({ host, port }).setNoDelay().setEncoding("utf8")
-      socket.setTimeout(30000, () => socket.destroy())
-      socket.on("error", () => socket.destroy())
-      await once(socket, "connect")
-      return socket
-    },
-    validate: socket => !socket.destroyed,
-    destroy: socket => socket.destroy()
-  })
-  async function query(index, equal, limit) {
-    const socket = await pool.acquire()
-    try {
-      return await new Promise((resolve, reject) => {
-        let reply = ""
-        function closed() { reject(new Error("EmperorDB connection closed during query")) }
-        function receive(chunk) {
-          reply += chunk
-          if (!reply.endsWith("\n")) return
-          socket.off("data", receive)
-          socket.off("close", closed)
-          try { resolve(JSON.parse(reply)) } catch (error) { reject(error) }
-        }
-        socket.once("close", closed)
-        socket.on("data", receive)
-        socket.write(JSON.stringify({ index, equal, limit }) + "\n")
-      })
-    } finally { pool.release(socket) }
-  }
-  return {
-    one: async slug => (await query("slug", slug, 1))[0],
-    list: author => query("author, slug", author, limit),
-    async close() { await pool.drain(); await pool.destroyAllNow() }
+// A real EmperorDB client. The app supplies the same model to both deployments.
+export async function emperorClient(url, model) {
+  const db = await connect(url, { connections: max })
+  try {
+    const posts = await (model ? sequelizeTable(db, model) : typeormTable(db, Post))
+    return { ...native(posts), store: { db, tables: () => ({ posts }) }, close: () => db.close() }
+  } catch (error) {
+    await db.close()
+    throw error
   }
 }
 

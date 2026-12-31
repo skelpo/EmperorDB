@@ -14,22 +14,15 @@ export function post({ id, slug, author, title, views, note }) {
 }
 export function native(posts) {
   return {
-    one: slug => posts.first("slug", [slug]),
-    list(author) {
-      const result = []
-      for (const row of posts.where("author, slug", [author])) {
-        result.push(row)
-        if (result.length === limit) break
-      }
-      return result
-    }
+    one: slug => posts.findOne({ where: { slug } }),
+    list: author => posts.find({ where: { author }, order: "slug", limit })
   }
 }
 
 export async function serve(framework, store, lookup) {
   const app = framework === "Express" ? express() : Fastify()
   const handler = async req => post(await (store
-    ? req.emperor.tables.posts.first("slug", [req.params.slug])
+    ? req.emperor.tables.posts.findOne({ where: { slug: req.params.slug } })
     : lookup(req.params.slug)))
   let server, close
   if (framework === "Express") {

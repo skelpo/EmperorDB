@@ -1,0 +1,77 @@
+namespace emperor
+
+pub fn valid_key(key: str) -> bool {
+    if key.is_empty() || key.len() > 96 { return false }
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 45 && b != 95 { return false }
+    }
+    true
+}
+
+test "route keys" {
+    assert valid_key("a_B-01")
+    assert !valid_key("../a")
+    assert !valid_key("")
+}
+
+pub fn handle(mut bucket: Bucket, mut req: http.Request) -> http.Response needs { std.sys.Net, std.sys.Unix } {
+    if http.unmatched_response(req) is .Some(res) { return res }
+    let key = req.param(0) ?? ""
+    if !valid_key(key) { return http.Response.empty(400) }
+    try {
+        match req.route_id() {
+            0 => {
+                let .Some(body) = bucket.get(key)? else { return http.Response.empty(404) }
+                http.Response.bytes(200, move body)
+            },
+            1 => {
+                bucket.put(key, req.body_bytes())?
+                http.Response.no_content()
+            },
+            2 => if bucket.delete(key)? { http.Response.no_content() } else { http.Response.empty(404) },
+            _ => http.Response.empty(404),
+        }
+    } catch {
+        Error.TooLarge => http.Response.empty(413),
+        Error.Protocol => http.Response.empty(503),
+        Error.Server(_) => http.Response.empty(503),
+        std.sys.IoError { .. } => http.Response.empty(503),
+    }
+}
+
+priv fn new_pool(directory: str, name: str) -> std.sync.Mutex<Bucket> {
+    std.sync.Mutex.new(Bucket.new(directory, name))
+}
+
+priv fn close_pool(move pool: std.sync.Mutex<Bucket>) needs { std.sys.Net } {
+    Bucket.close(std.sync.Mutex.into_inner(move pool))
+}
+
+pub layer Routes(directory: str, name: str): http.App needs { std.sys.Net, std.sys.Unix } {
+    let pool: std.sync.Mutex<Bucket> = new_pool(directory, name)
+    defer close_pool(move pool)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/items/{key}", 0)?
+        b.add(.Put, "/items/{key}", 1)?
+        b.add(.Delete, "/items/{key}", 2)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        std.sync.Mutex.with(pool, { mut bucket => emperor.handle(mut bucket, mut req) })
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 3 {
+            std.sys.Stdio.eprintln("usage: demo DIRECTORY BUCKET PORT")
+            return
+        }
+        let port = std.num.parse_u64(args[2])?
+        if port < 1 || port > 65535 { return }
+        provide { Routes(args[0], args[1]) } {
+            http.serve(port.to_u16())?
+        }
+    }
+}
