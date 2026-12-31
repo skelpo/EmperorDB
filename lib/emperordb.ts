@@ -3,7 +3,7 @@
 // include/emperordb.h is its description, and the names here are the names there. Unlike the engine, these functions check
 // what they are given: a wrong field number or kind is BAD_ARGUMENT, or a value of nothing, but never a wrong place in memory.
 import { alloc, free, type i32, i64, u32, type u64, u8 } from "@perryts/native"
-import { r16, r32, w32 } from "../src/bytes.ts"
+import { r16, r32, w32, w64 } from "../src/bytes.ts"
 import { idAt, keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "../src/key.ts"
 import { indexIsReady, openBucket, tidyTable, treeOfTable } from "../src/catalog.ts"
 import { beginBackup, stepBackup } from "../src/backup.ts"
@@ -536,19 +536,63 @@ export function emperor_get_i64(r: emperor_row, field: u32): i64 {
 }
 export function emperor_get_text(r: emperor_row, field: u32, out: Uint8Array): i32 {
   const f = valueIn(r, field, TEXT)
-  if (f === NO_FIELD) return -1
-  const t = r.table!, l = t.t!.layout!, got = r.got!, n = textLength(l, got, 0, f)
-  if (n > out.length) return n
+  if (f === NO_FIELD) return NONE
+  const n = textLength(r.table!.t!.layout!, r.got!, 0, f)
+  return n > out.length || textTo(r, f, out, n) ? n : FAILED
+}
+/** Copies the text of a field, which has `n` bytes, to the start of `out`. */
+function textTo(r: emperor_row, f: u32, out: Uint8Array, n: u32): boolean {
+  const t = r.table!, l = t.t!.layout!, got = r.got!
   if (!isOutside(l, got, 0, f)) {
     const from = textStart(l, got, 0, f)
     out.set(got.subarray(from, from + n))
-    return n
+    return true
   }
   // The row may have changed since: then this text has gone, or another one is in its place.
   using id = alloc(u8, 9)
   id[keyI64(id, 0, r.id)] = f
   const e = t.db!.e!, at = find(e, t.t!.outside, id, 9)
-  return at === 0 || valueSize(e.mem!, at) !== n || !readValue(e, at, out) ? FAILED : n
+  return at !== 0 && valueSize(e.mem!, at) === n && readValue(e, at, out)
+}
+/**
+ * Many fields with one call: those in `fields`, or all of them when it is empty. For each there is a 0 for null, or a 1 and then the
+ * value: 1 byte for a bool, 4 for an i32, 8 for an i64, and for a text 4 with its length and the text. Numbers begin with the lowest byte.
+ */
+export function emperor_get_row(r: emperor_row, fields: Uint8Array, out: Uint8Array): i32 {
+  if (!r.has || r.table!.status !== OK) return NONE
+  const d = r.table!.d!, l = r.table!.t!.layout!, got = r.got!, count: u32 = fields.length > 0 ? fields.length : d.count
+  let size: u32 = 0
+  for (let i: u32 = 0; i < count; i++) {
+    const field: u32 = fields.length > 0 ? fields[i] : i
+    if (field >= d.count) return FAILED
+    const f = d.place![field], kind = d.kinds![field]
+    let n: u32 = 1
+    if (!isNull(got, 0, f)) n += kind === BOOL ? 1 : kind === I32 ? 4 : kind === I64 ? 8 : 4 + textLength(l, got, 0, f)
+    size += n
+    if (size > 0x3fffffff) return FAILED
+  }
+  if (size > out.length) return size
+  let at: u32 = 0
+  for (let i: u32 = 0; i < count; i++) {
+    const field: u32 = fields.length > 0 ? fields[i] : i, f = d.place![field], kind = d.kinds![field]
+    if (isNull(got, 0, f)) { out[at++] = 0; continue }
+    out[at++] = 1
+    if (kind === BOOL) out[at++] = getBool(l, got, 0, f) ? 1 : 0
+    else if (kind === I32) {
+      w32(out, at, getI32(l, got, 0, f) >>> 0)
+      at += 4
+    } else if (kind === I64) {
+      w64(out, at, BigInt.asUintN(64, getI64(l, got, 0, f)))
+      at += 8
+    } else {
+      const n = textLength(l, got, 0, f)
+      w32(out, at, n)
+      at += 4
+      if (!textTo(r, f, out.subarray(at, at + n), n)) return FAILED
+      at += n
+    }
+  }
+  return at
 }
 
 // Queries

@@ -144,6 +144,12 @@ int64_t emperor_get_i64(emperor_row *row, uint32_t field);
 /* Returns how many bytes the text has, -1 for null, and -2 when a long text cannot be read any more: after an error, which
  * emperor_status has, or because the row has changed since it was read. It is copied only if `out` has room for all of it. */
 int32_t emperor_get_text(emperor_row *row, uint32_t field, EMPEROR_OUT out, uint32_t out_length);
+/* Many fields with one call, for languages in which a call costs more than reading a value. `fields` has a byte with the number of
+ * each, and no bytes mean all fields. For each one there is a 0 for null, or a 1 and then the value: 1 byte for a bool, 4 for an
+ * i32, 8 for an i64, and for a text 4 with its length and then the text. Numbers have their lowest byte first. Returns how many
+ * bytes that is, -1 when no row was read, and -2 as emperor_get_text does or for a field that is not there. Nothing is copied
+ * if `out` does not have room for all. */
+int32_t emperor_get_row(emperor_row *row, EMPEROR_BYTES fields, uint32_t fields_length, EMPEROR_OUT out, uint32_t out_length);
 
 /* ---- Queries: rows in the order of an index ---- */
 

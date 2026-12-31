@@ -19,6 +19,21 @@ const { EMPEROR_OK: OK, EMPEROR_NOT_FOUND: NOT_FOUND, EMPEROR_BAD_ARGUMENT: BAD,
 function fresh(seed = 3, pages = 256): Db { simReset(seed); is(create(folder, 4096 * pages), OK, "create"); return L.emperor_open(folder, 1, 0) }
 const table = (db: Db, d: string, name = "t"): Table => L.emperor_table_open(db, b(name), b(d))
 function textOf(r: Row, f: number): string | null { const n = L.emperor_get_text(r, f, out); return n < 0 ? null : str(out.subarray(0, n)) }
+/** The row in one piece has to say the same as each field does: all of them, and some in another order. `kinds` has a letter for each. */
+function whole(r: Row, kinds: string): void {
+  const parts = [...kinds].map((k, f) => {
+    if (L.emperor_is_null(r, f)) return [0]
+    if (k === "b") return [1, L.emperor_get_bool(r, f) ? 1 : 0]
+    if (k === "t") { const n = L.emperor_get_text(r, f, out); return n < 0 ? ["unreadable"] : [1, n & 255, (n >> 8) & 255, (n >> 16) & 255, n >>> 24, ...out.slice(0, n)] }
+    const v = k === "n" ? BigInt(L.emperor_get_i32(r, f)) : L.emperor_get_i64(r, f); return [1, ...Array.from({ length: k === "n" ? 4 : 8 }, (_, i) => Number((v >> BigInt(8 * i)) & 255n))]
+  })
+  const some = [...kinds].map((_, f) => f).reverse().filter(f => (Number(L.emperor_row_id(r) & 7n) + f) % 3 !== 0), want = (fields: number[]): string => fields.flatMap(f => parts[f]).join()
+  for (const [fields, list] of [[none, [...kinds].map((_, f) => f)], [new Uint8Array(some), some]] as const) {
+    if (fields.length === 0 && list.length === 0) continue
+    const wanted = list.length === 0 ? want([...kinds].map((_, f) => f)) : want(list), n = L.emperor_get_row(r, fields, out)
+    is(out.slice(0, Math.max(n, 0)).join(), wanted, "the row in one piece"); const small = new Uint8Array(n - 1).fill(9); is(L.emperor_get_row(r, fields, small), n, "without room"); check(small.every(x => x === 9), "nothing is copied")
+  }
+}
 function opened(db: Db, d: string, want: number, what: string): void { const t = table(db, d); is(L.emperor_table_status(t), want, `${what}: ${d}`); L.emperor_table_close(t) }
 function tidy(t: Table): number { let s = MORE; while (s === MORE) s = L.emperor_table_tidy(t, 7); return s }
 
@@ -80,11 +95,12 @@ function tidy(t: Table): number { let s = MORE; while (s === MORE) s = L.emperor
   const t = table(db, "id i64, a text, n i32 null, on bool null, big i64 null; index a, n; index big; index on"), r = L.emperor_row_new(t)
   is(L.emperor_set_text(r, 2, b("x")), BAD, "text into a number"); is(L.emperor_set_i32(r, 1, 1), BAD, "a number into a text"); is(L.emperor_set_i32(r, 5, 1), BAD, "no such field"); is(L.emperor_set_i32(r, 0xffffffff, 1), BAD, "nor this"); is(L.emperor_set_null(r, 1), BAD, "not null"); is(L.emperor_set_null(r, 0), BAD, "nor the id"); is(L.emperor_set_i32(r, 4, 1), BAD, "i32 into i64")
   is(L.emperor_insert(r), BAD, "a field without a value"); is(L.emperor_update(r), BAD, "which row?"); is(L.emperor_read(r, 1n), NOT_FOUND, "no row"); is(L.emperor_delete_row(t, 1n), NOT_FOUND, "no row")
-  check(L.emperor_is_null(r, 1) && L.emperor_is_null(r, 77) && textOf(r, 1) === null && L.emperor_get_i32(r, 2) === 0 && L.emperor_get_i64(r, 9) === 0n && !L.emperor_get_bool(r, 3), "nothing was read")
+  check(L.emperor_is_null(r, 1) && L.emperor_is_null(r, 77) && textOf(r, 1) === null && L.emperor_get_i32(r, 2) === 0 && L.emperor_get_i64(r, 9) === 0n && !L.emperor_get_bool(r, 3) && L.emperor_get_row(r, none, out) === -1, "nothing was read")
   is(L.emperor_set_text(r, 1, new Uint8Array(16777217)), TOO_LARGE, "a text"); L.emperor_set_text(r, 1, new Uint8Array(262144)); is(L.emperor_insert(r), TOO_LARGE, "too long for its index")
   L.emperor_set_text(r, 1, b("a")); L.emperor_set_i64(r, 0, -5n); is(L.emperor_insert(r), OK, "an id of its own"); L.emperor_row_clear(r); L.emperor_set_text(r, 1, b("a")); is(L.emperor_insert(r), OK, "then"); is(L.emperor_row_id(r), 1n, "1 follows")
   L.emperor_set_i64(r, 0, 9223372036854775807n); is(L.emperor_insert(r), OK, "the last id"); L.emperor_row_clear(r); L.emperor_set_text(r, 1, b("a")); is(L.emperor_insert(r), TOO_LARGE, "none is left")
-  is(L.emperor_read(r, 1n), OK, "read"); is(L.emperor_get_text(r, 1, none), 1, "the length without room"); is(L.emperor_get_i32(r, 1), 0, "of another kind")
+  is(L.emperor_read(r, 1n), OK, "read"); is(L.emperor_get_text(r, 1, none), 1, "the length without room"); is(L.emperor_get_i32(r, 1), 0, "of another kind"); whole(r, "itnbi"); is(L.emperor_get_row(r, new Uint8Array([1, 5]), out), -2, "no such field")
+  { const x = L.emperor_row_new(t); L.emperor_set_text(x, 1, b("Ü".repeat(300))); L.emperor_set_i64(x, 0, -9n); L.emperor_set_i32(x, 2, -2147483648); L.emperor_set_bool(x, 3, true); L.emperor_set_i64(x, 4, -9223372036854775808n); is(L.emperor_insert(x), OK, "one of each"); is(L.emperor_read(x, -9n), OK, "read"); whole(x, "itnbi"); L.emperor_set_bool(x, 3, false); is(L.emperor_update(x), OK, "false"); is(L.emperor_read(x, -9n), OK, "read"); whole(x, "itnbi"); L.emperor_delete_row(t, -9n); L.emperor_row_free(x) }
   const q = L.emperor_query_new(t, b("a, n")), id = L.emperor_query_new(t, none)
   is(L.emperor_where_from(q), BAD, "from what?"); is(L.emperor_where_i32(q, 1), BAD, "a comes first"); is(L.emperor_where_null(q), BAD, "a is never null"); is(L.emperor_where_text(q, b("a")), OK, "a"); is(L.emperor_where_null(q), OK, "n is null"); is(L.emperor_where_i64(q, 1n), BAD, "there is no more")
   is(L.emperor_query_next(q, r), OK, "found"); is(L.emperor_where_i32(q, 1), BAD, "too late"); L.emperor_query_clear(q); L.emperor_where_text(q, b("x".repeat(1024))); is(L.emperor_query_next(q, r), NOT_FOUND, "too long to be there"); L.emperor_query_clear(q); is(L.emperor_query_next(q, r), OK, "clear helps"); L.emperor_query_clear(q); L.emperor_where_text(q, b("a")); is(L.emperor_where_from(q), OK, "from a"); is(L.emperor_where_from(q), BAD, "once"); is(L.emperor_where_null(q), BAD, "nothing after a start")
@@ -176,14 +192,14 @@ for (const [path, above] of [["d", "."], ["d/", "."], ["a/d", "a"], ["a/d//", "a
     let db = fresh(5, 2000), k = L.emperor_bucket(db, b("k")), t = table(db, d), r = L.emperor_row_new(t)
     for (let i = 0; i < 2500; i++) L.emperor_put(db, k, b("k" + i), new Uint8Array(900).fill(i & 255)); L.emperor_put(db, k, b("long"), new Uint8Array(200000).fill(3))
     L.emperor_set_text(r, 1, b("a")); L.emperor_set_text(r, 2, new Uint8Array(200000).fill(4)); is(L.emperor_insert(r), OK, "insert"); L.emperor_row_free(r); L.emperor_table_close(t); L.emperor_close(db)
-    for (const what of ["key", "long", "scan", "text"]) {
+    for (const what of ["key", "long", "scan", "text", "row"]) {
       place = `read ${fail} fails, ${what}`; db = L.emperor_open(folder, 1, 0); k = L.emperor_bucket(db, b("k")); t = table(db, d); r = L.emperor_row_new(t); const s = L.emperor_scan_new(db, k, b("long"))
       for (let i = 0; i < 400; i++) L.emperor_get(db, k, b("k" + (i * 7 % 2500)), out) // other pages take the memory
-      if (what === "text") is(L.emperor_read(r, 1n), OK, "read"); if (what === "scan") is(L.emperor_scan_next(s), OK, "scan"); is(L.emperor_status(db), OK, "so far")
+      if (what === "text" || what === "row") is(L.emperor_read(r, 1n), OK, "read"); if (what === "scan") is(L.emperor_scan_next(s), OK, "scan"); is(L.emperor_status(db), OK, "so far")
       simPlanReads(fail)
-      const n = what === "key" ? L.emperor_get(db, k, b("k1234"), out) : what === "long" ? L.emperor_get(db, k, b("long"), out) : what === "scan" ? L.emperor_scan_value(s, out) : L.emperor_get_text(r, 2, out)
+      const n = what === "key" ? L.emperor_get(db, k, b("k1234"), out) : what === "long" ? L.emperor_get(db, k, b("long"), out) : what === "scan" ? L.emperor_scan_value(s, out) : what === "row" ? L.emperor_get_row(r, new Uint8Array([2]), out) : L.emperor_get_text(r, 2, out)
       simPlanReads(0)
-      if (L.emperor_status(db) === OK) { missed++; is(n, what === "key" ? 900 : 200000, "no read failed") }
+      if (L.emperor_status(db) === OK) { missed++; is(n, what === "key" ? 900 : what === "row" ? 200005 : 200000, "no read failed") }
       else { seen++; is(n, -2, "it says so"); is(L.emperor_status(db), IO_ERROR, "and why"); is(L.emperor_get(db, k, b("k1"), out), -2, "and goes on saying it"); is(L.emperor_get(db, k, b("none"), out), -2, "of every key") }
       L.emperor_scan_free(s); L.emperor_row_free(r); L.emperor_table_close(t); L.emperor_close(db)
     }
@@ -284,7 +300,7 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
         const gone = new Set<bigint>()
         for (const [id, v] of order) {
           if (gone.has(id)) continue
-          is(L.emperor_query_next(q, r), OK, "a row of the query"); is(L.emperor_row_id(r), id, "in the order of the index"); is(textOf(r, 1), v.a, "a"); is(L.emperor_is_null(r, 2) ? null : L.emperor_get_i32(r, 2), v.n, "n"); is(textOf(r, 3), v.note, "note")
+          is(L.emperor_query_next(q, r), OK, "a row of the query"); is(L.emperor_row_id(r), id, "in the order of the index"); is(textOf(r, 1), v.a, "a"); is(L.emperor_is_null(r, 2) ? null : L.emperor_get_i32(r, 2), v.n, "n"); is(textOf(r, 3), v.note, "note"); whole(r, "itnt")
           if (random(6) === 0) { const x = order[random(order.length)][0]; if (!gone.has(x)) { const m = states[Number(lastSeq(engineOf(db)))]; is(L.emperor_delete_row(t, x), OK, "delete meanwhile"); gone.add(x); const rows = new Map(m.rows); rows.delete(x); states[Number(lastSeq(engineOf(db)))] = { rows, keys: m.keys }; during++ } }
           i++
         }
@@ -305,7 +321,7 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
     if (seq < states.length - 1) tail++
     states = states.slice(0, seq + 1); k = L.emperor_bucket(db, b("k")); t = table(db, d); is(L.emperor_table_status(t), OK, "the table"); is(lastSeq(engineOf(db)), BigInt(seq), "opening changes nothing")
     is(L.emperor_table_rows(t), BigInt(s.rows.size), "rows"); r = L.emperor_row_new(t)
-    for (const [id, v] of s.rows) { is(L.emperor_read(r, id), OK, "row " + id); is(textOf(r, 1), v.a, "a"); is(textOf(r, 3), v.note, "note") }
+    for (const [id, v] of s.rows) { is(L.emperor_read(r, id), OK, "row " + id); is(textOf(r, 1), v.a, "a"); is(textOf(r, 3), v.note, "note"); whole(r, "itnt") }
     for (const [key, v] of s.keys) is(str(out.slice(0, Math.max(0, L.emperor_get(db, k, b(key), out)))), v, "key " + key)
     is(wholeProblem(engineOf(db)), "", "whole"); L.emperor_row_free(r)
   }

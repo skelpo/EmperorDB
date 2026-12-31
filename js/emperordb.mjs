@@ -23,7 +23,7 @@ const FUNCTIONS = {
   table_open: ["ptr", "ptr", "buf", "u32", "buf", "u32"], table_status: ["i32", "ptr"], table_mistake: ["i32", "ptr"], table_tidy: ["i32", "ptr", "u32"], table_rows: ["u64", "ptr"], table_close: ["void", "ptr"],
   field: ["i32", "ptr", "buf", "u32"], delete_row: ["i32", "ptr", "i64"], row_new: ["ptr", "ptr"], row_free: ["void", "ptr"], row_clear: ["void", "ptr"], row_id: ["i64", "ptr"],
   set_null: ["i32", "ptr", "u32"], set_bool: ["i32", "ptr", "u32", "u8"], set_i32: ["i32", "ptr", "u32", "i32"], set_i64: ["i32", "ptr", "u32", "i64"], set_text: ["i32", "ptr", "u32", "buf", "u32"],
-  insert: ["i32", "ptr"], update: ["i32", "ptr"], read: ["i32", "ptr", "i64"], is_null: ["u8", "ptr", "u32"], get_bool: ["u8", "ptr", "u32"], get_i32: ["i32", "ptr", "u32"], get_i64: ["i64", "ptr", "u32"], get_text: ["i32", "ptr", "u32", "buf", "u32"],
+  insert: ["i32", "ptr"], update: ["i32", "ptr"], read: ["i32", "ptr", "i64"], is_null: ["u8", "ptr", "u32"], get_bool: ["u8", "ptr", "u32"], get_i32: ["i32", "ptr", "u32"], get_i64: ["i64", "ptr", "u32"], get_text: ["i32", "ptr", "u32", "buf", "u32"], get_row: ["i32", "ptr", "buf", "u32", "buf", "u32"],
   query_new: ["ptr", "ptr", "buf", "u32"], query_free: ["void", "ptr"], where_null: ["i32", "ptr"], where_bool: ["i32", "ptr", "u8"], where_i32: ["i32", "ptr", "i32"], where_i64: ["i32", "ptr", "i64"], where_text: ["i32", "ptr", "buf", "u32"], where_from: ["i32", "ptr"], query_next: ["i32", "ptr", "ptr"],
   where_until: ["i32", "ptr"], where_or: ["i32", "ptr"], match_null: ["i32", "ptr", "u32", "u32", "u8"], match_bool: ["i32", "ptr", "u32", "u32", "u32", "u8"], match_i32: ["i32", "ptr", "u32", "u32", "u32", "i32"], match_i64: ["i32", "ptr", "u32", "u32", "u32", "i64"], match_text: ["i32", "ptr", "u32", "u32", "u32", "buf", "u32"],
   query_order: ["i32", "ptr", "buf", "u32"], query_limit: ["i32", "ptr", "i64", "i64"], query_count: ["i64", "ptr"], group_by: ["i32", "ptr", "buf", "u32", "i64"], group_total: ["i32", "ptr", "u32"], group_rows: ["i64", "ptr"], group_value: ["i64", "ptr", "u32", "u32"],
@@ -54,7 +54,7 @@ const c = await load(env("EMPERORDB") ?? decodeURIComponent(new URL(`../native/$
 
 const some = new Uint8Array(1) // an empty array has no address
 const at = b => b.length === 0 ? some : b
-let room = new Uint8Array(4096)
+let room = new Uint8Array(4096), view = new DataView(room.buffer)
 /** What `read(buffer, size)` gives, however long; null when there is nothing. The bytes are only good until the next call. */
 function take(db, read) {
   let n = read(room, room.length)
@@ -171,6 +171,7 @@ export class Table {
   #t
   #row
   #fields = [] // [name, kind]
+  #all
   #db
   #change
   #closed
@@ -186,6 +187,7 @@ export class Table {
     this.#kinds = kindsOf(description)
     this.#allIndexes = this.#indexes = indexesOf(description)
     for (const [name, kind] of this.#kinds) this.#fields[c.field(t, bytes(name), bytes(name).length)] = [name, kind]
+    this.#all = { fields: this.#fields, numbers: new Uint8Array(0) }
   }
   get #open() { if (this.#t === null) throw new Error("EmperorDB: the table is closed"); return this.#t }
   get #writable() { const t = this.#open; this.#change(); return t }
@@ -207,16 +209,33 @@ export class Table {
       must(status, name)
     })
   }
+  /** The number, name and kind of the fields that `only` has, or of all. */
+  #shapeOf(only) {
+    if (only === undefined) return this.#all
+    const key = only.join(), old = this.#shapes.get(key)
+    if (old !== undefined) return old
+    const fields = this.#fields.map(([name, kind], f) => [name, kind, f]).filter(([name]) => only.includes(name)), shape = { fields, numbers: Uint8Array.from(fields, f => f[2]) }
+    if (this.#shapes.size < 1000) this.#shapes.set(key, shape)
+    return shape
+  }
+  #shapes = new Map()
+  /** The row that was read, or only some of its fields. The library gives all values with one call. */
   #get(only) {
-    const out = {}
-    this.#fields.forEach(([name, kind], f) => {
-      if (only !== undefined && !only.includes(name)) return
-      if (c.is_null(this.#row, f)) out[name] = null
-      else if (kind === "bool") out[name] = Boolean(c.get_bool(this.#row, f))
-      else if (kind === "i32") out[name] = c.get_i32(this.#row, f)
-      else if (kind === "i64") out[name] = BigInt(c.get_i64(this.#row, f))
-      else { const b = take(this.#db(), (room, n) => c.get_text(this.#row, f, room, n)); out[name] = kind === "text" ? textOf(b, `${name} of row ${c.row_id(this.#row)} is not text in UTF-8: describe the field as bytes to read it`) : b.slice() }
-    })
+    const { fields, numbers } = this.#shapeOf(only), out = {}
+    if (fields.length === 0) return out
+    const b = take(this.#db(), (room, n) => c.get_row(this.#row, at(numbers), numbers.length, room, n))
+    if (view.buffer !== b.buffer) view = new DataView(b.buffer)
+    let i = 0
+    for (const [name, kind] of fields) {
+      if (b[i++] === 0) out[name] = null
+      else if (kind === "i32") { out[name] = view.getInt32(i, true); i += 4 }
+      else if (kind === "i64") { out[name] = view.getBigInt64(i, true); i += 8 }
+      else if (kind === "bool") out[name] = b[i++] === 1
+      else {
+        const n = view.getUint32(i, true), text = b.subarray(i += 4, i += n)
+        out[name] = kind === "text" ? textOf(text, `${name} of row ${c.row_id(this.#row)} is not text in UTF-8: describe the field as bytes to read it`) : text.slice()
+      }
+    }
     return out
   }
 
