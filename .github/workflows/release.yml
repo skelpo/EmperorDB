@@ -73,7 +73,7 @@ jobs:
           mv notes.md out/release/
       - name: Install it like anybody else and run the example
         run: |
-          d=$(mktemp -d); cp examples/javascript/main.mjs "$d/"; cd "$d"; echo '{ "type": "module" }' > package.json
+          d=$(mktemp -d); sed -E 's|"[./]+/js/emperordb.mjs"|"emperordb"|' examples/javascript/main.mjs > "$d/main.mjs"; grep -q '"emperordb"' "$d/main.mjs"; cd "$d"; echo '{ "type": "module" }' > package.json
           npm install --ignore-scripts "$GITHUB_WORKSPACE"/out/release/emperordb-*.tgz
           node --experimental-ffi --no-warnings main.mjs "$d/data" | diff - "$GITHUB_WORKSPACE/examples/expected.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
