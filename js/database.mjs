@@ -1,5 +1,5 @@
 // The classes of the package: the same for every way to call the library, which `library.mjs` has.
-import { amount, asKey as same, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, totalsOf, waysOf } from "./find.mjs"
+import { amount, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, totalsOf, waysOf } from "./find.mjs"
 import { Saves } from "./saves.mjs"
 import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
 export { EmperorError }
@@ -299,14 +299,7 @@ export class Table {
    * each, and `with` brings rows of other tables along, by `other.by(field)` and `other.of(field)`.
    */
   find(how = {}) {
-    knows(how, "where", "any", "all", "order", "limit", "skip", "fields", "with")
-    const order = this.#order(how.order), { fields, with: others = {} } = how
-    if (how.limit !== undefined) amount("limit", how.limit)
-    if (how.skip !== undefined) amount("skip", how.skip)
-    fields?.forEach(name => this.#number(name))
-    const join = Object.entries(others).map(([as, bring]) => { if (typeof bring?.bring !== "function") throw new TypeError(`EmperorDB: with ${as}: say other.by("field") or other.of("field")`); if (this.#kinds.has(as)) throw new TypeError(`EmperorDB: with ${as}: the row has a field ${as} already`); return [as, bring, bring.needs ?? this.#fields[0][0]] })
-    for (const [, , name] of join) this.#number(name)
-    const only = fields === undefined ? undefined : [...fields, ...join.map(j => j[2])]
+    const { join, only } = selectionOf(this.#kinds, this.#fields[0][0], how), order = this.#order(how.order)
     const rows = this.#ask(how, order, (q, plan) => {
       if (q === null) return []
       if (order.length > 0 && !plan.ordered) { const text = bytes(order.text); must(c.query_order(q, at(text), text.length), "order") }
@@ -320,37 +313,16 @@ export class Table {
       }
     })
     for (const [as, bring] of join) bring.bring(rows, as, this.#fields[0][0])
-    if (fields !== undefined) for (const [, , name] of join) if (!fields.includes(name)) for (const row of rows) delete row[name]
-    return rows
+    return projectRows(rows, how.fields, join)
   }
   /** The first of them, or null. */
   findOne(how = {}) { return this.find({ ...how, limit: 1 })[0] ?? null }
   /** For `with`: the row here whose id is in this field of the other row, or null. `key` names another field here than the id, a unique one. */
-  by(field, how = {}) {
-    knows(how, "where", "any", "all", "fields", "with", "key")
-    const key = how.key ?? this.#fields[0][0]
-    this.#number(key)
-    return { needs: field, bring: (rows, as) => {
-      const found = new Map()
-      for (const row of this.#some(how, key, rows.map(row => row[field]))) { found.set(same(row[key]), row); if (how.fields !== undefined && !how.fields.includes(key)) delete row[key] }
-      for (const row of rows) row[as] = row[field] === null ? null : found.get(same(row[field])) ?? null
-    } }
-  }
+  by(field, how = {}) { return this.#relation(field, how, false) }
   /** For `with`: the rows here that have the id of the other row in this field, as a list. `key` names another field there than the id. */
-  of(field, how = {}) {
-    knows(how, "where", "any", "all", "order", "fields", "with", "key")
-    this.#number(field)
-    return { needs: how.key, bring: (rows, as, id) => {
-      const key = how.key ?? id, lists = new Map()
-      for (const row of rows) { if (row[key] !== null && !lists.has(same(row[key]))) lists.set(same(row[key]), []); row[as] = lists.get(same(row[key])) ?? [] }
-      for (const row of this.#some(how, field, rows.map(row => row[key]))) { lists.get(same(row[field])).push(row); if (how.fields !== undefined && !how.fields.includes(field)) delete row[field] }
-    } }
-  }
-  #some({ key, ...how }, field, keys) {
-    const ids = [...new Map(keys.filter(k => k !== null).map(k => [same(k), k])).values()]
-    if (ids.length === 0) return []
-    if (how.where !== undefined && Object.hasOwn(how.where, field)) throw new TypeError(`EmperorDB: ${field} is what the rows are brought by, so it cannot be in \`where\``)
-    return this.find({ ...how, where: { ...how.where, [field]: ids }, ...how.fields === undefined ? {} : { fields: [...how.fields, field] } })
+  of(field, how = {}) { return this.#relation(field, how, true) }
+  #relation(field, how, many) {
+    return relationOf(this.#kinds, this.#fields[0][0], field, how, many, (lookup, attach) => attach(this.find(lookup)))
   }
   /** How many rows fit. `limit`, `skip`, `order`, `fields` and `with` change nothing, so it takes the same question as `find`. */
   count(how = {}) {
@@ -399,7 +371,7 @@ export class Table {
   /** Which index `find` would use, how many of its fields have a value, and whether it still has to sort: to see why something is slow. */
   how(how = {}) {
     const order = this.#order(how.order), plan = this.#plan(how, order)
-    return { index: plan.index, equal: plan.keys.length - plan.lists, list: plan.lists > 0 ? plan.ways : 0, range: plan.from !== null || plan.until !== null, checks: plan.left.length, sorts: order.length > 0 && !plan.ordered }
+    return explain(plan, order)
   }
 
   /** Builds new indexes of a table that has rows, at most `most` rows of one. True as long as there is more to do. */

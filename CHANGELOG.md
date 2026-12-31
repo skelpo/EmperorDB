@@ -1,9 +1,10 @@
 # Changes
 
-## Not released yet
+## 0.3.0
 
 The files are the same, but 0.2 cannot check a database that has values over 256 KB.
 
+- **Standalone queries.** The server and JavaScript client now support `find`, `findOne`, filtered `count`, `sum`, `group`, related rows and `how`. The client can wait for pending writes with `saved()`. Requests can carry up to 128 MiB.
 - **Large transactions.** One transaction can change about half of the memory of the database. Until now 512 KB of changes were the most.
 - **Saving without blocking.** `await db.saved()` lets the program go on while the disk works, and all who wait share one sync. In C: `emperor_save_start` and `emperor_save_done`.
 - **Reading rows is faster in JavaScript**: the library gives a whole row with one call, and nothing is prepared that only an error needs. In C: `emperor_get_row`.

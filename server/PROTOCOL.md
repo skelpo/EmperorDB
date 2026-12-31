@@ -6,7 +6,7 @@ One connection, numbers in little-endian order, texts in UTF-8. A client may sen
 
 | Bytes | Request | Answer |
 |---|---|---|
-| 4 | length of all that follows, up to 16 MB | the same |
+| 4 | length of all that follows, up to 128 MiB | length of all that follows |
 | 4 | number, chosen by the client | the same number |
 | 1 | what to do | status: one of the `EMPEROR_` codes of `include/emperordb.h` |
 | … | the rest depends on what to do | the result; nothing after an error, unless the request says otherwise |
@@ -29,7 +29,7 @@ TLS wants certificates, so each side makes one around its key that says nothing 
 
 **The greeting.** The server speaks first, 8 bytes: `EMPEROR` and the version, 1. A 0 instead of the version means that the server does not know this key; then it ends the connection. After the greeting the client may send its requests.
 
-What an app may do is part of its connection. `read` is requests 1, 2, 6, 7, 8, 9, 12, 13 and 17; `write` is also 3, 4, 5, 10, 11, 14 and 16; `manage` is all. Without `manage`, 2 and 9 open only what is there already, and 2 only with the description that the others use. What is not allowed gives the status 13, which only the server has. When an app is removed or gets another right, its connections end.
+What an app may do is part of its connection. `read` is requests 1, 2, 6, 7, 8, 9, 12, 13, 17 and 18; `write` is also 3, 4, 5, 10, 11, 14 and 16; `manage` is all. Without `manage`, 2 and 9 open only what is there already, and 2 only with the description that the others use. What is not allowed gives the status 13, which only the server has. When an app is removed or gets another right, its connections end.
 
 ## Requests
 
@@ -52,10 +52,35 @@ What an app may do is part of its connection. `read` is requests 1, 2, 6, 7, 8, 
 | 15 | backup | name of the copy | |
 | 16 | add | table, id, row: what to add to these numbers | |
 | 17 | limit | 1 read, 2 write, 3 manage | |
+| 18 | find | table and [query plan](#find-18) | projected rows, count or groups |
 
 `limit` takes rights away from this connection for good. After an error of `table` comes the place in the description that is wrong, four bytes, or -1. After an error of `transaction` comes the number of the condition or change that failed, two bytes, counted from 0 through both.
 
 The numbers of tables and buckets are good for one connection. When another client opens a table with a changed description, its old number gives `OTHER_TABLE`.
+
+## Find (18)
+
+Version 1 keeps operations 1 through 17 unchanged. Upgrade the server before using 18 or sending requests larger than 16 MiB. The server runs the plan on the table. The client chooses the index and translates field names into zero-based positions from the table reply. See `js/find.mjs` for the planner and `js/client.mjs` for the encoder.
+
+Integers below are unsigned except for `i64`. A `name` and a typed `value` use the encodings above.
+
+| Request part | Encoding, in order |
+|---|---|
+| Header | table u32, mode u8 (0 rows, 1 count, 2 groups), index name (empty for id) |
+| Index alternatives | u32 count (1–65,535), then each alternative below |
+| One alternative | u16 number of equal fields, their values in index order, u8 flags, optional upper then lower value |
+| Remaining conditions | u32 count (at most 1,048,576), then each condition below |
+| One condition | group u32, field u16, operator u8, value unless the operator is 9 or 10 |
+| Count | End of request |
+| Rows | order name, empty to keep index order |
+| Groups | grouping fields as a name, per i64 (0 disables rounding), u16 count of numeric fields to total, their u16 positions |
+| Both rows and groups | skip i64, limit i64 (−1 for all), u16 count of projected fields, their distinct u8 positions in output order |
+
+For an unrestricted scan send one alternative with zero equal fields and zero flags. Flag 1 adds an inclusive end and flag 2 an inclusive start, both on the next field in index order. Send disjoint alternatives because their results are concatenated. Use remaining conditions for strict bounds. Consecutive conditions with the same group number are joined by OR, groups by AND. Operators 1 through 10 are `=`, `!=`, `<`, `<=`, `>`, `>=`, `has`, `starts`, `is null`, `is not null`. A client can retry a read with a different plan if an index is still being built (status 11).
+
+A count reply contains one i64. A rows or groups reply starts with a u32 row count and a u8 continuation flag, then each row in projection order. Each field begins with 0 for null or 1 for present, followed when present by its payload without the kind byte. An empty projection contributes zero bytes. For a group, the fields are from a representative row. Round each i64 grouping key down to a multiple of `per` when it exceeds 1. Each group also carries its row count as i64 and four i64 numbers for each requested numeric field in request order (sum, minimum, maximum, non-null count). A zero non-null count makes the minimum and maximum null.
+
+The server stops at a row boundary after 8 MiB or 65,536 results. When the flag is 1, repeat the plan with skip increased by the number returned and any finite limit decreased by that number. The final reply can be empty. Each request is an independent read.
 
 ## What an answer promises
 

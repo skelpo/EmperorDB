@@ -14,7 +14,7 @@ import { commit, synced, writeGroup } from "../src/store.ts"
 import { allowed, answer, BACKUP, emptyOut, MANAGING, onlyStatus, type Service, tidyService } from "./answer.ts"
 
 const MOST = 1024, FIRST: u32 = 32768 // connections, bytes of a new buffer
-const MOST_MESSAGE: u32 = 16 << 20 // what follows its length
+const MOST_MESSAGE: u32 = 128 << 20 // what follows its length
 const TURN: u32 = 65536, MANY: u32 = 256 // bytes of answers and messages after which the next connection has its turn
 const WAITING: u32 = 1 << 20 // a client that does not take its answers gets no more of them
 const FREE = 0, IN = 1

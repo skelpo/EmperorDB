@@ -8,12 +8,12 @@ It is one program that needs nothing else. Take the one for your system from the
 
 | | |
 |---|---|
-| macOS 15 or later, Apple chip | `emperordb-server-0.2.0-darwin-arm64.tar.gz` |
-| Linux x86-64, glibc 2.35 or later (Ubuntu 22.04, Debian 12) | `emperordb-server-0.2.0-linux-x64.tar.gz` |
+| macOS 15 or later, Apple chip | `emperordb-server-0.3.0-darwin-arm64.tar.gz` |
+| Linux x86-64, glibc 2.35 or later (Ubuntu 22.04, Debian 12) | `emperordb-server-0.3.0-linux-x64.tar.gz` |
 
 ```sh
-curl -LO https://github.com/skelpo/EmperorDB/releases/download/v0.2.0/emperordb-server-0.2.0-linux-x64.tar.gz
-tar xzf emperordb-server-0.2.0-linux-x64.tar.gz && cd emperordb-server-0.2.0-linux-x64
+curl -LO https://github.com/skelpo/EmperorDB/releases/download/v0.3.0/emperordb-server-0.3.0-linux-x64.tar.gz
+tar xzf emperordb-server-0.3.0-linux-x64.tar.gz && cd emperordb-server-0.3.0-linux-x64
 ```
 
 ## Start it
@@ -91,13 +91,42 @@ await db.close()
 
 This program makes its tables itself, so over the network it needs `--manage`. An app with `--read` or `--write` can only open tables that are there, with the same description.
 
-The descriptions of tables, the kinds of fields and the queries are those of the [guide](guide.md). Every call gives a promise.
+The descriptions of tables, the kinds of fields and the queries are those of the [guide](guide.md). Reads and writes return promises. Use `for await` for streaming scans.
 
 - **There is no `commit`.** When the promise of a change is fulfilled, the change is on the disk. Nobody reads a change that a crash could still take back.
+- `await db.saved()` waits for replies to writes already requested across all connections. Each write reports its own outcome, so keep its promise to check for errors.
 - **Do many things at once.** Changes of all clients that come at the same time share one write to the disk. So `await Promise.all(...)` over 100 inserts takes about as long as one insert.
 - `connections` in `connect` is how many connections the client opens. One is enough for most programs.
 
+## Queries
+
+The server runs the filters, sort, projection and totals. Use the same [query options as embedded tables](guide.md) and await each read. The following example uses the tables above before closing the client.
+
+```js
+const question = {
+  where: { author: ada, title: { starts: "He" } },
+  order: "slug",
+  fields: ["slug", "title"],
+  with: { writer: authors.by("author", { fields: ["name"] }) },
+  limit: 10
+}
+console.log(posts.how(question))
+console.log(await posts.find(question))
+console.log(await posts.findOne({ where: { slug: "hello" } }))
+console.log(await posts.count({ where: { author: ada } }))
+console.log(await authors.sum("posts"))
+console.log(await posts.group("author", { articles: "count" }))
+console.log(await authors.find({ with: { articles: posts.of("author") } }))
+```
+
+- `how`, `by` and `of` run locally. `how` describes the planned index. While a new index is building, the client can retry the read with another plan.
+- `with` loads related rows in batches using their keys. The client includes any missing join fields in the projection and removes them before returning the result. Use `key` to join on a field such as a unique text identifier.
+- Each reply carries up to 65,536 results and stops after the row that reaches 8 MiB. The client repeats the query with an increased offset for further results. Related reads and additional replies may see concurrent changes. Use a deterministic order with a unique tie breaker for pagination.
+- Upgrade the server first. Existing clients can keep using the original operations. New queries need [operation 18](../server/PROTOCOL.md#find-18).
+
 ## Transactions
+
+A request can carry up to 128 MiB including headers. A transaction can have up to 65,535 changes and 65,535 conditions. The engine also limits how many pages it can change at once to about half the configured memory. Values and text fields can be up to 16 MiB each.
 
 A transaction is sent as a whole, so no client can keep others waiting. Instead of reading first and hoping that nothing changes, say what must still be true:
 

@@ -1,6 +1,6 @@
 // The messages between a client and the server, as server/PROTOCOL.md has them: texts and numbers to bytes and back.
 import { bytes, textOf } from "./values.mjs"
-export const OP = { ping: 1, table: 2, insert: 3, update: 4, delete: 5, get: 6, query: 7, count: 8, bucket: 9, put: 10, remove: 11, value: 12, scan: 13, transaction: 14, backup: 15, add: 16, limit: 17 }
+export const OP = { ping: 1, table: 2, insert: 3, update: 4, delete: 5, get: 6, query: 7, count: 8, bucket: 9, put: 10, remove: 11, value: 12, scan: 13, transaction: 14, backup: 15, add: 16, limit: 17, find: 18 }
 export const KIND = { bool: 1, i32: 2, i64: 3, text: 4, bytes: 4 }
 
 export class Writer {
@@ -51,6 +51,11 @@ export class Reader {
     const k = this.u8()
     if (k === 0) return null
     if (k !== KIND[kind]) throw new TypeError(`EmperorDB: the server sent kind ${k} for ${name}, which is ${kind}`)
+    return this.payload(k, kind, name)
+  }
+  /** A projected field from emperor_get_row has only a presence byte before its payload. */
+  packed(kind, name) { return this.u8() === 0 ? null : this.payload(KIND[kind], kind, name) }
+  payload(k, kind, name) {
     if (k === 1) return this.u8() !== 0
     if (k === 2) return this.i32()
     if (k === 3) return this.i64()
