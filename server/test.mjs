@@ -116,6 +116,14 @@ let posts = await db.table("posts", ABOUT)
   const secret = written(newSecret()); for (const bad of [`emperordb://a:${secret}@h:1`, `emperordb://a:short@h:1/${secret}`, `http://a:${secret}@h:1/${secret}`, `emperordb://a:${secret}@h/${secret}`]) { const e = await fails(() => connect(bad), TypeError, "a wrong address"); same(e?.message.includes(secret), false, "the error does not show the secret") }
   same([statSync(where + "/socket").mode & 0o777, once("no/such/folder").code], [0o600, 1], "only for this user"); same(once(where).code, 1, "a second server"); await db.ping()
 }
+{ // many clients: more than the 256 files that macOS gives to a program at first
+  const many = await Promise.all(Array.from({ length: 400 }, () => connect(WAY))); same((await Promise.all(many.map(async c => (await c.table("posts", ABOUT)).get(1)))).every(p => p.id === 1n), true, "400 clients"); await Promise.all(many.slice(10).map(c => c.close()))
+  // Ten who change something again as soon as they are told share every sync, so nobody waits for that of the others and then for the own. In
+  // memory a sync takes no time, and then there is nothing to see.
+  const all = await Promise.all(many.slice(0, 10).map(c => c.bucket("things"))), took = async (list, n) => { const t = performance.now(); await Promise.all(list.map(async (b, k) => { for (let i = 0; i < n; i++) await b.put("t" + k, "x") })); return (performance.now() - t) / n }
+  const times = []; for (let i = 0; i < 5; i++) { const one = await took(all.slice(0, 1), 25), ten = await took(all, 25); times.push(one < 1 ? 1 : ten / one) } const usual = times.sort((a, b) => a - b)[2]; same(usual < 1.7, true, `ten clients wait ${usual.toFixed(2)} times as long as one alone`)
+  await Promise.all(many.slice(0, 10).map(c => c.close()))
+}
 { // garbage behind a login, and clients that vanish
   for (const junk of [Buffer.from([1, 0, 0, 0, 9]), Buffer.from([255, 255, 255, 255, 1, 2, 3]), Buffer.alloc(40000)]) {
     const c = await connect(WAY), p = await c.table("posts", ABOUT), good = p.get(1), write = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(c), "ask").value

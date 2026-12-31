@@ -6,6 +6,7 @@ P = [("server/loop.ts", "  c.right = service.right\n", ""), ("server/loop.ts", "
  ("server/loop.ts", "    c.safe -= c.from\n", ""), ("server/loop.ts", "  if (status === OK && s.backing) status = IN_USE\n", ""), ("server/loop.ts", "b[from] === 46 ? BAD", "b[from] === 0 ? BAD"), ("server/loop.ts", "  if (bad) {", "  if (false) {"),
  ("server/loop.ts", "  c.backing = false\n  emptyOut", "  emptyOut"), ("server/loop.ts", "        turn(s, i)\n      }\n      rest(s, 0n)\n", "        turn(s, i)\n      }\n"), ("server/loop.ts", "else if (c.covered > c.safe) c.safe = c.covered", "else if (false) c.safe = c.covered"),
  ("server/loop.ts", "  if (parent && !interest(s.poll!, 0, 0, READ, END)) return null\n", ""),
+ ("server/loop.ts", "const left = s.held < s.expected ? patience(s) : 0n", "const left = s.queueAt === s.queueEnd && s.held < s.expected ? patience(s) : 0n"),
  # the gate
  ("server/gate.ts", "if (app === undefined || inside", "if (inside"), ("server/gate.ts", "a => a.key === key)", "a => true)"), ("server/gate.ts", 'minVersion: "TLSv1.3"', 'minVersion: "TLSv1.2"'),
  ("server/gate.ts", "17, app.right", "17, 3"), ("server/gate.ts", "a.key === app.key && a.right === app.right)) c.destroy()", "a.key === app.key || a.key !== \"\")) c.destroy()"), ("server/gate.ts", "  setInterval(again, 1000)\n", ""), ("server/gate.ts", "handshakeTimeout: 10_000", "handshakeTimeout: 100_000"),

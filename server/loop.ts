@@ -9,7 +9,7 @@ import { beginBackup, stepBackup } from "../src/backup.ts"
 import { diskSync } from "../src/disk.ts"
 import { BAD_ARGUMENT, type Engine, IN_USE, IO_ERROR, MORE, OK } from "../src/engine.ts"
 import { makeFolder } from "../src/folder.ts"
-import { acceptOne, closeSocket, give, interest, listenAt, newPipe, newPoll, type Poll, READ, take, ticks, wait, watchEnd, WRITE } from "../src/net.ts"
+import { acceptOne, allowFiles, closeSocket, give, interest, listenAt, newPipe, newPoll, type Poll, READ, take, ticks, wait, watchEnd, WRITE } from "../src/net.ts"
 import { commit, synced, writeGroup } from "../src/store.ts"
 import { allowed, answer, BACKUP, emptyOut, MANAGING, onlyStatus, type Service, tidyService } from "./answer.ts"
 
@@ -79,6 +79,9 @@ export class Loop {
   expected: u32 = 0
   deadline: i64 = 0n
   looked: boolean = false
+  most: u32 = 0 // of `held` since the last sync
+  grown: i64 = 0n // when it became more
+  quiet: i64 = 0n // when nobody has come for so long, nobody will
   // the backup under way
   backups: Uint8Array | null = null // the folder they go to, with a `/`; empty when there are none
   backing: boolean = false
@@ -102,6 +105,7 @@ function work(j: Job): void {
 
 /** Null when there can be no socket at `path`. With `parent` it also ends when nobody holds the other end of the standard input any more. */
 export function newLoop(service: Service, path: Uint8Array, greeting: Uint8Array, backups: Uint8Array, parent: boolean): Loop | null {
+  allowFiles(BigInt(MOST + 64))
   const listener = listenAt(path)
   if (listener < 0) return null
   const s = new Loop(), e = service.db!.e!, j = new Job(), fds = alloc(i32, 2)
@@ -459,10 +463,26 @@ function landed(s: Loop): void {
   s.flight = false
   s.expected = s.held
   const took: i64 = now - s.started
-  s.deadline = now + took / 4n
+  s.deadline = now + took / 2n
+  s.quiet = took / 8n
+  s.grown = now
+  s.most = 0
   release(s, status === OK)
 }
 
+/**
+ * How long the next sync still waits for those who have just been told: they often come back at once with their next change. Without
+ * them they would have to wait for all of it and then for their own, so half of the clients would always wait for the other half.
+ */
+function patience(s: Loop): i64 {
+  const now = ticks(s.poll!)
+  if (s.held > s.most) {
+    s.most = s.held
+    s.grown = now
+  }
+  const until: i64 = s.grown + s.quiet
+  return (until < s.deadline ? until : s.deadline) - now
+}
 /** Works until the program is asked to end or the database has failed. */
 export function run(s: Loop): void {
   const e = s.e!
@@ -485,13 +505,12 @@ export function run(s: Loop): void {
     if (s.ended || e.status !== OK) return
     if (s.backing) goOnWithBackup(s)
     if (!s.flight && e.seq > e.durable) {
+      const left = s.held < s.expected ? patience(s) : 0n
+      if (left > 0n) {
+        if (s.queueAt === s.queueEnd) rest(s, left)
+        continue
+      }
       if (s.queueAt === s.queueEnd) {
-        // Those who have just been told often come back at once with their next change; the next sync waits a moment for them.
-        const left = s.held >= s.expected ? 0n : s.deadline - ticks(s.poll!)
-        if (left > 0n) {
-          rest(s, left)
-          continue
-        }
         if (!s.looked) { // whoever has come in the meantime can still be part of it
           s.looked = true
           rest(s, 0n)

@@ -36,7 +36,16 @@ class Connection {
   #hello = null // who waits for the greeting
   #number = 0
 
-  static open(where) {
+  /** When very many connect at once, the queue of the system for one socket is full for a moment. Nothing was sent then, so it tries again. */
+  static async open(where) {
+    for (let wait = 5; ; wait *= 2) {
+      try { return await Connection.#once(where) } catch (error) {
+        if (where.path === undefined || wait > 400 || !(error instanceof ConnectionError) || !(error.early || ["ECONNREFUSED", "ECONNRESET", "EAGAIN"].includes(error.cause?.code))) throw error
+      }
+      await new Promise(done => setTimeout(done, wait + Math.random() * wait))
+    }
+  }
+  static #once(where) {
     const c = new Connection()
     return new Promise((done, failed) => {
       c.#hello = { done: () => done(c), failed }
@@ -54,7 +63,7 @@ class Connection {
       }
       socket.on("data", b => { try { if (known) c.#take(b) } catch (error) { c.end(error) } })
       socket.on("error", error => c.end(new ConnectionError(`${name}: ${error.message}`, error)))
-      socket.on("close", () => c.end(new ConnectionError("the server has closed the connection")))
+      socket.on("close", () => { const error = new ConnectionError("the server has closed the connection"); error.early = c.#hello !== null; c.end(error) })
     })
   }
   get load() { return this.waiting.length - this.first }

@@ -21,6 +21,8 @@ declare function epoll_wait(q: i32, events: Uint32Array, room: i32, ms: i32): i3
 declare function sigprocmask(how: i32, set: BigUint64Array, old: u64): i32
 declare function signalfd(fd: i32, set: BigUint64Array, flags: i32): i32
 declare function chmod(path: Uint8Array, mode: u32): i32
+declare function getrlimit(what: i32, limit: BigUint64Array): i32
+declare function setrlimit(what: i32, limit: BigUint64Array): i32
 
 const MAC = __platform__ === 0
 const ROOM = 256, SIGINT = 2, SIGPIPE = 13, SIGTERM = 15
@@ -183,6 +185,13 @@ export function listenAt(path: Uint8Array): i32 {
   if (bind(fd, a, path.length + 3) === 0 && chmod(name, 0x180) === 0 && listen(fd, 1024) === 0 && unblock(fd)) return fd
   close(fd)
   return -1
+}
+/** Lets the program have so many files and connections open, if the system allows it: macOS gives 256 at first. */
+export function allowFiles(n: u64): void {
+  using limit = alloc(u64, 2)
+  if (getrlimit(MAC ? 8 : 7, limit) !== 0 || limit[0] >= n) return
+  limit[0] = limit[1] < n ? limit[1] : n
+  setrlimit(MAC ? 8 : 7, limit)
 }
 /** The next connection; -1 when there is none now, -2 when the system has no room for one. */
 export function acceptOne(listener: i32, one: Int32Array): i32 {
