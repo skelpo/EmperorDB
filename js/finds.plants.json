@@ -40,5 +40,9 @@
   ["js/database.mjs", "more = to.bytes[4] === 1", "more = false"],
   ["js/values.mjs", "slice.call(b, from, to); if", "slice.call(b, from, to).replace(/^\\ufeff/, \"\"); if"],
   ["js/database.mjs", "for (let n = to.view.getUint32(0, true); n > 0; n--)", "for (let n = to.view.getUint8(0); n > 0; n--)"],
-  ["js/database.mjs", "to = new Rows(size); size = c.query_rows(q, wanted, numbers.length, to.bytes, size) }", "to = new Rows(size) }"]
+  ["js/database.mjs", "to = new Rows(size); size = c.query_rows(q, wanted, numbers.length, to.bytes, size) }", "to = new Rows(size) }"],
+  ["js/database.mjs", "      c.query_clear(q)\n", ""],
+  ["js/database.mjs", "+ \"|\" + order.text + \"|\"", "+ \"|\""],
+  ["js/database.mjs", "        mustFit(name, kind, v)\n        if (kind === \"text\" || kind === \"bytes\") { const b = bytes(v); must(c.match_text", "        if (kind === \"text\" || kind === \"bytes\") { const b = bytes(v); must(c.match_text"],
+  ["js/find.mjs", "any !== undefined || all !== undefined || !isPlain(where)", "!isPlain(where)"]
 ]

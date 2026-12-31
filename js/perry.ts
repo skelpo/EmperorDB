@@ -57,6 +57,7 @@ use({
   get_row: (a: any, b: Uint8Array, c: number, d: Uint8Array, e: number) => L.emperor_get_row(a, part(b, c), part(d, e)),
   query_new: (a: any, b: Uint8Array, c: number) => L.emperor_query_new(a, part(b, c)),
   query_free: (a: any) => L.emperor_query_free(a),
+  query_clear: (a: any) => L.emperor_query_clear(a),
   where_null: (a: any) => L.emperor_where_null(a),
   where_bool: (a: any, b: any) => L.emperor_where_bool(a, b),
   where_i32: (a: any, b: any) => L.emperor_where_i32(a, b),

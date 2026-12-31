@@ -1,5 +1,5 @@
 // The classes of the package: the same for every way to call the library, which `library.mjs` has.
-import { amount, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, choiceOf, summedOf, totalsOf, valueOf, waysOf } from "./find.mjs"
+import { amount, EQUAL, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, isPlainQuestion, knows, NO_PARTS, NOT_NULL, partsOf, planOf, choiceOf, summedOf, totalsOf, valueOf, waysOf } from "./find.mjs"
 import { Saves } from "./saves.mjs"
 import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textIn, textOf } from "./values.mjs"
 export { EmperorError }
@@ -293,8 +293,50 @@ export class Table {
     this.#open
     return planOf(this.#fields[0][0], this.#indexes, conditionsOf(this.#kinds, how), order, how.limit !== undefined)
   }
+  /** For a plain question: its plan, and the query of the last one, which only needs the new values. */
+  #plans = new Map()
+  #forget() { for (const p of this.#plans.values()) if (p.q !== null) c.query_free(p.q); this.#plans.clear() }
+  #plainPlan(how, where, order) {
+    const key = Object.keys(where).join() + "|" + order.text + "|" + (how.limit !== undefined), old = this.#plans.get(key)
+    if (old !== undefined) return old
+    const plan = this.#plan(how, order), part = ([{ name, kind }]) => ({ name, kind, f: this.#number(name) })
+    const made = { index: bytes(plan.index), ordered: plan.ordered, keys: plan.keys.map(part), left: plan.left.map(part), key, q: null }
+    if (this.#plans.size >= 100) this.#forget()
+    this.#plans.set(key, made)
+    return made
+  }
+  #askPlain(how, order, work) {
+    const { where = {} } = how, plan = this.#plainPlan(how, where, order), { q: kept, index, keys, left } = plan
+    plan.q = null // nobody else gets it meanwhile
+    const q = kept ?? c.query_new(this.#t, at(index), index.length)
+    let done = false
+    try {
+      for (const { name, kind } of keys) {
+        const v = where[name]
+        mustFit(name, kind, v)
+        if (kind === "text" || kind === "bytes") { const b = bytes(v); must(c.where_text(q, at(b), b.length), "where") }
+        else must(kind === "i64" ? c.where_i64(q, BigInt(v)) : kind === "i32" ? c.where_i32(q, v) : c.where_bool(q, v ? 1 : 0), "where")
+      }
+      for (let i = 0; i < left.length; i++) {
+        const { name, kind, f } = left[i], v = where[name]
+        mustFit(name, kind, v)
+        if (kind === "text" || kind === "bytes") { const b = bytes(v); must(c.match_text(q, i, f, EQUAL, at(b), b.length), "where") }
+        else must(kind === "i64" ? c.match_i64(q, i, f, EQUAL, BigInt(v)) : kind === "i32" ? c.match_i32(q, i, f, EQUAL, v) : c.match_bool(q, i, f, EQUAL, v ? 1 : 0), "where")
+      }
+      const out = work(q, plan)
+      c.query_clear(q)
+      done = true
+      return out
+    } finally {
+      if (done && plan.q === null && this.#plans.get(plan.key) === plan) plan.q = q
+      else c.query_free(q)
+    }
+  }
   /** Calls `work` with a query for the plan, or with none when no row can fit. */
   #ask(how, order, work) {
+    if (isPlainQuestion(how)) {
+      try { return this.#askPlain(how, order, work) } catch (error) { if (error.status !== MORE) throw error } // its index is not built yet: see below
+    }
     for (;;) {
       const plan = this.#plan(how, order)
       if (plan.left.some(group => group.length === 0)) return work(null, plan)
@@ -318,6 +360,7 @@ export class Table {
         // This index is not built yet: without it the answer is the same, only later.
         if (error.status !== MORE || plan.index === "") throw error
         this.#indexes = this.#indexes.filter(parts => parts.text !== plan.index)
+        this.#forget()
         this.#later = true
       } finally { c.query_free(q) }
     }
@@ -412,9 +455,10 @@ export class Table {
   }
 
   /** Builds new indexes of a table that has rows, at most `most` rows of one. True as long as there is more to do. */
-  tidy(most = 1000) { const status = c.table_tidy(this.#writable, most); if (status !== MORE) must(status, "an index"); if (status === OK && this.#later) { this.#indexes = this.#allIndexes; this.#later = false } return status === MORE }
+  tidy(most = 1000) { const status = c.table_tidy(this.#writable, most); if (status !== MORE) must(status, "an index"); if (status === OK && this.#later) { this.#indexes = this.#allIndexes; this.#later = false; this.#forget() } return status === MORE }
   close() {
     if (this.#t === null) return
+    this.#forget()
     c.row_free(this.#row)
     c.table_close(this.#t)
     this.#t = null

@@ -71,6 +71,13 @@ export function conditionsOf(kinds, { where = {}, any, all }) {
   return [...groups, ...ways.map(without2)]
 }
 
+/** Whether this is a question whose plan depends only on the names in `where`: each field has one value, and nothing else is asked. */
+export function isPlainQuestion({ where = {}, any, all }) {
+  if (any !== undefined || all !== undefined || !isPlain(where)) return false
+  for (const name of Object.keys(where)) { const v = where[name]; if (v === undefined || (typeof v === "object" && !(v instanceof Uint8Array))) return false }
+  return true
+}
+
 const MOST_TEXT = 500 // a key of an index has at most 1024 bytes; where a range could go past that, it stays a condition
 /** Of two numbers that both are a lowest (1) or highest (-1) value, whether the first one leaves fewer rows. */
 const closer = (a, b, way) => !(a.v instanceof Uint8Array) && (way > 0 ? a.v > b.v : a.v < b.v)
