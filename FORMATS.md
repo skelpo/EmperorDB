@@ -89,7 +89,7 @@ The value of a row in the tree of a table. The fields have the order and the kin
 
 A text that is stored outside of the row has 0x80000000 added to its end, and in the row only its length (4).
 
-A row has at most 4,096 bytes, so that it is always in its cell. When it would have more, its longest texts are stored outside until it fits, but never one that is in an index.
+A row has at most 4,096 bytes, so that it is always in its cell. When it would have more, its longest texts are stored outside until it fits, but never one that is in an index. Versions after 0.3.0 also store texts of 512 bytes or more outside, the longest first, until the row has at most 1,024 bytes. A reader needs to know neither rule: the row says where each text is.
 
 ## Tables
 Field 0 of a row is its id, an i64. A table has one tree for its rows, one for its outside texts, and one for each index. One transaction changes all of them.

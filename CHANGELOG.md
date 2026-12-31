@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Long texts no longer slow down the rest of a row.** From 512 bytes on they are stored beside it as soon as the row has more than 1 KB. Looking through a table with such texts, and changing another field, takes a fraction of the time; reading a whole row takes slightly longer. Databases of earlier versions open as they are, and each row moves when it is next changed.
 - Windows 10 and later on x86-64: `emperordb.dll` for all languages, and a static library. Names of folders are UTF-8 there too, and can be longer than 260 characters. A network share is refused, because Windows cannot sync a folder there. The server does not run on Windows yet.
 
 ## 0.3.0

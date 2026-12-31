@@ -139,13 +139,13 @@ const mapOf = (...rows: Row[]): Map<bigint, Row> => new Map(rows.map(r => [r.id,
   check(insert(e, t, page(3, "three")) === OK && insert(e, t, page(4, "four")) === OK, "several rows without a tag")
   closeStore(e); freeTable(t)
 }
-{ // what goes outside: the longest first, until the row fits; and it comes back
+{ // what goes outside: the longest first, until the row is small; and it comes back
   const e = start(), t = newPages()
   const outside = (r: Row): string => { check(isRow(e, t, r), "the row"); let s = ""; for (let f = 1; f < 10; f++) if (KINDS[f] === TEXT && isOutside(layout, got, 0, f)) s += f; return s }
   const row = (title: number, body: number, note: number): Row => page(1, "s", { title: fill(title, 1), body: fill(body, 2), note: fill(note, 3) })
   const fixed = layoutSize() + 4 + 1 // page, s
-  const steps: [Row, string][] = [[row(1000, 1000, 1000), ""], [row(1500, 1600, 1400), "7"], [row(3000, 3000, 2900), "67"], [row(100, 4096 - fixed - 100, 0), ""], [row(100, 4096 - fixed - 99, 0), "7"],
-    [row(0, 0, 200000), "8"], [row(10, 262144, 262144), "78"], [row(5, 5, 5), ""]]
+  const steps: [Row, string][] = [[row(300, 300, 300), ""], [row(1500, 1600, 1400), "678"], [row(700, 300, 600), "6"], [row(100, 1024 - fixed - 100, 0), ""], [row(100, 1024 - fixed - 99, 0), "7"],
+    [row(511, 511, 511), ""], [row(511, 512, 511), "7"], [row(512, 511, 4000), "68"], [row(0, 0, 200000), "8"], [row(10, 262144, 262144), "78"], [row(5, 5, 5), ""]]
   check(insert(e, t, steps[0][0]) === OK, "insert")
   let now = steps[0][0]
   for (const [r, want] of steps) {
@@ -155,7 +155,7 @@ const mapOf = (...rows: Row[]): Map<bigint, Row> => new Map(rows.map(r => [r.id,
     compare(e, t, mapOf(r))
   }
   // To the byte: a text outside still has 4 bytes in the row, moved just now or kept.
-  const room = 4096 - fixed - 4 - 100
+  const room = 1024 - fixed - 4 - 100
   for (const [note, want] of [[room, "7"], [room + 1, "78"], [room + 3, "78"], [room + 4, "78"]] as const) {
     check(update(e, t, row(100, 5000, note)) === OK && outside(row(100, 5000, note)) === want, `moved, and ${note} bytes beside it`)
     check(update(e, t, row(100, 5000, 1)) === OK && update(e, t, row(100, 5000, note), [7]) === OK && outside(row(100, 5000, note)) === want, `kept, and ${note} bytes beside it`)
@@ -164,10 +164,22 @@ const mapOf = (...rows: Row[]): Map<bigint, Row> => new Map(rows.map(r => [r.id,
   check(!copyText(e, t, 1n, 9, text), "a null has no text")
   // An indexed text stays inside, even when it is the longest.
   const tagged = page(1, "s".repeat(1000), { kind: bytes("k"), title: fill(600, 1), body: fill(990, 2), note: fill(990, 3), tag: fill(400, 1) })
-  check(update(e, t, tagged) === OK && outside(tagged) === "", "all in the row")
+  check(update(e, t, tagged) === OK && outside(tagged) === "678", "all but the indexed ones: " + outside(tagged))
   tagged.title = fill(995, 1); tagged.body = fill(994, 2); tagged.tag = fill(700, 1)
-  check(update(e, t, tagged) === OK && outside(tagged) === "6", "not the slug: " + outside(tagged))
+  check(update(e, t, tagged) === OK && outside(tagged) === "678", "not the slug: " + outside(tagged))
   compare(e, t, mapOf(tagged))
+  closeStore(e); freeTable(t)
+}
+{ // texts that are not long stay inside, until the row does not fit into its cell
+  const kinds = new Uint8Array(11).fill(TEXT), e = start(), l = newLayout(1, (kinds[0] = I64, kinds)), t = newTable(1, kinds, new Uint8Array(11), 10, 11), x = newWriter(l, b)
+  for (const [last, moved] of [[34, 0], [35, 1], [0, 0], [500, 2]]) {
+    startRow(x, 0n); putI64(x, 0, 7n)
+    for (let f = 1; f < 11; f++) { const n = f < 9 ? 500 : f === 9 || last === 500 ? last : 0; putText(x, f, fill(n, f), n) }
+    check((Number(rowCount(e, 10)) === 0 ? insertRow(e, t, b, 0n) : updateRow(e, t, b, 0n)) === OK && copyRow(e, t, 7n, got) > 0 && tableProblem(e, t) === 0, "the row")
+    let there = 0
+    for (let f = 1; f < 11; f++) if (isOutside(l, got, 0, f)) there++
+    check(there === moved && isOutside(l, got, 0, 1) === moved > 0, `${there} texts outside, not ${moved}, with ${last} bytes in the last one`)
+  }
   closeStore(e); freeTable(t)
 }
 { // indexed texts alone can be too long for a row

@@ -15,6 +15,13 @@ let missed = 0, next = 0, endless = 0
 const limit = new Map<string, number>() // ten times what a test needs without a mistake
 const ARGS: Record<string, string[]> = { crash: ["1", "24"], backup: ["1", "24"], tree: ["1", "12", "3000"], tables: ["1", "4"], catalog: ["1", "12"], alter: ["1", "4"], lib: ["1", "6"], steps: ["1", "6", "97"], large: ["6"], find: ["1", "20"], "long-sim": ["d", "3", "15", "3000", "90", "512"] }
 
+const running = new Set<ReturnType<typeof spawn>>()
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP", "SIGALRM"] as const) process.on(signal, () => { // no test may go on alone
+  for (const child of running) child.kill("SIGKILL")
+  rmSync(root, { recursive: true, force: true })
+  process.exit(1)
+})
+
 function run(i: number): Promise<void> {
   const [test, file, from, to] = wanted[i], dir = join(root, String(i))
   cpSync("src", join(dir, "src"), { recursive: true })
@@ -31,10 +38,12 @@ function run(i: number): Promise<void> {
   const began = Date.now()
   return new Promise(done => {
     const child = spawn(process.execPath, [`test/${test}.ts`, ...(ARGS[test] ?? [])], { cwd: dir, timeout: limit.get(test) ?? 120_000 })
+    running.add(child)
     let out = ""
     child.stdout.on("data", d => out += d)
     child.stderr.on("data", d => out += d)
     child.on("close", (code, signal) => {
+      running.delete(child)
       // An exception or a run without end is noticed too; a mistake that does not even parse proves nothing.
       const caught = code !== 0 && !/SyntaxError|ReferenceError|ERR_MODULE/.test(out)
       if (i < clean.length) {

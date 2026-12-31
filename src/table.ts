@@ -16,6 +16,8 @@ import { compare, find } from "./tree.ts"
 
 const MOST_INDEXES = 32
 const MOST_PARTS = 256 // fields of all indexes of a table
+const SMALL_ROW = 1024
+const LONG_TEXT = 512 // a shorter one costs more outside than it saves
 export const COPY_ROOM = 8192 // for a row in today's layout: one of an older version can have more than 4,096 bytes there
 export const ROW_AT = 12 // where the row starts in its cell: after the two lengths and the id
 
@@ -260,7 +262,10 @@ export function copyText(e: Engine, t: Table, id: i64, f: u32, out: Uint8Array):
 /** After EXISTS: the tree of the unique index that has these values already, or 0 for the id. */
 export function clashOf(t: Table): u32 { return t.clash }
 
-/** Decides where each text of the row in `b` goes, so that the row fits into its cell: the longest go outside. */
+/**
+ * Decides where each text of the row in `b` goes. The longest go outside until the row fits into its cell, and long ones until it is
+ * small: a query that looks at many rows then has few pages to read.
+ */
 function placeTexts(t: Table, b: Uint8Array, had: boolean): i32 {
   const l = t.layout!, place = t.place!, old = t.old!, count = l.count
   let size = l.fixed
@@ -281,7 +286,7 @@ function placeTexts(t: Table, b: Uint8Array, had: boolean): i32 {
       size += n
     }
   }
-  while (size > MAX_INLINE) {
+  while (size > SMALL_ROW) {
     let most: u32 = 4, longest: u32 = 0 // field 0 is the id
     for (let f: u32 = 1; f < count; f++) {
       if (l.texts![f] === 0 || place[f] !== INSIDE || t.indexed![f] === 1) continue
@@ -291,6 +296,7 @@ function placeTexts(t: Table, b: Uint8Array, had: boolean): i32 {
         longest = f
       }
     }
+    if (size <= MAX_INLINE && most < LONG_TEXT) return OK
     if (longest === 0) return TOO_LARGE
     place[longest] = MOVED
     size -= most - 4
