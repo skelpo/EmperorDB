@@ -6,9 +6,9 @@ const WORDS = { "=": EQUAL, "!=": OTHER, "<": LESS, "<=": AT_MOST, ">": MORE_THA
 const MOST_WAYS = 1000 // groups that one `any` can become, and ways to choose from several lists
 const wrong = what => { throw new TypeError("EmperorDB: " + what) }
 
-/** [[field, whether it goes down], …] for each index in a description. */
+/** [[field, whether it goes down], …] for each index in a description, and its text. */
 export function indexesOf(description) {
-  return description.replace(/'(?:[^']|'')*'/g, "").split(";").slice(1).map(part => part.trim().match(/^(?:unique|index)\s+([^]+)$/)?.[1]).filter(Boolean).map(partsOf)
+  return description.replace(/'(?:[^']|'')*'/g, "").split(";").slice(1).map(part => part.trim().match(/^(?:unique|index)\s+([^]+)$/)?.[1]).filter(Boolean).map(text => { const parts = partsOf(text); parts.text = textOfParts(parts); return parts })
 }
 export const partsOf = text => text.split(",").map(part => { const [name, way] = part.trim().split(/\s+/); return [name, way === "desc"] })
 export const textOfParts = parts => parts.map(([name, down]) => name + (down ? " desc" : "")).join(", ")
@@ -80,9 +80,13 @@ export function planOf(id, indexes, groups, order, limited) {
     } else if (group.length > 1 && group.every(x => x.name === c.name && (x.op === EQUAL || x.op === IS_NULL)) && !lists.has(c.name)) lists.set(c.name, group)
   }
   let best = null
-  for (const parts of [[[id, false]], ...indexes]) {
+  const ids = [[id, false]]
+  for (const parts of [ids, ...indexes]) {
+    const [first] = parts[0]
+    // An index of which the first field is neither asked for nor in the order cannot help.
+    if (parts !== ids && !equal.has(first) && !lists.has(first) && !low.has(first) && !high.has(first) && !order.some(([name]) => name === first)) continue
     // `keys` has the values for each of the first fields, and the rows are read for every way to choose one of each: `ways`.
-    const plan = { index: parts[0][0] === id && parts.length === 1 && !parts[0][1] ? "" : textOfParts(parts), keys: [], ways: 1, lists: 0, from: null, until: null, ordered: false }
+    const plan = { index: first === id && parts.length === 1 && !parts[0][1] ? "" : parts.text, keys: [], ways: 1, lists: 0, from: null, until: null, ordered: false }
     let i = 0, size = 0
     const used = new Set()
     for (; i < parts.length; i++) {
