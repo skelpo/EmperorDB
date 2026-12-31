@@ -1,0 +1,115 @@
+// What `find`, `count`, `sum` and `group` ask: conditions, and which index has the rows. Nothing here calls the library.
+import { bytes, mustFit } from "./values.mjs"
+
+export const EQUAL = 1, OTHER = 2, LESS = 3, AT_MOST = 4, MORE_THAN = 5, AT_LEAST = 6, HAS = 7, STARTS = 8, IS_NULL = 9, NOT_NULL = 10
+const WORDS = { "=": EQUAL, "!=": OTHER, "<": LESS, "<=": AT_MOST, ">": MORE_THAN, ">=": AT_LEAST, has: HAS, starts: STARTS }
+const MOST_WAYS = 1000 // groups that one `any` can become
+const wrong = what => { throw new TypeError("EmperorDB: " + what) }
+
+/** [[field, whether it goes down], …] for each index in a description. */
+export function indexesOf(description) {
+  return description.replace(/'(?:[^']|'')*'/g, "").split(";").slice(1).map(part => part.trim().match(/^(?:unique|index)\s+([^]+)$/)?.[1]).filter(Boolean).map(partsOf)
+}
+export const partsOf = text => text.split(",").map(part => { const [name, way] = part.trim().split(/\s+/); return [name, way === "desc"] })
+export const textOfParts = parts => parts.map(([name, down]) => name + (down ? " desc" : "")).join(", ")
+
+const isPlain = v => typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Uint8Array)
+/** The conditions of one `where`, as groups: all groups must hold, and of each at least one condition. A group of none never does. */
+function groupsOf(kinds, where) {
+  if (!isPlain(where)) wrong("`where` is an object, like { name: \"Ana\" }")
+  const groups = []
+  for (const [name, asked] of Object.entries(where)) {
+    const kind = kinds.get(name) ?? wrong(`there is no field ${name}`)
+    const one = (op, v) => {
+      if (v === null) return op === EQUAL ? { name, kind, op: IS_NULL } : op === OTHER ? { name, kind, op: NOT_NULL } : wrong(`${name}: null can only be asked for with = and !=`)
+      if (op >= HAS && kind !== "text" && kind !== "bytes") wrong(`${name} is ${kind}: only a text can be asked what it has or how it starts`)
+      mustFit(name, kind, v)
+      return { name, kind, op, v: kind === "i64" ? BigInt(v) : kind === "text" || kind === "bytes" ? bytes(v) : v }
+    }
+    const each = (op, v) => {
+      if (!Array.isArray(v)) groups.push([one(op, v)])
+      else if (op === EQUAL) groups.push(without2(v.map(x => one(op, x))))
+      else if (op === OTHER) for (const x of v) groups.push([one(op, x)])
+      else wrong(`${name}: a list only goes with = and !=`)
+    }
+    if (!isPlain(asked)) { each(EQUAL, asked); continue }
+    if (Object.keys(asked).length === 0) wrong(`${name}: {} asks nothing`)
+    for (const [word, v] of Object.entries(asked)) each(Object.hasOwn(WORDS, word) ? WORDS[word] : wrong(`${name}: there is no ${word}, only ${Object.keys(WORDS).join(" ")}`), v)
+  }
+  return groups
+}
+const same = c => c.op + ":" + (c.v instanceof Uint8Array ? c.v.join() : String(c.v))
+/** No value twice, or its rows would come twice. */
+const without2 = list => [...new Map(list.map(c => [same(c), c])).values()]
+
+/** Everything that `how` asks for as groups. `any` has some `where`s, of which one must hold. */
+export function conditionsOf(kinds, { where = {}, any }) {
+  const groups = groupsOf(kinds, where)
+  if (any === undefined) return groups
+  if (!Array.isArray(any)) wrong("`any` is a list, like [{ name: \"Ana\" }, { paid: true }]")
+  // (a and b) or (c and d) is (a or c) and (a or d) and (b or c) and (b or d).
+  let ways = [[]]
+  for (const w of any) {
+    const more = groupsOf(kinds, w)
+    if (ways.length * more.length > MOST_WAYS) wrong("`any` has too many conditions in one of its parts")
+    ways = more.flatMap(group => ways.map(way => [...way, ...group]))
+  }
+  return [...groups, ...ways]
+}
+
+const MOST_TEXT = 500 // a key of an index has at most 1024 bytes; where a range could go past that, it stays a condition
+/**
+ * Which index has the rows, what its fields must be, and what is left to check. The rule: the index whose first fields have the
+ * most values given; then one with a range or a list for the next field; then one that has the order already. The first one wins.
+ */
+export function planOf(id, indexes, groups, order, limited) {
+  const equal = new Map(), lists = new Map(), low = new Map(), high = new Map()
+  for (const group of groups) {
+    const [c] = group
+    if (group.length === 1) {
+      if ((c.op === EQUAL || c.op === IS_NULL) && !equal.has(c.name)) equal.set(c.name, group)
+      if ((c.op === MORE_THAN || c.op === AT_LEAST) && !low.has(c.name)) low.set(c.name, group)
+      if ((c.op === LESS || c.op === AT_MOST) && !high.has(c.name)) high.set(c.name, group)
+    } else if (group.length > 1 && group.every(x => x.name === c.name && (x.op === EQUAL || x.op === IS_NULL)) && !lists.has(c.name)) lists.set(c.name, group)
+  }
+  let best = null
+  for (const parts of [[[id, false]], ...indexes]) {
+    const plan = { index: parts[0][0] === id && parts.length === 1 && !parts[0][1] ? "" : textOfParts(parts), fixed: [], list: null, from: null, until: null, ordered: false }
+    let i = 0, size = 0
+    const used = new Set()
+    for (; i < parts.length && equal.has(parts[i][0]); i++) { const group = equal.get(parts[i][0]); plan.fixed.push(group[0]); used.add(group); size += group[0].v?.length ?? 0 }
+    if (i < parts.length) {
+      const [name, down] = parts[i], fits = group => group !== undefined && size + (group[0].v.length ?? 0) <= MOST_TEXT ? group : null
+      if (lists.has(name)) { plan.list = lists.get(name); used.add(plan.list) }
+      else {
+        const lowest = fits(low.get(name)), highest = fits(high.get(name))
+        plan.from = (down ? highest : lowest)?.[0] ?? null
+        plan.until = (down ? lowest : highest)?.[0] ?? null
+        // A null comes before all values, so it is in a range without a lowest one.
+        if (lowest?.[0].op === AT_LEAST) used.add(lowest)
+        if (lowest !== null && highest?.[0].op === AT_MOST) used.add(highest)
+      }
+    }
+    // The order that the rows have, when a field with one value does not count
+    const rest = parts.slice(i), wanted = order.filter(([name]) => !equal.has(name))
+    plan.ordered = plan.list === null && wanted.length <= rest.length && wanted.every(([name, down], k) => rest[k][0] === name && rest[k][1] === down)
+    plan.left = groups.filter(group => !used.has(group))
+    const whole = plan.fixed.length === parts.length && i > 0
+    plan.worth = 8 * plan.fixed.length + (plan.list !== null ? 4 : plan.from !== null && plan.until !== null ? 3 : plan.from !== null || plan.until !== null ? 2 : 0) + (plan.ordered && order.length > 0 && (limited || plan.fixed.length > 0) ? 1 : 0) + (whole && plan.index === "" ? 1000 : 0)
+    if (best === null || plan.worth > best.worth) best = plan
+  }
+  return best
+}
+
+const TOTALS = { sum: 0, min: 1, max: 2, count: 3 }
+/** { revenue: "sum total", orders: "count" } as [name, field or null, what]. */
+export function totalsOf(kinds, totals) {
+  return Object.entries(totals).map(([as, text]) => {
+    const [word, field, ...more] = String(text).trim().split(/\s+/)
+    if (!Object.hasOwn(TOTALS, word) || more.length > 0 || (field === undefined && word !== "count")) wrong(`${as}: "${text}" is not "count", or "sum", "min", "max" or "count" and a field`)
+    if (field !== undefined && !["bool", "i32", "i64"].includes(kinds.get(field))) wrong(`${as}: ${kinds.has(field) ? `${field} is ${kinds.get(field)}, and only numbers have totals` : `there is no field ${field}`}`)
+    return [as, field ?? null, TOTALS[word]]
+  })
+}
+export const knows = (how, ...names) => { if (!isPlain(how)) wrong("this is no question: it is an object, like { where: { name: \"Ana\" } }"); for (const name of Object.keys(how)) if (!names.includes(name)) wrong(`there is no \`${name}\` here, only ${names.join(", ")}`) }
+export const amount = (name, n) => typeof n === "bigint" ? amount(name, Number(n)) : Number.isSafeInteger(n) && n >= 0 ? BigInt(n) : wrong(`\`${name}\` is a whole number from 0 on`)

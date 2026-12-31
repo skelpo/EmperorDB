@@ -19,6 +19,13 @@ export class Bucket {
   delete(key: string | Uint8Array): boolean
   entries(from?: string | Uint8Array): Generator<[key: Uint8Array, value: Uint8Array]>
 }
+type Name<R> = Extract<keyof R, string>
+/** What a field must be: a value, one of a list, or for example { ">=": 10, "<": 20 } or { has: "ana" }. */
+export type Asked<V> = V | V[] | { "="?: V | V[]; "!="?: V | V[]; "<"?: V; "<="?: V; ">"?: V; ">="?: V; has?: string | Uint8Array; starts?: string | Uint8Array }
+export type Where<R> = { [K in keyof R]?: Asked<R[K] extends bigint | null ? R[K] | number : R[K]> }
+export type Which<R> = { where?: Where<R>; any?: Where<R>[] }
+export type Question<R> = Which<R> & { order?: string; limit?: number; skip?: number; fields?: Name<R>[] }
+export interface Bring<T> { readonly needs?: string; bring(rows: object[], as: string, id: string): void; readonly type?: T }
 export class Table<R extends object = Row> {
   insert(values: Partial<R>): bigint
   update(id: number | bigint, values: Partial<R>): boolean
@@ -27,6 +34,14 @@ export class Table<R extends object = Row> {
   readonly rows: number
   where(index?: string, equal?: Value[], more?: { from?: Value }): Generator<R>
   first(index: string, equal?: Value[], more?: { from?: Value }): R | null
+  find<B = {}>(how?: Question<R> & { with?: { [as in keyof B]: Bring<B[as]> } }): (R & B)[]
+  findOne<B = {}>(how?: Question<R> & { with?: { [as in keyof B]: Bring<B[as]> } }): (R & B) | null
+  count(how?: Question<R> & { with?: object }): number
+  sum(field: Name<R>, how?: Which<R>): bigint
+  group(by: string | string[], totals?: Record<string, string>, how?: Which<R> & { limit?: number; skip?: number; per?: number | bigint }): Row[]
+  how(how?: Question<R>): { index: string; equal: number; list: number; range: boolean; checks: number; sorts: boolean }
+  by(field: string, how?: Which<R> & { fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R | null>
+  of(field: Name<R>, how?: Which<R> & { order?: string; fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R[]>
   tidy(most?: number): boolean
   close(): void
 }

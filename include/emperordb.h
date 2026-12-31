@@ -163,6 +163,49 @@ int32_t emperor_where_from(emperor_query *query);
 /* Reads the next row into `row`. NOT_FOUND at the end. The table may change meanwhile. */
 int32_t emperor_query_next(emperor_query *query, emperor_row *row);
 
+/* The last value is where the rows end, the ones that have it included. A value to start from can follow: first the end, then
+ * `emperor_where_until`, then the start and `emperor_where_from`. */
+int32_t emperor_where_until(emperor_query *query);
+/* What was given so far is one part of the rows, and what follows another: for a list of values. The parts come one after the
+ * other, and a row that is in two of them comes twice. */
+int32_t emperor_where_or(emperor_query *query);
+
+/* Conditions on any field, with an index or without. Those with the same number `any` must follow each other, and one of them
+ * must hold; those with another number too. The engine checks them, so a row that does not fit costs no call. */
+#define EMPEROR_EQUAL 1
+#define EMPEROR_OTHER 2 /* a null is another value than any */
+#define EMPEROR_LESS 3
+#define EMPEROR_AT_MOST 4
+#define EMPEROR_MORE_THAN 5
+#define EMPEROR_AT_LEAST 6
+#define EMPEROR_HAS 7    /* a text has this one in it, capital or small letters */
+#define EMPEROR_STARTS 8 /* or starts with it */
+int32_t emperor_match_null(emperor_query *query, uint32_t any, uint32_t field, bool is_null);
+int32_t emperor_match_bool(emperor_query *query, uint32_t any, uint32_t field, uint32_t operation, bool value);
+int32_t emperor_match_i32(emperor_query *query, uint32_t any, uint32_t field, uint32_t operation, int32_t value);
+int32_t emperor_match_i64(emperor_query *query, uint32_t any, uint32_t field, uint32_t operation, int64_t value);
+int32_t emperor_match_text(emperor_query *query, uint32_t any, uint32_t field, uint32_t operation, EMPEROR_BYTES value, uint32_t value_length);
+
+/* Another order than the index has: "total desc, name". All rows that fit are read and sorted before the first one comes. Of a
+ * text the first 256 bytes count; rows that are the same come by id. */
+int32_t emperor_query_order(emperor_query *query, EMPEROR_BYTES fields, uint32_t fields_length);
+/* Leaves out the first `skip` rows, or groups, and ends after `most`; -1 is all. */
+int32_t emperor_query_limit(emperor_query *query, int64_t skip, int64_t most);
+/* How many rows fit, whatever the limit is; -1 after an error. Instead of `emperor_query_next`, not after it. */
+int64_t emperor_query_count(emperor_query *query);
+
+/* One row for each group that has the same values in these fields; none: all rows are one group. `per` above 1: an i64 is
+ * divided by it and rounded down, so 86400000 makes days of milliseconds. Then `emperor_query_next` gives a row of each group. */
+int32_t emperor_group_by(emperor_query *query, EMPEROR_BYTES fields, uint32_t fields_length, int64_t per);
+/* Before the first group: also add up this field, a number or a bool. Returns the number of the total, or -1. */
+int32_t emperor_group_total(emperor_query *query, uint32_t field);
+int64_t emperor_group_rows(emperor_query *query); /* of the group that came last */
+#define EMPEROR_SUM 0 /* more than an int64_t can have: `emperor_query_next` returns TOO_LARGE */
+#define EMPEROR_LOWEST 1
+#define EMPEROR_HIGHEST 2
+#define EMPEROR_NUMBER 3 /* how many were not null; without any the others are 0 */
+int64_t emperor_group_value(emperor_query *query, uint32_t total, uint32_t what);
+
 #ifdef __cplusplus
 }
 #endif

@@ -356,7 +356,7 @@ const GROW = "Start in your app. There is no server to run. To serve several use
 const LOCAL = "In your local app", SERVER = "In your web server"
 const LIMIT = "Several programs need the same data? Start the [EmperorDB server](/server/) and use `connect` instead of `open`. The calls stay the same, each with `await`."
 const NO = [
-  "You need ad hoc queries or joins. EmperorDB has no query language to parse. You choose the index.",
+  "You need SQL. EmperorDB has no query language: you ask with objects, and related rows come along with `with`.",
   "Several processes need to write to the same folder at once. Only one can open it for changes. The [server](/server/) shares it between them.",
   "You need Windows. It is not there yet.",
   "You cannot accept a young project. This is version 0.2, and the format of the files can still change."

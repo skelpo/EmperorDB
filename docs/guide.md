@@ -133,7 +133,70 @@ A new row gets the highest id there is, plus 1. You can also give the id yoursel
 
 ### Find rows
 
-There is no SQL. You name an index, and get rows in its order:
+There is no SQL. You say what you want in an object:
+
+```js
+orders.find({
+  where: { status: ["open", "paid"], total: { ">=": 1000 } },
+  order: "createdAt desc",
+  limit: 25
+})                                                       // a list of rows
+orders.findOne({ where: { number: "A-1001" } })          // the first one, or null
+orders.count({ where: { status: "open" } })              // how many
+orders.sum("total", { where: { status: "paid" } })       // a bigint
+```
+
+| In `where` | Rows that fit |
+|---|---|
+| `status: "open"` | have this value; `null` works too |
+| `status: ["open", "paid"]` | have one of these |
+| `total: { ">=": 1000, "<": 5000 }` | are in this range: `<` `<=` `>` `>=` |
+| `status: { "!=": "open" }` | have another value or none; also with a list |
+| `email: { has: "ana" }` | have this somewhere in the text, in capital or small letters |
+| `email: { starts: "ana" }` | start with it |
+
+All lines of `where` must hold. For "one of these" across fields there is `any`:
+
+```js
+customers.find({ any: [{ email: { has: "ana" } }, { name: { has: "ana" } }], order: "name", limit: 25, skip: 50 })
+```
+
+`fields: ["id", "total"]` gives only these fields. `count` takes the same object as `find` and ignores `limit` and `skip`, which is what a list with pages needs.
+
+### Rows of other tables
+
+What a join does in SQL, `with` does here. `by` brings the one row that a field points to, `of` all rows that point back:
+
+```js
+orders.find({
+  where: { status: "open" },
+  with: {
+    customer: customers.by("customerId"),                // customers whose id is in customerId: one row or null
+    lines: lines.of("orderId", { order: "id" })          // lines whose orderId is this order: a list
+  }
+})
+// [{ id: 1n, customerId: 7n, …, customer: { id: 7n, … }, lines: [{ … }, { … }] }]
+```
+
+Both take `where`, `any`, `fields` and their own `with`. For `of`, give the other table an index on the field: `index orderId`. To choose rows by what is in another table, ask that table first: `orders.find({ where: { customerId: customers.find({ where: … }).map(c => c.id) } })`.
+
+### Totals
+
+```js
+orders.group("status", { orders: "count", revenue: "sum total", last: "max createdAt" })
+// [{ status: "open", orders: 12, revenue: 48000n, last: 1767139200000n }, …]
+orders.group("createdAt", { revenue: "sum total" }, { per: 86400000, where: { status: "paid" } }) // one row for each day, in UTC
+```
+
+There are `count`, `sum`, `min` and `max`. An average is `sum total` divided by `count total`. The groups come in the order of their fields.
+
+### Which index is used
+
+Without an index the database reads the whole table. That takes about a tenth of a second for a million rows that are in memory, and much longer from the disk. So add an index for what your program asks often. It takes the index whose first fields have a value in `where`, then a range or a list, then the order. `index status, createdAt desc` fits the first example here. `orders.how({ … })` takes the same object as `find` and tells you: `{ index: "status, createdAt desc", equal: 1, sorts: false, … }`.
+
+### Row by row
+
+For very many rows, name an index yourself. The rows come one at a time, in its order:
 
 ```js
 posts.first("slug", ["hello"])                          // the one row with this slug, or null
@@ -151,7 +214,7 @@ An index can have several fields. With `index author, created desc` you get the 
 for (const post of posts.where("author, created desc", ["ana"])) { }
 ```
 
-A query must name an index that the table has. If you need another order, add another index.
+`where` must name an index that the table has. `find` can sort without one.
 
 ### Change a table
 
@@ -236,7 +299,7 @@ After 3, 4 or 6 the database takes no further calls. Close it and open it again:
 - Keys up to 1,024 bytes, texts and values up to 16 MB.
 - Up to 1,000 trees in one database. A bucket is one, and so is a table and each of its indexes.
 - Files are not encrypted.
-- No SQL, no joins, no replication, no full-text search.
+- No SQL, no replication, no full-text search: `has` looks through every row.
 - Until version 1.0 the format of the files can change. Then you have to copy your data over.
 
 ## Build it yourself

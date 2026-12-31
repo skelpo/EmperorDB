@@ -94,7 +94,7 @@ To change a table, change its description:
 
 `was` and `drop` can stay, so the same line works for new and old databases. A new index of a table with rows is built in steps by `tidy`, so that other work goes on. A description that does not fit is refused, and nothing changes.
 
-Queries walk an index: some first fields with given values, then the rows in its order, if you like from a value on. There is no SQL, and no planner that chooses an index for you.
+Queries walk an index: some first fields with given values, then the rows in its order, from and up to a value if you like. The engine checks more conditions on the way, sorts, counts and adds up. There is no SQL. In JavaScript `find`, `count`, `sum` and `group` take the index with the most fields that you gave a value, and `with` brings the rows of other tables along; in C you name the index.
 
 ## Safety and limits
 
@@ -106,7 +106,7 @@ Queries walk an index: some first fields with given values, then the rows in its
 - Keys up to 1,024 bytes, values and texts up to 16 MB, 1,000 trees in one database: a bucket is one, and so is a table and each of its indexes.
 - Every page has a checksum. Damage is reported as `DAMAGED`, never given out as data or as "not found", and no new database is ever made over a damaged one. Files are not encrypted.
 - `emperor_backup` copies a database that is open, and checks every page. If several programs copy into one folder at once, one gets it and the others `IN_USE` or `EXISTS`. Do not copy the files of an open one yourself.
-- It does not have: SQL, joins, replication, full-text search.
+- It does not have: SQL, replication, full-text search.
 
 ## Tests
 
