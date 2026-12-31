@@ -568,3 +568,14 @@ export function emptyOut(s: Service): void {
   free(s.out!)
   s.out = alloc(u8, 65536)
 }
+
+// What regular files see of a service, for tests: its fields are for native files only.
+/** Forgets the answers so far. */
+export function clearAnswers(s: Service): void { s.n = 0 }
+/** The size of the answers so far. */
+export function answerSize(s: Service): u32 { return s.n }
+export function copyAnswer(s: Service, out: Uint8Array): void { out.set(s.out!.subarray(0, s.n)) }
+/** Whether nothing behind the end of the last message was read. */
+export function readInside(s: Service): boolean { return s.at <= s.end }
+/** The number of the table that was opened last, 0 without one. */
+export function newestTable(s: Service): u32 { return s.first === null ? 0 : s.first!.number }

@@ -29,6 +29,7 @@ export function setSeq(e: Engine, seq: u64): void { e.seq = seq }
 export function setOperation(e: Engine, n: u32): void { e.operation = n }
 export function lastSeq(e: Engine): u64 { return e.seq }
 export function durableSeq(e: Engine): u64 { return e.durable }
+export function isReadOnly(e: Engine): boolean { return e.readOnly }
 export function storeStatus(e: Engine): i32 { return e.status }
 export function checkpointCount(e: Engine): u32 { return e.checkpoints }
 /** Whether the log has a group that no sync covers yet, and which of the two logs that is. */
