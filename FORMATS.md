@@ -62,7 +62,7 @@ The first page is the meta page. The others have no fixed order.
 ## Which file has what
 A checkpoint brings `pages` to the state after change `S`. It begins when all changes up to `S` are in the log of generation `g`, and until it has ended the next ones go to the log of generation `g + 1`, whose first sequence number is `S + 1`. It writes the journal, syncs it, writes the pages to their places and syncs `pages`. Before the header of the journal is written, the header of log `g + 1` is on the disk. In an open it is there before anything of the journal is written: an open that was cut off may have left parts of the same journal, and these can be whole again before the sync. Log `g` stays as it is until the checkpoint has ended, and only then can another one begin.
 
-Whoever makes a database or a copy of one first makes an empty `pages-new` and syncs the folder, then writes all four files, syncs them and the folder, gives `pages-new` the name `pages`, and syncs the folder again. It has the folder locked meanwhile (`flock`). So the names say what a folder has:
+Whoever makes a database or a copy of one first makes an empty `pages-new` and syncs the folder, then writes all four files, syncs them and the folder, gives `pages-new` the name `pages`, and syncs the folder again. It has the folder locked meanwhile (`flock`; on Windows, where a folder has no lock, by a file `making` in it that only one can open and that goes away with it). So the names say what a folder has:
 
 - `pages` is there: a database. If it makes no sense it was damaged, and nothing may be made over it.
 - No `pages`, but `pages-new`: a database whose making has not ended. It can be made again.

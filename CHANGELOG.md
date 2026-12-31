@@ -1,5 +1,9 @@
 # Changes
 
+## Not released yet
+
+- Windows 10 and later on x86-64: `emperordb.dll` for all languages, and a static library. Names of folders are UTF-8 there too, and can be longer than 260 characters. A network share is refused, because Windows cannot sync a folder there. The server does not run on Windows yet.
+
 ## 0.2.0
 
 The files are the same: a database of 0.1 opens as it is.

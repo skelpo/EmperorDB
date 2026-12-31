@@ -4,7 +4,24 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#undef small
+/* Windows has no guard for a single program, so this one has its own memory: every block, also those of the static library, which
+ * calls these functions too, ends at a page that nobody may touch, and stays forbidden after its end. */
+static int is_guarded; /* unguarded for the measurement of the memory */
+void *malloc(size_t n) {
+  if (!is_guarded) return HeapAlloc(GetProcessHeap(), 0, n);
+  size_t room = (n + 15) / 16 * 16, pages = (room + 16 + 4095) / 4096 * 4096; char *p = VirtualAlloc(0, pages + 4096, MEM_RESERVE, PAGE_NOACCESS);
+  if (!p || !VirtualAlloc(p, pages, MEM_COMMIT, PAGE_READWRITE)) return 0;
+  char *at = p + pages - room; memset(at, 0xAA, room); return at;
+}
+void free(void *p) { if (!p) return; if (!is_guarded) { HeapFree(GetProcessHeap(), 0, p); return; } MEMORY_BASIC_INFORMATION m; VirtualQuery(p, &m, sizeof m); VirtualFree(m.AllocationBase, 0, MEM_DECOMMIT); }
+void *calloc(size_t n, size_t of) { if (!is_guarded) return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n * of); void *p = malloc(n * of); if (p) memset(p, 0, n * of); return p; }
+#else
 #include <sys/resource.h>
+#endif
 #define MUST(x) do { int c_ = (x); if (c_) { fprintf(stderr, "line %d: %d\n", __LINE__, c_); exit(1); } } while (0)
 /* Guard Malloc only notices what is behind a multiple of 16 bytes, so every buffer ends at one: its first byte too many is outside. */
 static size_t pad(size_t n) { return (16 - n % 16) % 16 + (n ? 0 : 16); }
@@ -13,14 +30,23 @@ static void done(char *p, size_t n) { free(p - pad(n)); }
 static char *exact(const char *s, size_t n) { char *p = room(n); memcpy(p, s, n); return p; }
 static unsigned x = 7; static unsigned rnd(unsigned n) { x = x * 1103515245 + 12345; return (x >> 8) % n; }
 int main(int c, char **v) {
+#ifdef _WIN32
+  is_guarded = c != 4; SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);
+#endif
   if (c == 3) { volatile char *p = room(strtoul(v[2], 0, 10)); p[strtoul(v[2], 0, 10)] = 1; done((char *)p, strtoul(v[2], 0, 10)); return 0; } /* must not get here */
   if (c == 4) { /* a new database must not take all the memory it may have */
-    emperor_db *n = emperor_open(v[1], strlen(v[1]), 256, EMPEROR_CREATE); MUST(emperor_status(n)); struct rusage u; getrusage(RUSAGE_SELF, &u); MUST(emperor_close(n));
+    emperor_db *n = emperor_open(v[1], strlen(v[1]), 256, EMPEROR_CREATE); MUST(emperor_status(n));
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS u; GetProcessMemoryInfo(GetCurrentProcess(), &u, sizeof u); double mb = u.PeakWorkingSetSize / 1e6;
+#else
+    struct rusage u; getrusage(RUSAGE_SELF, &u);
 #ifdef __APPLE__
     double mb = u.ru_maxrss / 1e6;
 #else
     double mb = u.ru_maxrss / 1e3;
 #endif
+#endif
+    MUST(emperor_close(n));
     printf("a new database takes %.0f MB\n", mb); return mb > 40;
   }
   emperor_db *db = emperor_open(v[1], strlen(v[1]), 32, EMPEROR_CREATE); MUST(emperor_status(db));

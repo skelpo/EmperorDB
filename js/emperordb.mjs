@@ -43,9 +43,15 @@ async function load(path) {
 }
 
 const env = name => typeof Deno !== "undefined" ? Deno.env.get(name) : process.env[name]
-const system = typeof Deno !== "undefined" ? Deno.build.os : process.platform, chip = typeof Deno !== "undefined" ? { aarch64: "arm64", x86_64: "x64" }[Deno.build.arch] : process.arch
+const system = typeof Deno === "undefined" ? process.platform : Deno.build.os === "windows" ? "win32" : Deno.build.os, chip = typeof Deno !== "undefined" ? { aarch64: "arm64", x86_64: "x64" }[Deno.build.arch] : process.arch
+const file = system === "win32" ? "emperordb.dll" : system === "darwin" ? "libemperordb.dylib" : "libemperordb.so"
+/** The path of a file of the package. On Windows a URL has a / before the drive, and the name of a server beside its path. */
+function pathOf(url) {
+  const path = decodeURIComponent(url.pathname)
+  return system !== "win32" ? path : url.host !== "" ? `//${url.host}${path}` : path.slice(1)
+}
 /** The library is where EMPERORDB says, or in the package for this system. */
-const c = await load(env("EMPERORDB") ?? decodeURIComponent(new URL(`../native/${system}-${chip}/libemperordb.${system === "darwin" ? "dylib" : "so"}`, import.meta.url).pathname))
+const c = await load(env("EMPERORDB") ?? pathOf(new URL(`../native/${system}-${chip}/${file}`, import.meta.url)))
 
 const some = new Uint8Array(1) // an empty array has no address
 const at = b => b.length === 0 ? some : b

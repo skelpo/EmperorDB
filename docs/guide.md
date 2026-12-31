@@ -40,7 +40,7 @@ Download the C library for your system from the [release page](https://github.co
 
 Inside are `emperordb.h`, the library to load (`libemperordb.dylib` or `libemperordb.so`) and one to link into your program (`libemperordb.a`). It needs nothing but the C library of the system.
 
-There is no version for Windows, for Intel Macs or for Linux on ARM yet.
+Windows 10 and later on x86-64 comes with the next version, without the server; until then you can [build it yourself](https://github.com/skelpo/EmperorDB#building-the-library). There is no version for Intel Macs or for Linux on ARM yet.
 
 ## Open and close
 
@@ -223,6 +223,7 @@ After 3, 4 or 6 the database takes no further calls. Close it and open it again:
 - Up to 1,000 trees in one database. A bucket is one, and so is a table and each of its indexes.
 - Files are not encrypted.
 - No SQL, no joins, no replication, no full-text search.
+- On Windows the folder must be on a disk of the computer itself. `open` refuses a network share: Windows cannot say there when the name of a new file is safe.
 - Until version 1.0 the format of the files can change. Then you have to copy your data over.
 
 ## Build it yourself

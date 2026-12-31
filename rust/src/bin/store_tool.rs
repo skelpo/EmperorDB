@@ -1,6 +1,15 @@
 //! store_tool <what> <folder> ...: what bench/store.ts does, in Rust.
 use std::time::Instant;
 use twin::{cursor::*, engine::*, store::*, work::*};
+#[cfg(windows)]
+fn cpu() -> f64 {
+    extern "system" { fn GetProcessTimes(process: isize, made: *mut u64, ended: *mut u64, kernel: *mut u64, user: *mut u64) -> i32; }
+    let mut t = [0u64; 4];
+    let [made, ended, kernel, user] = &mut t;
+    unsafe { GetProcessTimes(-1, made, ended, kernel, user) }; // -1 is this process
+    (t[2] + t[3]) as f64 * 100.0
+}
+#[cfg(not(windows))]
 fn cpu() -> f64 {
     #[repr(C)] struct T { s: i64, n: i64 }
     extern "C" { fn clock_gettime(c: i32, t: *mut T) -> i32; }

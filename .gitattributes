@@ -1,0 +1,3 @@
+# The same bytes on every system: bash does not run a script with CRLF, the tests compare output and files byte for byte, and
+# test/plant.ts looks for lines of the source.
+* -text
