@@ -12,6 +12,7 @@ This makes the database in the folder `data`, or opens it. Now programs on the s
 |---|---|---|
 | `--port` | none | Lets apps in over the network too, on this port. |
 | `--host` | 0.0.0.0 | The address for it. The default is all networks of the machine. |
+| `--gates` | up to 4 | How many processes share the encryption, on Linux: half of the cores, but not more than 4. On macOS it is always one. |
 | `--memory` | 256 | MB that the database may keep in memory. |
 | `--backups` | none | The folder for backups. Without it clients cannot make any. |
 
@@ -107,24 +108,31 @@ Requests per second with 100 clients, beside MySQL 8.4.10 and Postgres 18.7. Mea
 
 | Over the socket of the machine | MySQL | Postgres | EmperorDB |
 |---|---|---|---|
-| a row by a unique text | 132,302 | 155,237 | **545,932** |
-| 10 rows of an index, in order | 87,936 | 111,209 | **293,052** |
-| 9 reads, 1 change | 89,675 | 110,288 | **120,584** |
-| insert a row | 12,167 | **12,321** | 10,905 |
-| change a row | 12,279 | **13,336** | 11,935 |
-| insert a row and count it in another, as one | **11,048** | 10,971 | 10,560 |
+| a row by a unique text | 125,497 | 155,709 | **535,964** |
+| 10 rows of an index, in order | 85,264 | 104,389 | **295,575** |
+| 9 reads, 1 change | 91,447 | 113,859 | **129,358** |
+| insert a row | 11,226 | 12,564 | **15,797** |
+| change a row | 10,717 | 11,363 | **16,891** |
+| insert a row and count it in another, as one | 9,544 | 11,793 | **14,702** |
 
 | With TLS 1.3 over TCP | MySQL | Postgres | EmperorDB |
 |---|---|---|---|
-| a row by a unique text | **76,597** | 72,823 | 69,508 |
-| 10 rows of an index, in order | 57,528 | 53,323 | **63,942** |
-| 9 reads, 1 change | 63,830 | 67,153 | **68,739** |
-| insert a row | 11,856 | **12,319** | 11,813 |
-| change a row | **12,807** | 12,689 | 12,347 |
-| insert a row and count it in another, as one | 10,333 | 11,087 | **11,916** |
+| a row by a unique text | **75,664** | 70,522 | 68,577 |
+| 10 rows of an index, in order | 57,696 | 50,983 | **63,203** |
+| 9 reads, 1 change | 63,042 | 65,022 | **68,345** |
+| insert a row | 11,603 | **12,443** | 10,403 |
+| change a row | 12,063 | **13,251** | 11,363 |
+| insert a row and count it in another, as one | 10,389 | **11,100** | 10,911 |
 
-- **Changes** wait for the disk, so differences of some percent say little.
-- **With TLS** one process of the server does all the encryption, and it is the limit. MySQL and Postgres spread it over all cores, so they gain more on a larger machine.
+- **Changes** wait for the disk, and all who wait share one sync. They vary by 10 % and more from run to run.
+- **With TLS** the encryption is the limit, and on macOS one process of the server does all of it. That is why inserts and changes are behind there. On Linux up to four processes share it. On a server with 48 cores, of which 12 were in use, with the files in memory and 100 clients:
+
+| Processes for the encryption | 1 | 2 | 4 | 8 |
+|---|---|---|---|---|
+| a row by a unique text | 30,100 | 51,100 | **85,900** | 68,600 |
+| 9 reads, 1 change | 27,400 | 55,100 | **88,600** | 66,600 |
+| change a row | 28,700 | 54,800 | **98,400** | 71,900 |
+
 - MySQL and Postgres have to understand SQL and can do much more. The transaction needs four messages there and one here.
 - To repeat it: `bench/servers.sh`.
 
