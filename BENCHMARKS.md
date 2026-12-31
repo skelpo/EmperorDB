@@ -64,7 +64,7 @@ The same TypeORM repository query lists ten posts, cycling through 20 authors. T
 
 The [server benchmark](https://github.com/skelpo/EmperorDB/tree/main/integrations/servers) puts the app and each database in separate processes. It keeps an embedded EmperorDB run alongside them to show the cost of the extra hop. The HTTP client also runs in its own process.
 
-The Node.js app sends one query per request over a pool of up to ten TCP connections. MySQL and PostgreSQL use prepared queries, TypeORM or Sequelize. The EmperorDB benchmark server accepts an index, a value and a row limit over TCP and returns rows as JSON. It supports the two reads used here. It has no writes, authentication or general query protocol. It is older than the [EmperorDB server](docs/server.md) and is not that server, whose own measurements against MySQL and PostgreSQL are on its page.
+The Node.js app sends one query per request over a pool of up to ten TCP connections. MySQL and PostgreSQL use prepared queries, TypeORM or Sequelize. The EmperorDB benchmark server accepts an index, a value and a row limit over TCP and returns rows as JSON. It supports the two reads used here. It has no writes, authentication or general query protocol. It is older than the [EmperorDB server](https://emperordb.dev/server/) and is not that server, whose own measurements against MySQL and PostgreSQL are on its page.
 
 **Loopback sample on a busy machine.** Here are the median milliseconds for 1,000 HTTP reads with ten concurrent clients. This run used an Apple M1 Max on 31 December 2026, MySQL 9.6.0, PostgreSQL 16.13 and EmperorDB 0.1.0.
 
