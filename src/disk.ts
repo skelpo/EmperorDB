@@ -1,12 +1,13 @@
 "use native"
 // The files of the system. The tests put disk.sim.ts in the place of this file.
 import { alloc, free, i32, type i64, join, type Thread, thread, type u32 } from "@perryts/native"
-import { close, creat, F_FULLFSYNC, fcntl, fdatasync, ftruncate, O_RDONLY, O_RDWR, open, pread, pwrite } from "@perryts/native/c"
+import { close, creat, errno, F_FULLFSYNC, fcntl, fdatasync, fsync, ftruncate, O_RDONLY, O_RDWR, open, pread, pwrite, rename } from "@perryts/native/c"
 
 declare const __platform__: number // of Perry: 0 is macOS, 4 is Linux
 declare function lseek(fd: i32, at: i64, from: i32): i64
 declare function flock(fd: i32, how: i32): i32
 declare function mkdir(path: Uint8Array, mode: u32): i32
+declare function access(path: Uint8Array, how: i32): i32
 
 /** Opens a file for reading and writing; -1 if that fails. A path ends with a 0 byte. */
 export function diskOpen(path: Uint8Array): i32 {
@@ -29,8 +30,18 @@ export function diskCreate(path: Uint8Array): i32 {
   return diskOpen(path)
 }
 
-/** Makes a folder, if it is not there. Whether that worked shows when a file is made in it. */
-export function diskMakeFolder(path: Uint8Array): void { mkdir(path, 0o755) }
+/** Makes a folder. False when it was there already, and when that failed: this shows when a file is made in it. */
+export function diskMakeFolder(path: Uint8Array): boolean { return mkdir(path, 0o755) === 0 }
+
+/** 1 when there is a file with this name, 0 when there is none for sure, and -1 when nobody can say. */
+export function diskExists(path: Uint8Array): i32 {
+  if (access(path, 0) === 0) return 1
+  const why = errno()
+  return why === 2 || why === 20 ? 0 : -1 // ENOENT and ENOTDIR
+}
+
+/** Gives a file another name in its folder, at once or not at all. It lasts after a sync of the folder. */
+export function diskRename(from: Uint8Array, to: Uint8Array): boolean { return rename(from, to) === 0 }
 
 /** Leaves nothing in a file. */
 export function diskEmpty(fd: i32): boolean { return ftruncate(fd, 0n) === 0 }
@@ -101,6 +112,7 @@ export function diskSyncEnd(job: SyncJob): boolean {
 export function diskSyncFolder(path: Uint8Array): boolean {
   const fd = open(path, O_RDONLY, 0)
   if (fd < 0) return false
-  const ok = diskSync(fd)
+  // `fdatasync` may leave out what is only a new name.
+  const ok = __platform__ === 0 ? fcntl(fd, F_FULLFSYNC, 0) !== -1 : fsync(fd) === 0
   return close(fd) === 0 && ok
 }

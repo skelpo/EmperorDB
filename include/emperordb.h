@@ -69,7 +69,8 @@ int32_t emperor_backup(emperor_db *db, EMPEROR_BYTES folder, uint32_t folder_len
 uint32_t emperor_bucket(emperor_db *db, EMPEROR_BYTES name, uint32_t name_length);
 int32_t emperor_put(emperor_db *db, uint32_t bucket, EMPEROR_BYTES key, uint32_t key_length, EMPEROR_BYTES value, uint32_t value_length);
 int32_t emperor_delete(emperor_db *db, uint32_t bucket, EMPEROR_BYTES key, uint32_t key_length);
-/* Returns how many bytes the value has, -1 when there is none. It is copied only if `out` has room for all of it. */
+/* Returns how many bytes the value has, -1 when there is none, and -2 when nobody can say: after an error, which
+ * emperor_status has, or with the number of no bucket. It is copied only if `out` has room for all of it. */
 int32_t emperor_get(emperor_db *db, uint32_t bucket, EMPEROR_BYTES key, uint32_t key_length, EMPEROR_OUT out, uint32_t out_length);
 
 /* All keys from `from` on, in their order. The bucket may change meanwhile. */
@@ -132,7 +133,8 @@ bool emperor_is_null(emperor_row *row, uint32_t field);
 bool emperor_get_bool(emperor_row *row, uint32_t field);
 int32_t emperor_get_i32(emperor_row *row, uint32_t field);
 int64_t emperor_get_i64(emperor_row *row, uint32_t field);
-/* Returns how many bytes the text has, -1 for null. It is copied only if `out` has room for all of it. */
+/* Returns how many bytes the text has, -1 for null, and -2 when a long text cannot be read any more: after an error, which
+ * emperor_status has, or because the row has changed since it was read. It is copied only if `out` has room for all of it. */
 int32_t emperor_get_text(emperor_row *row, uint32_t field, EMPEROR_OUT out, uint32_t out_length);
 
 /* ---- Queries: rows in the order of an index ---- */

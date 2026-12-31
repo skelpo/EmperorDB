@@ -81,7 +81,10 @@ pub unsafe fn open_store(folder: &str, frames: u32) -> Box<Engine> {
     if e.status == OK && other_log_goes_on(&mut e) && begin_checkpoint(&mut e, false) == OK && finish_checkpoint(&mut e) == OK { e.status = replay(&mut e) }
     if e.status == OK {
         e.generation += 2;
-        checkpoint(&mut e);
+        if begin_checkpoint(&mut e, true) == OK {
+            e.head_is_safe = disk_sync(log_of(&e, e.generation));
+            if e.head_is_safe { finish_checkpoint(&mut e); } else { e.status = IO_ERROR }
+        }
     }
     e
 }

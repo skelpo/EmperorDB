@@ -2,7 +2,7 @@
 # all.sh [long]: all tests as compiled programs, side by side: formats, tree, transactions, damage and crashes on the
 # simulated disk, both engines on real files, and real kills. `long` adds 30,000 kills and over 10,000 simulated crashes.
 # With BLOOD, that compiler, the Blood twin takes part too.
-# PERRY is the compiler, DATA an empty folder for database files (a folder in memory is fine: a kill shows the same there).
+# EXAMPLES are the languages to try, or all that are there. PERRY is the compiler, DATA an empty folder for database files (a folder in memory is fine: a kill shows the same there).
 set -u
 cd "$(dirname "$0")/.."; E=$PWD; mkdir -p out; bad=0
 : "${PERRY:?}" "${DATA:?}"
@@ -29,7 +29,7 @@ a=()
 part formats out/formats & a+=($!); part rows out/rows & a+=($!); part damage sim damage & a+=($!); part transactions sim transactions & a+=($!); part tables sim tables 1 30 & a+=($!); part shared sim shared & a+=($!); part errors sim errors & a+=($!); part catalog sim catalog 1 40 & a+=($!); part alter sim alter 1 40 & a+=($!); part lib sim lib-test 1 200 & a+=($!); part backup sim backup 1 60 & a+=($!); part steps1 sim steps 1 2 & a+=($!); part steps2 sim steps 3 2 & a+=($!); part steps3 sim steps 5 2 & a+=($!)
 part tree1 out/tree 1 8 6000 & a+=($!); part tree2 out/tree 9 8 6000 & a+=($!)
 part crash1 sim crash 1 40 & a+=($!); part crash2 sim crash 41 40 & a+=($!)
-mkdir -p "$DATA/long" "$DATA/long2"; mkdir -p "$DATA/tool"; part tool node test/tool.ts "$E/out/emperor" "$E/out/tool-make" "$DATA/tool" & a+=($!); mkdir -p "$DATA/guard"; part guard test/lib-guard.sh "$E/out/lib-guard" "$DATA/guard" & a+=($!); mkdir -p "$DATA/js"; part js env EMPERORDB="$E/out/lib/libemperordb.$([ "$(uname)" = Darwin ] && echo dylib || echo so)" node --experimental-ffi --no-warnings js/test.mjs "$DATA/js" & a+=($!); part examples examples/run.sh out/lib & a+=($!); mkdir -p "$DATA/open"; part open test/lib-open.sh "$E/out/example-c" "$DATA/open" & a+=($!); part long out/long "$DATA/long" 1 15 10000 300 8192 memory & a+=($!)
+mkdir -p "$DATA/long" "$DATA/long2"; mkdir -p "$DATA/tool"; part tool node test/tool.ts "$E/out/emperor" "$E/out/tool-make" "$DATA/tool" & a+=($!); mkdir -p "$DATA/guard"; part guard test/lib-guard.sh "$E/out/lib-guard" "$DATA/guard" & a+=($!); mkdir -p "$DATA/js"; part js env EMPERORDB="$E/out/lib/libemperordb.$([ "$(uname)" = Darwin ] && echo dylib || echo so)" node --experimental-ffi --no-warnings js/test.mjs "$DATA/js" & a+=($!); mkdir -p "$DATA/race"; part race env EMPERORDB="$E/out/lib/libemperordb.$([ "$(uname)" = Darwin ] && echo dylib || echo so)" node --experimental-ffi --no-warnings js/race.mjs "$DATA/race" & a+=($!); part examples examples/run.sh out/lib ${EXAMPLES:-} & a+=($!); mkdir -p "$DATA/open"; part open test/lib-open.sh "$E/out/example-c" "$DATA/open" & a+=($!); part long out/long "$DATA/long" 1 15 10000 300 8192 memory & a+=($!)
 part twins test/twins.sh "$E/out/store" "$E/rust/target/release/store_tool" "$DATA/twins" & a+=($!)
 [ -n "${BLOOD:-}" ] && { part twins-blood test/twins.sh "$E/out/store" "$E/out/blood" "$DATA/twins-blood" & a+=($!); }
 all "${a[@]}"; a=()

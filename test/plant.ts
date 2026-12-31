@@ -24,7 +24,8 @@ function run(i: number): Promise<void> {
   symlinkSync(resolve("node_modules"), join(dir, "node_modules"))
   const onDisk = test === "crash" || test === "damage" || test === "transactions" || test === "tables" || test === "shared" || test === "errors" || test === "catalog" || test === "alter" || test === "lib" || test === "steps" || test === "long-sim" || test === "backup"
   if (onDisk) for (const f of ["disk", "sync"]) cpSync(`test/${f}.sim.ts`, join(dir, `src/${f}.ts`))
-  const text = readFileSync(file, "utf8")
+  if (onDisk) writeFileSync(join(dir, "lib/emperordb.ts"), readFileSync("lib/emperordb.ts", "utf8").replace("const LOG = 32 << 20", "const LOG = 1 << 20"))
+  const text = readFileSync(join(dir, file), "utf8")
   if (text.split(from).length !== 2) throw new Error(`${file} has not exactly one: ${from}`)
   writeFileSync(join(dir, file), text.replace(from, () => to))
   const began = Date.now()

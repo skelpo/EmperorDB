@@ -1,7 +1,7 @@
 // crash.ts [first seed] [seeds]: random changes on the simulated disk, which loses its power or fails
 // at a random call, also in the middle of a recovery. After each, the database must have a state that it
 // went through, not older than the last one that was confirmed. Then it goes on from there.
-import { type Engine, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
+import { type Engine, IO_ERROR, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { begin, closeStore, commit, create, del, end, openForReading, openStore, put, undo } from "../src/store.ts"
 import { cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { treeProblem } from "../src/check.ts"
@@ -75,6 +75,38 @@ function compare(e: Engine, history: Change[][], seq: number): void {
     freeCursor(cursor)
   }
 }
+
+/**
+ * The power goes again and again while a small database is brought in order. Each time that writes the same journal, so the
+ * parts of an earlier one that lasted can make it whole before its sync.
+ */
+function cutAgainAndAgain(seed: number): void {
+  rng = Math.imul(seed, 0x9e3779b1) | 1
+  place = "cut again, seed " + seed
+  simReset(seed); simPlan(0, 0)
+  if (create(folder, 4096 * 8) !== OK) fail("create")
+  let e = openStore(folder, 64)
+  const history: Change[][] = []
+  for (let i = 0; i < 3; i++) {
+    const c: Change = { tree: 0, key: i, size: 100, value: i, put: true }, n = keyOf(i)
+    valueOf(c)
+    if (put(e, USED[0], key, n, value, c.size, 5n) !== OK || commit(e) !== OK) fail("a change")
+    history.push([c])
+  }
+  simPlan(1, 0); commit(e); closeStore(e); simCrash()
+  for (let round = 0; round < 30; round++) {
+    simPlan(1 + random(8), 0)
+    e = openStore(folder, 64)
+    const status = storeStatus(e)
+    if (status !== OK && status !== IO_ERROR) fail(`open gives ${status} in round ${round}`)
+    closeStore(e); simCrash()
+  }
+  e = openStore(folder, 64)
+  if (storeStatus(e) !== OK) fail("the last open gives " + storeStatus(e))
+  compare(e, history, 3)
+  closeStore(e)
+}
+for (let seed = 1; seed <= 300; seed++) cutAgainAndAgain(seed)
 
 for (let seed = first; seed < first + seeds; seed++) {
   rng = Math.imul(seed, 0x9e3779b1) | 1

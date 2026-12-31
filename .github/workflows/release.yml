@@ -1,0 +1,108 @@
+# A release: the tag v1.2.3 builds the library on each system, runs all tests there, and publishes version 1.2.3 on npm and on
+# GitHub. npm trusts this file (its name and the environment `npm` are registered there), so no password or token is stored.
+# Started by hand it does the same without publishing.
+name: release
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+env:
+  PERRY_RELEASE: nightly-v0.5.1663-20261229-r545a1-ge01216d3
+
+jobs:
+  library:
+    strategy:
+      matrix:
+        include:
+          - { system: linux-x64, on: ubuntu-24.04, perry: perry-linux-x86_64, sha256: 626d753e16693f3d9ad195549c0068ec8ccf9ffcb925e2db7eca74dab2acf600, march: x86-64-v2 }
+          - { system: darwin-arm64, on: macos-15, perry: perry-macos-aarch64, sha256: b76dd6e322b57214f81090b5b43fb6b2dd23e30f3f38e0a294b96996e90ecb4f, march: "" }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26.15.1 }
+      - name: Perry
+        env: { ARCHIVE: "${{ matrix.perry }}", SHA256: "${{ matrix.sha256 }}" }
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/perry.tar.gz" "https://github.com/PerryTS/perry/releases/download/$PERRY_RELEASE/$ARCHIVE.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/perry.tar.gz" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/perry" && tar xzf "$RUNNER_TEMP/perry.tar.gz" -C "$RUNNER_TEMP/perry"
+          bin=$(dirname "$(find "$RUNNER_TEMP/perry" -type f -name perry | head -1)")
+          echo "PERRY=$bin/perry" >> "$GITHUB_ENV"; echo "PERRY_RUNTIME_DIR=$bin" >> "$GITHUB_ENV"
+      - run: npm ci --ignore-scripts
+      - name: All tests
+        env: { EXAMPLES: "c cpp rust python node typescript" }
+        run: |
+          DATA=$([ "$(uname)" = Linux ] && mktemp -d /dev/shm/emperor-XXXXXX || mktemp -d) test/all.sh
+      - name: The library
+        env: { MARCH: "${{ matrix.march }}" }
+        run: |
+          lib/build.sh out/release-lib
+          if [ "$(uname)" = Linux ]; then
+            newest=$(objdump -T out/release-lib/libemperordb.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+            [ "$(printf '%s\n' GLIBC_2.34 "$newest" | sort -V | tail -1)" = GLIBC_2.34 ] || { echo "it needs $newest"; exit 1; }
+          fi
+          EMPERORDB=$PWD/out/release-lib/$([ "$(uname)" = Darwin ] && echo libemperordb.dylib || echo libemperordb.so) node --experimental-ffi --no-warnings js/test.mjs "$(mktemp -d)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "lib-${{ matrix.system }}", path: out/release-lib, if-no-files-found: error }
+
+  package:
+    needs: library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26.15.1 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: out/libs }
+      - name: Pack
+        run: |
+          version=0.0.0-test; [ "$GITHUB_REF_TYPE" = tag ] && version=${GITHUB_REF_NAME#v}
+          # What has changed is the text of the release, so a version without it is not published.
+          awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          [ "$GITHUB_REF_TYPE" != tag ] || grep -q . notes.md || { echo "CHANGELOG.md has nothing about $version"; exit 1; }
+          lib/pack.sh "$version" out/release linux-x64=out/libs/lib-linux-x64 darwin-arm64=out/libs/lib-darwin-arm64
+          mv notes.md out/release/
+      - name: Install it like anybody else and run the example
+        run: |
+          d=$(mktemp -d); cp examples/javascript/main.mjs "$d/"; cd "$d"; echo '{ "type": "module" }' > package.json
+          npm install --ignore-scripts "$GITHUB_WORKSPACE"/out/release/emperordb-*.tgz
+          node --experimental-ffi --no-warnings main.mjs "$d/data" | diff - "$GITHUB_WORKSPACE/examples/expected.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: release, path: out/release, if-no-files-found: error }
+
+  npm:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions: { id-token: write }
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26.15.1 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: release }
+      - run: |
+          sha256sum -c SHA256SUMS
+          npm publish "./emperordb-${GITHUB_REF_NAME#v}.tgz" --access public
+
+  github:
+    if: github.ref_type == 'tag'
+    needs: npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: release }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --title "EmperorDB ${GITHUB_REF_NAME#v}" --notes-file notes.md ./*.tar.gz ./*.tgz SHA256SUMS

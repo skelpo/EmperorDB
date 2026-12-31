@@ -4,8 +4,9 @@ import * as L from "../lib/emperordb.ts"
 import { engineOf, treeOf } from "./lib-inside.ts"
 import { check as wholeProblem } from "../src/verify.ts"
 import { create } from "../src/store.ts"
+import { folderAbove } from "../src/folder.ts"
 import { durableSeq, lastSeq } from "../src/access.ts"
-import { simCrash, simPlan, simReset } from "../src/disk.ts"
+import { simCalls, simCrash, simDamage, simForget, simNoFolders, simPlan, simPlanReads, simReset, simUnsure } from "../src/disk.ts"
 
 let checks = 0, failed = 0, rng = 1, place = "fixed"
 function check(ok: boolean, what: string): void { checks++; if (!ok) { failed++; if (failed < 20) console.log(`FAILED ${place}: ${what}`) } }
@@ -14,7 +15,7 @@ function random(n: number): number { rng ^= rng << 13; rng ^= rng >>> 17; rng ^=
 const b = (s: string): Uint8Array => new TextEncoder().encode(s), str = (x: Uint8Array): string => new TextDecoder().decode(x)
 const folder = b("d"), out = new Uint8Array(300_000), none = new Uint8Array(0)
 type Db = ReturnType<typeof L.emperor_open>; type Table = ReturnType<typeof L.emperor_table_open>; type Row = ReturnType<typeof L.emperor_row_new>; type Query = ReturnType<typeof L.emperor_query_new>
-const { EMPEROR_OK: OK, EMPEROR_NOT_FOUND: NOT_FOUND, EMPEROR_BAD_ARGUMENT: BAD, EMPEROR_EXISTS: EXISTS, EMPEROR_OTHER_TABLE: OTHER, EMPEROR_MORE: MORE, EMPEROR_IN_USE: IN_USE, EMPEROR_TOO_LARGE: TOO_LARGE, EMPEROR_READ_ONLY: READ_ONLY } = L
+const { EMPEROR_OK: OK, EMPEROR_NOT_FOUND: NOT_FOUND, EMPEROR_BAD_ARGUMENT: BAD, EMPEROR_EXISTS: EXISTS, EMPEROR_OTHER_TABLE: OTHER, EMPEROR_MORE: MORE, EMPEROR_IN_USE: IN_USE, EMPEROR_TOO_LARGE: TOO_LARGE, EMPEROR_READ_ONLY: READ_ONLY, EMPEROR_DAMAGED: DAMAGED, EMPEROR_IO_ERROR: IO_ERROR } = L
 function fresh(seed = 3, pages = 256): Db { simReset(seed); is(create(folder, 4096 * pages), OK, "create"); return L.emperor_open(folder, 1, 0) }
 const table = (db: Db, d: string, name = "t"): Table => L.emperor_table_open(db, b(name), b(d))
 function textOf(r: Row, f: number): string | null { const n = L.emperor_get_text(r, f, out); return n < 0 ? null : str(out.subarray(0, n)) }
@@ -50,7 +51,8 @@ function tidy(t: Table): number { let s = MORE; while (s === MORE) s = L.emperor
   for (let i = 1; i <= 20; i++) { L.emperor_row_clear(r); L.emperor_set_text(r, 1, b("s" + i)); L.emperor_set_i32(r, 2, i % 4); is(L.emperor_insert(r), OK, "insert"); is(L.emperor_row_id(r), BigInt(i), "the next id") }
   L.emperor_row_free(r); L.emperor_table_close(t)
   const seq = lastSeq(engineOf(db))
-  for (const d of ["id i64, slug text", "id i64, slug text, n i64", "id i64, slug text, n i32 null", "id i64, slug text null, n i32", "id i64, slug text, m i32", "id i64, m text was slug", "id i64, m text was slug, n i64", "id i64, m text was slug, n i32, x text", "id i64, slug text, n i32, x text", "slug i64, id text, n i32", "id i64, a text was slug, n i32, x text"]) opened(db, d, OTHER, "does not fit")
+  for (const d of ["id i64, slug text", "id i64, slug text, n i64", "id i64, slug text, n i32 null", "id i64, slug text null, n i32", "id i64, slug text, m i32", "id i64, m text was slug", "id i64, m text was slug, n i64", "id i64, m text was slug, n i32, x text", "id i64, slug text, n i32, x text", "slug i64, id text, n i32", "id i64, a text was slug, n i32, x text", "x i64, id i64, slug text, n i32", "id i64, a text was slug, b text was slug, n i32", "id i64, a text was slug, b text was a, n i32"]) opened(db, d, OTHER, "does not fit")
+  opened(db, "x i64, slug text, n i32; drop id", BAD, "the id cannot go")
   is(lastSeq(engineOf(db)), seq, "nothing has changed")
   // Another order, a new name, new fields in the middle, one that goes.
   t = table(db, "id i64, lang text = 'en', name text was slug, more i32 null; index lang, name desc; unique name; drop n"); r = L.emperor_row_new(t)
@@ -114,6 +116,80 @@ function tidy(t: Table): number { let s = MORE; while (s === MORE) s = L.emperor
   for (const on of [true, false]) for (const big of [-4n, 0n, 4n]) { const q = L.emperor_query_new(t, b("on, big desc")); put(q, on); put(q, big); L.emperor_where_from(q); is(all(q), sorted(v => v.on === on && v.big <= big, ["big", -1]), `on ${on}, big down from ${big}`) }
   const q = L.emperor_query_new(t, none); L.emperor_where_i64(q, 100n); L.emperor_where_from(q); is(all(q), sorted(v => v.id >= 100n), "ids from 100")
   L.emperor_row_free(r); L.emperor_table_close(t); L.emperor_close(db)
+}
+{ // damage is never taken for "there is no database", and nothing is made over it
+  const made = (): void => { const db = fresh(); L.emperor_put(db, L.emperor_bucket(db, b("k")), b("x"), b("y")); is(L.emperor_backup(db, b("b")), OK, "backup"); is(L.emperor_close(db), OK, "close") }
+  const looks = (want: number, what: string): void => { for (const how of [L.EMPEROR_CREATE, 0, L.EMPEROR_ONLY_READ]) { const db = L.emperor_open(b("b"), 1, how); is(L.emperor_status(db), want, `${what}, ${how}`); L.emperor_close(db) } }
+  for (const at of [0, 40, 100, 16383]) { made(); simDamage(4, at, 1); simPlan(0, 0); looks(DAMAGED, "a copy with a damaged first page"); is(simCalls(), 0, "nothing was written") }
+  made(); simForget(4); simPlan(0, 0); looks(DAMAGED, "a copy without its pages"); is(simCalls(), 0, "nothing was written")
+  made(); simUnsure(true); simPlan(0, 0); looks(IO_ERROR, "nobody can say what is there"); is(simCalls(), 0, "nothing was written"); simUnsure(false)
+  const db = L.emperor_open(b("b"), 1, L.EMPEROR_CREATE); is(L.emperor_get(db, L.emperor_bucket(db, b("k")), b("x"), out), 1, "all is there again"); L.emperor_close(db)
+}
+for (const [path, above] of [["d", "."], ["d/", "."], ["a/d", "a"], ["a/d//", "a"], ["a//d", "a"], ["/d", "/"], ["//d/", "/"], ["/", "/"], ["/a/b/d", "/a/b"], ["./d", "."], ["../d", ".."], ["ä/ö", "ä"]]) { const p = new Uint8Array(b(path).length + 2).fill(9); folderAbove(b(path), p); is(str(p.subarray(0, p.indexOf(0))), above, "the folder above " + path) }
+{ // a database in a new folder, with the power gone at any call: either it can be made again, or it has what was committed
+  let cuts = 0, kept = 0
+  for (let cut = 1, all = false; !all && failed === 0; cut++) for (let seed = 1; seed <= 12; seed++) {
+    place = `new folder, cut ${cut}, seed ${seed}`; simReset(seed * 100 + cut); simNoFolders(); simPlan(cut, 0)
+    let db = L.emperor_open(folder, 1, L.EMPEROR_CREATE), safe = false
+    const k = L.emperor_bucket(db, b("k"))
+    if (k !== 0 && L.emperor_put(db, k, b("x"), b("y")) === OK) safe = L.emperor_commit(db) === OK
+    if (simCalls() < cut) all = true
+    if (all) simPlan(0, 0)
+    const copied = safe && L.emperor_backup(db, b("b")) === OK
+    if (!all) cuts++; else is(copied, true, "a copy into a new folder")
+    simCrash(); simPlan(0, 0)
+    db = L.emperor_open(folder, 1, 0); const there = L.emperor_status(db); check(there === OK || (there === NOT_FOUND && !safe), `status ${there}, committed ${safe}`); L.emperor_close(db)
+    db = L.emperor_open(folder, 1, L.EMPEROR_CREATE); is(L.emperor_status(db), OK, "opened again")
+    const n = L.emperor_get(db, L.emperor_bucket(db, b("k")), b("x"), out); if (safe) { is(n, 1, "what was committed"); kept++ }
+    L.emperor_close(db)
+    if (copied) { db = L.emperor_open(b("b"), 1, L.EMPEROR_ONLY_READ); is(L.emperor_status(db), OK, "the copy in a new folder"); L.emperor_close(db) }
+  }
+  check(cuts > 100 && kept >= 12, `${cuts} cuts, ${kept} commits`)
+  for (let fail = 1; failed === 0; fail++) { // or a call fails
+    place = `new folder, call ${fail} fails`; simReset(fail); simNoFolders(); simPlan(0, fail)
+    let db = L.emperor_open(folder, 1, L.EMPEROR_CREATE); const status = L.emperor_status(db), end = simCalls() < fail
+    is(status, end ? OK : IO_ERROR, "open"); L.emperor_close(db); simPlan(0, 0)
+    db = L.emperor_open(folder, 1, L.EMPEROR_CREATE); is(L.emperor_status(db), OK, "and then it works"); L.emperor_close(db)
+    if (end) { check(fail > 10, `only ${fail} calls`); break }
+  }
+  place = "fixed"
+}
+{ // a new description that is refused has changed nothing, whatever it was refused for
+  const db = fresh(3, 2000), n = Array.from({ length: 254 }, (_, i) => `, f${i} i32 = ${i}`).join("")
+  let t = table(db, "id i64, a text" + n + "; index a"), r = L.emperor_row_new(t); L.emperor_set_text(r, 1, b("one")); is(L.emperor_insert(r), OK, "insert"); L.emperor_row_free(r); L.emperor_table_close(t)
+  opened(db, "id i64, b text null, c text was a, x i32 = 1" + n.replace(", f7 i32 = 7", "") + "; drop f7", BAD, "257 fields")
+  const seq = lastSeq(engineOf(db))
+  opened(db, "id i64, c text was a, x i32 = 1" + n.replace(", f7 i32 = 7", "") + "; index c; drop f7", TOO_LARGE, "a field that is gone still counts")
+  opened(db, "id i64, a text, g8 i32 was f8, x i32 = 1" + n.replace(", f7 i32 = 7", "").replace(", f8 i32 = 8", "") + "; drop f7", TOO_LARGE, "with a new name")
+  is(lastSeq(engineOf(db)), seq, "nothing has changed")
+  t = table(db, "id i64, a text" + n + "; index a"); is(L.emperor_table_status(t), OK, "the old description"); is(lastSeq(engineOf(db)), seq, "still nothing")
+  r = L.emperor_row_new(t); is(L.emperor_read(r, 1n), OK, "read"); is(L.emperor_get_i32(r, 9), 7, "f7 is there"); is(textOf(r, 1), "one", "a too"); L.emperor_row_free(r); L.emperor_table_close(t)
+  // One that fits is one change, so that a crash cannot leave half of it.
+  t = table(db, "id i64, c text was a, g8 i32 was f8" + n.replace(", f7 i32 = 7", "").replace(", f8 i32 = 8", "") + "; index c desc; drop f7"); is(L.emperor_table_status(t), OK, "a field less, two names"); is(lastSeq(engineOf(db)), seq + 1n, "one change")
+  r = L.emperor_row_new(t); is(L.emperor_read(r, 1n), OK, "read"); is(textOf(r, 1), "one", "c"); is(L.emperor_get_i32(r, 2), 8, "g8"); L.emperor_row_free(r); is(tidy(t), OK, "tidied"); L.emperor_table_close(t); is(wholeProblem(engineOf(db)), "", "whole")
+  L.emperor_table_close(table(db, "id i64, n text", "u")); let u = table(db, "id i64, m text was n", "u"); is(L.emperor_table_status(u), OK, "only a name, as long as the old one"); L.emperor_table_close(u); u = table(db, "id i64, n text", "u"); is(L.emperor_table_status(u), OTHER, "it has the new one"); L.emperor_table_close(u); L.emperor_close(db)
+}
+{ // a value that cannot be read is not a value that is not there
+  let missed = 0, seen = 0
+  const d = "id i64, a text, long text null"
+  for (let fail = 1; fail <= 12; fail++) {
+    let db = fresh(5, 2000), k = L.emperor_bucket(db, b("k")), t = table(db, d), r = L.emperor_row_new(t)
+    for (let i = 0; i < 2500; i++) L.emperor_put(db, k, b("k" + i), new Uint8Array(900).fill(i & 255)); L.emperor_put(db, k, b("long"), new Uint8Array(200000).fill(3))
+    L.emperor_set_text(r, 1, b("a")); L.emperor_set_text(r, 2, new Uint8Array(200000).fill(4)); is(L.emperor_insert(r), OK, "insert"); L.emperor_row_free(r); L.emperor_table_close(t); L.emperor_close(db)
+    for (const what of ["key", "long", "scan", "text"]) {
+      place = `read ${fail} fails, ${what}`; db = L.emperor_open(folder, 1, 0); k = L.emperor_bucket(db, b("k")); t = table(db, d); r = L.emperor_row_new(t); const s = L.emperor_scan_new(db, k, b("long"))
+      for (let i = 0; i < 400; i++) L.emperor_get(db, k, b("k" + (i * 7 % 2500)), out) // other pages take the memory
+      if (what === "text") is(L.emperor_read(r, 1n), OK, "read"); if (what === "scan") is(L.emperor_scan_next(s), OK, "scan"); is(L.emperor_status(db), OK, "so far")
+      simPlanReads(fail)
+      const n = what === "key" ? L.emperor_get(db, k, b("k1234"), out) : what === "long" ? L.emperor_get(db, k, b("long"), out) : what === "scan" ? L.emperor_scan_value(s, out) : L.emperor_get_text(r, 2, out)
+      simPlanReads(0)
+      if (L.emperor_status(db) === OK) { missed++; is(n, what === "key" ? 900 : 200000, "no read failed") }
+      else { seen++; is(n, -2, "it says so"); is(L.emperor_status(db), IO_ERROR, "and why"); is(L.emperor_get(db, k, b("k1"), out), -2, "and goes on saying it"); is(L.emperor_get(db, k, b("none"), out), -2, "of every key") }
+      L.emperor_scan_free(s); L.emperor_row_free(r); L.emperor_table_close(t); L.emperor_close(db)
+    }
+  }
+  place = "fixed"; check(seen > 15, `${seen} reads failed, ${missed} did not`)
+  const db = fresh(), k = L.emperor_bucket(db, b("k")); is(L.emperor_get(db, k + 1, b("x"), out), -2, "no bucket"); is(L.emperor_get(db, k, none, out), -1, "no key is empty"); is(L.emperor_get(db, k, new Uint8Array(1025), out), -1, "nor so long"); L.emperor_close(db)
 }
 
 const first = Number(process.argv[2] ?? 1), seeds = Number(process.argv[3] ?? 40)

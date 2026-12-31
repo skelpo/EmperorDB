@@ -179,9 +179,14 @@ function progressKey(k: Uint8Array, tree: u32): u32 {
  * Indexes have the numbers of their order in `indexes`; one can be read once `indexIsReady` says so.
  */
 export function openTable(e: Engine, name: Uint8Array, fields: Uint8Array, fieldCount: u32, indexes: Uint8Array, indexCount: u32): Table {
+  return openChanged(e, name, fields, fieldCount, indexes, indexCount, fields, 0)
+}
+/** The same after `dropIn` and `renameIn` have changed the definition: `size` bytes of `changed`, or 0. All of it is one change, or none. */
+export function openChanged(e: Engine, name: Uint8Array, fields: Uint8Array, fieldCount: u32, indexes: Uint8Array, indexCount: u32, changed: Uint8Array, size: u32): Table {
   if (e.status !== OK) return refusedTable(e.status)
   if (e.inside || name.length === 0 || name.length > 255 || !isDescription(fields, fieldCount, indexes, indexCount)) return refusedTable(BAD_ARGUMENT)
   using key = alloc(u8, name.length + 1)
+  using had = alloc(u8, ROOM)
   using old = alloc(u8, ROOM)
   using now = alloc(u8, ROOM)
   using used = alloc(u8, TREES)
@@ -189,11 +194,13 @@ export function openTable(e: Engine, name: Uint8Array, fields: Uint8Array, field
   key.set(name, 1)
   const kn: u32 = name.length + 1, at = find(e, CATALOG, key, kn)
   if (e.status !== OK) return refusedTable(e.status)
-  let oldSize: u32 = 0, oldFields: u32 = 0, versions: u32 = 0
+  let hadSize: u32 = 0, oldFields: u32 = 0, versions: u32 = 0
   if (at !== 0) {
-    oldSize = valueSize(e.mem!, at)
-    if (oldSize > ROOM || !readValue(e, at, old)) return refusedTable(e.status === OK ? DAMAGED : e.status)
-    if (old[0] !== VERSION) return refusedTable(OTHER_TABLE)
+    hadSize = valueSize(e.mem!, at)
+    if (hadSize > ROOM || !readValue(e, at, had)) return refusedTable(e.status === OK ? DAMAGED : e.status)
+    if (had[0] !== VERSION) return refusedTable(OTHER_TABLE)
+    if (size === 0) old.set(had)
+    else old.set(changed.subarray(0, size))
     oldFields = r16(old, 2)
     versions = r16(old, 12)
   }
@@ -275,7 +282,7 @@ export function openTable(e: Engine, name: Uint8Array, fields: Uint8Array, field
   }
   now[1] = all
   if (r32(now, 4) === 0 || r32(now, 8) === 0) return refusedTable(TOO_LARGE)
-  if (to !== oldSize || !same(now, 0, old, 0, to)) {
+  if (to !== hadSize || !same(now, 0, had, 0, to)) {
     const status = put(e, CATALOG, key, kn, now, to, 0n)
     if (status !== OK) return refusedTable(status)
   }
@@ -332,17 +339,21 @@ export function renameField(e: Engine, table: Uint8Array, from: Uint8Array, to: 
   key.set(table, 1)
   const size = readDefinition(e, key, d)
   if (size === 0) return e.status === OK ? NOT_FOUND : e.status
-  const at = fieldNamed(d, from)
-  if (at === 0) return NOT_FOUND
-  const other = fieldNamed(d, to)
-  if (other === at) return OK
-  if (other !== 0) return EXISTS
+  const now = renameIn(d, size, from, to)
+  if (now === size && same(from, 0, to, 0, to.length)) return OK // it has the name
+  return now < 0 ? -now : put(e, CATALOG, key, key.length, d, now, 0n)
+}
+/** The same in a definition of `size` bytes, with room for the name. Returns its new size, or -status, and then nothing has changed. */
+export function renameIn(d: Uint8Array, size: u32, from: Uint8Array, to: Uint8Array): i32 {
+  const at = fieldNamed(d, from), other = fieldNamed(d, to)
+  if (at === 0) return -NOT_FOUND
+  if (other !== 0) return other === at ? size : -EXISTS
   const now: u32 = size - from.length + to.length
-  if (now > ROOM) return TOO_LARGE
+  if (now > ROOM) return -TOO_LARGE
   d.copyWithin(at + 3 + to.length, at + 3 + from.length, size)
   d[at + 2] = to.length
   d.set(to, at + 3)
-  return put(e, CATALOG, key, key.length, d, now, 0n)
+  return now
 }
 
 /**
@@ -358,9 +369,14 @@ export function dropField(e: Engine, table: Uint8Array, name: Uint8Array): i32 {
   key.set(table, 1)
   const size = readDefinition(e, key, d)
   if (size === 0) return e.status === OK ? NOT_FOUND : e.status
+  const now = dropIn(d, size, name)
+  return now < 0 ? -now : put(e, CATALOG, key, key.length, d, now, 0n)
+}
+/** The same in a definition of `size` bytes. Returns its new size, or -status, and then nothing has changed. */
+export function dropIn(d: Uint8Array, size: u32, name: Uint8Array): i32 {
   const at = fieldNamed(d, name)
-  if (at === 0) return NOT_FOUND
-  if (at === fieldsAt(d)) return BAD_ARGUMENT
+  if (at === 0) return -NOT_FOUND
+  if (at === fieldsAt(d)) return -BAD_ARGUMENT
   let number: u32 = 0
   for (let x: u32 = fieldsAt(d); x !== at; x += fieldSize(d, x)) number++
   let x: u32 = indexesAt(d)
@@ -372,7 +388,7 @@ export function dropField(e: Engine, table: Uint8Array, name: Uint8Array): i32 {
   d[at + 1] = DROPPED
   d[at + 2] = 0
   d.copyWithin(at + 3, at + n, size)
-  return put(e, CATALOG, key, key.length, d, size - n + 3, 0n)
+  return size - n + 3
 }
 
 /** Copies the values that fields have for older rows into the layout. */

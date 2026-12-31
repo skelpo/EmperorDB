@@ -2,13 +2,13 @@
 // The copy must be the database after exactly one change, not older than the one at which it began. The power goes or a call
 // fails at any place, also in the middle of the copy: then the database has all that was confirmed, and in the other folder
 // there is no database or a whole one.
-import { BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, IO_ERROR, MORE, OK, READ_ONLY } from "../src/engine.ts"
+import { BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, IN_USE, IO_ERROR, MORE, OK, READ_ONLY } from "../src/engine.ts"
 import { begin, checkpoint, closeStore, commit, create, del, openForReading, openStore, put, synced, undo, writeGroup } from "../src/store.ts"
 import { beginBackup, stepBackup, stopBackup } from "../src/backup.ts"
 import { find } from "../src/tree.ts"
 import { treeProblem } from "../src/check.ts"
 import { checkpointCount, checkpointIsOpen, isUnsynced, copyValueOut, durableSeq, lastSeq, pageCount, rowCount, storeStatus, valueLength } from "../src/access.ts"
-import { simByte, simCalls, simCrash, simDamage, simForget, simFull, simPlan, simReset, simRoom, simSize, simSyncIsSlow } from "../src/disk.ts"
+import { diskClose, diskLock, diskOpenForReading, simByte, simCalls, simCrash, simDamage, simExists, simForget, simFull, simPlan, simReset, simRoom, simSize, simSyncIsSlow } from "../src/disk.ts"
 
 const first = Number(process.argv[2] ?? 1), seeds = Number(process.argv[3] ?? 60)
 let checks = 0, failed = 0, rng = 1, place = ""
@@ -93,6 +93,26 @@ function copyAll(e: Engine, atOnce = true, most = 1e6): number {
   check(copyAll(e) === OK, "again into the same folder")
   c = openStore(other, 400); compare(c, "the second copy"); closeStore(c); closeStore(e)
 
+  { // Another copy on its way into the folder: nothing there is touched, and nobody gets in between while this one runs.
+    simReset(13); e = start(300)
+    const theirs = diskOpenForReading(new Uint8Array([98, 0]))
+    check(diskLock(theirs, false), "the folder is free"); simPlan(0, 0)
+    check(beginBackup(e, other) === IN_USE && simCalls() === 0 && storeStatus(e) === OK, "somebody else is at it")
+    diskClose(theirs); check(beginBackup(e, other) === OK, "begin")
+    const late = diskOpenForReading(new Uint8Array([98, 0]))
+    while (stepBackup(e, true) === MORE) check(!diskLock(late, false), "the folder is ours until the end")
+    check(diskLock(late, false), "and free afterwards"); diskClose(late)
+    c = openStore(other, 400); compare(c, "the copy"); closeStore(c); closeStore(e)
+  }
+  // A copy that nobody has opened yet is damaged: it stays as it is.
+  for (const [file, at] of [[4, 100], [4, 40], [4, 0]]) {
+    simReset(14); e = start(300); check(copyAll(e) === OK, "a backup")
+    simDamage(file, at, 1); simPlan(0, 0)
+    c = openStore(other, 400); check(storeStatus(c) === DAMAGED, "damaged"); closeStore(c)
+    check(create(other, 4096 * 100) === EXISTS && beginBackup(e, other) === EXISTS && simCalls() === 0, "nothing is made over it")
+    simDamage(file, at, 1); c = openStore(other, 400); compare(c, "without the damage"); closeStore(c); closeStore(e)
+  }
+
   simReset(5) // closed in the middle
   e = start(300); beginBackup(e, other)
   for (let i = 0; i < 5; i++) stepBackup(e, true)
@@ -132,8 +152,8 @@ function copyAll(e: Engine, atOnce = true, most = 1e6): number {
   }
   simSyncIsSlow(false)
 
-  { // changes that are in no log yet when the copy begins a checkpoint are confirmed only when they are safe
-    simReset(9)
+  for (let seed = 1; seed <= 12; seed++) { // changes that are in no log yet when the copy begins a checkpoint are confirmed only when they are safe
+    rng = seed; simReset(9)
     e = start(200)
     for (let i = 0; i < 10; i++) check(change(e) === OK, "change")
     beginBackup(e, other); stepBackup(e, false); stepBackup(e, false)
@@ -187,6 +207,15 @@ function copyAll(e: Engine, atOnce = true, most = 1e6): number {
     check(copyAll(e) === OK, "again after a failed call"); closeStore(e)
   }
   check(calls > 15, `only ${calls} calls`)
+  let whole = 0, none = 0
+  for (let cut = 1; cut <= calls && failed === 0; cut++) for (let seed = 1; seed <= 8; seed++) { // the power goes at every call of the last part, and just after it
+    place = `cut ${cut}, seed ${seed}`; simReset(seed * 1000 + cut); e = start(100, 1000, 4096 * 60)
+    simPlan(cut, 0); const status = copyAll(e); closeStore(e); simCrash(); simPlan(0, 0)
+    c = openStore(other, 1000); if (storeStatus(c) === OK) { whole++; check(Number(lastSeq(c)) === 100, "all changes"); compare(c, "a whole copy") } else { none++; check(status !== OK, "a finished copy is gone") }
+    closeStore(c); e = openStore(folder, 1000); compare(e, "the original")
+    const want = simExists(4) ? EXISTS : OK; check(copyAll(e) === want, "again into the same folder"); closeStore(e)
+  }
+  place = "fixed"; check(whole > 3 && none > 50, `${whole} whole copies, ${none} times none`)
   longs = 15
 }
 
@@ -244,7 +273,7 @@ for (let seed = first; seed < first + seeds && failed === 0; seed++) {
     history.length = seq
     closeStore(e)
     // The next round copies into an empty folder, or over what is left of this one.
-    if (there) for (let file = 4; file < 8; file++) simForget(file)
+    if (there) for (const file of [4, 5, 6, 7, 9]) simForget(file)
     e = openStore(folder, frames)
     check(storeStatus(e) === OK, "open")
   }

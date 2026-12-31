@@ -9,7 +9,7 @@ import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, FRAMES_OF_ONE, freeEngine, GROUP
 import { claimedCount, entryCrc, entryPage, journalHeaderIsWhole, journalHeaderSize } from "./journal.ts"
 import { beginCheckpoint, finishCheckpoint, logOf, oweForLog, startLog, STEP, stepCheckpoint } from "./checkpoint.ts"
 import { stopBackup } from "./backup.ts"
-import { isUsed, JOURNAL, LOG_0, LOG_1, openFile, openOld, PAGES, syncFolder } from "./folder.ts"
+import { beginMaking, endMaking, JOURNAL, LOG_0, LOG_1, openFile, openOld, PAGES, whatIs } from "./folder.ts"
 import { freeOld, pagesOf } from "./long.ts"
 import { metaIsWhole, PAGE, pageIsWhole, sealPage, TREE_LIST, TREES, WITH_ROOM, writeMeta } from "./page.ts"
 import { growTable } from "./pool.ts"
@@ -19,15 +19,23 @@ import { takeBack, undoHasRoom } from "./undo.ts"
 
 const MOST_PAGES = 1 << 22 // of a journal; a larger count is no count
 
-/** Makes an empty database in a folder that is there. `logSize` is the size of each log file, in blocks of 4 KB. */
+/** Makes an empty database in a folder that is there, but not where one is, also a damaged one: EXISTS. `logSize` is the size of each log file, in blocks of 4 KB. */
 export function create(folder: Uint8Array, logSize: u32): i32 {
   if (logSize < 2 * BLOCK || logSize % BLOCK !== 0) return BAD_ARGUMENT
   using b = alloc(u8, GROUP)
-  if (isUsed(folder)) return EXISTS
+  const is = whatIs(folder)
+  if (is !== NOT_FOUND) return is === OK ? EXISTS : is
+  const pages = beginMaking(folder)
+  if (pages < 0) return IO_ERROR
+  const ok = makeFiles(folder, logSize, pages, b)
+  diskClose(pages)
+  return ok && endMaking(folder) ? OK : IO_ERROR
+}
+function makeFiles(folder: Uint8Array, logSize: u32, pages: i32, b: Uint8Array): boolean {
   b.fill(0, 0, PAGE)
   for (let file: u32 = LOG_0; file <= LOG_1; file++) {
     const fd = openFile(folder, file, true)
-    if (fd < 0) return IO_ERROR
+    if (fd < 0) return false
     let ok = true
     for (let at: u32 = 0; at < logSize && ok; at += GROUP) ok = diskWrite(fd, b, 0, logSize - at < GROUP ? logSize - at : GROUP, BigInt(at))
     if (file === LOG_1 && ok) {
@@ -36,17 +44,15 @@ export function create(folder: Uint8Array, logSize: u32): i32 {
     }
     ok = ok && diskSync(fd)
     diskClose(fd)
-    if (!ok) return IO_ERROR
+    if (!ok) return false
   }
-  const journal = openFile(folder, JOURNAL, true), pages = openFile(folder, PAGES, true)
-  let ok = journal >= 0 && pages >= 0 && diskSync(journal) && syncFolder(folder)
-  // The meta page comes last: with it the database is there. No tree has a page yet.
-  writeMeta(b, 0, 0n, 1n, 1, NO_PAGE)
+  const journal = openFile(folder, JOURNAL, true)
+  if (journal < 0) return false
+  const empty = diskSync(journal)
+  diskClose(journal)
+  writeMeta(b, 0, 0n, 1n, 1, NO_PAGE) // no tree has a page yet
   sealPage(b, 0)
-  ok = ok && diskWrite(pages, b, 0, PAGE, 0n) && diskSync(pages)
-  if (journal >= 0) diskClose(journal)
-  if (pages >= 0) diskClose(pages)
-  return ok ? OK : IO_ERROR
+  return empty && diskWrite(pages, b, 0, PAGE, 0n) && diskSync(pages)
 }
 
 /** Opens a database and brings it to its last durable change. Look at `status` before using it. */
@@ -91,7 +97,13 @@ function openAs(folder: Uint8Array, frames: u32, readOnly: boolean): Engine {
   // its header was lost: two generations are left out, so that none is used twice and the log is still the other one.
   if (e.status === OK) {
     e.generation = e.generation + 2n
-    checkpoint(e)
+    // An open that was cut off here may have left parts of the same journal. The first pages could make it whole again, so the
+    // header of the log that it names is safe before them.
+    if (beginCheckpoint(e, true) === OK) {
+      e.headIsSafe = diskSync(logOf(e, e.generation))
+      if (e.headIsSafe) finishCheckpoint(e)
+      else e.status = IO_ERROR
+    }
   }
   return e
 }

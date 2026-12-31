@@ -36,6 +36,7 @@ export class Backup {
   status: i32 = OK
   wanted: u64 = 0n // it has this change and all before it
   folder: Uint8Array | null = null
+  lock: i32 = -1 // the folder itself, open and locked
   pagesFile: i32 = -1
   journalFile: i32 = -1
   logFile0: i32 = -1

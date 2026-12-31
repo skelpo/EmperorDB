@@ -51,7 +51,7 @@ db.close() // commits, then closes
 `open` takes options: `open("data", { memory: 256, create: false, readOnly: true })`.
 
 - `memory`: how many MB the database may keep in memory. The default is 64.
-- `create`: `false` means: fail when there is no database.
+- `create`: `false` means: fail when there is no database. A damaged database is always an error, with both settings. `open` never makes a new one over it.
 - `readOnly`: write nothing. Many programs can read the same database at once like this, as long as none has it open for changes.
 
 ## Save: the one rule to remember
@@ -108,6 +108,10 @@ The kinds of fields:
 | `i64` | whole number, 64 bits | `bigint` |
 | `text` | text in UTF-8, up to 256 KB | `string` |
 | `bytes` | any bytes, up to 256 KB | `Uint8Array` |
+
+An `i64` can also be given as a `number`, but only up to 2^53 (`Number.MAX_SAFE_INTEGER`). JavaScript rounds larger ones, and then they could mean another row. So these are an error: use a `bigint` like `9007199254740993n`. The same goes for ids.
+
+A text comes back exactly as you saved it. If another program has saved bytes in a `text` field that are not UTF-8, reading them in JavaScript is an error. Describe the field as `bytes` to read them.
 
 There is no kind for numbers with a fraction, and none for dates. Store money in cents and a date as milliseconds in an `i64`.
 
@@ -176,7 +180,7 @@ db.transaction(() => {
 db.commit()
 ```
 
-After a crash either both changes are there or none. If your function throws an error, all its changes are taken back. It must not be `async`. One transaction can have up to 512 KB of changes; a commit can cover any number of transactions.
+After a crash either both changes are there or none. If your function throws an error, all its changes are taken back. It must not be `async`: such a function is refused before it starts. If it returns a promise in another way, it is taken back too, and the database takes no changes until that promise has ended. One transaction can have up to 512 KB of changes; a commit can cover any number of transactions.
 
 ## Backup
 
@@ -195,11 +199,11 @@ In JavaScript a call that fails throws an `EmperorError` with a `status`. In C t
 | 1 | `NOT_FOUND` | No such key or row. JavaScript gives `null` or `false` instead of an error. |
 | 2 | `BAD_ARGUMENT` | The call was wrong. Nothing has changed. |
 | 3 | `IO_ERROR` | The disk is full or broken. |
-| 4 | `DAMAGED` | The files are not what was written. |
+| 4 | `DAMAGED` | The files are not what was written. A value that cannot be read is this error, never `null`. |
 | 6 | `TOO_SMALL` | There is not enough memory for the changes since the last commit. Commit more often, or give it more. |
 | 7 | `EXISTS` | A row with this id or this unique value is there already. |
 | 8 | `TOO_LARGE` | A key, a value, a row or a transaction is too large. |
-| 9 | `IN_USE` | Another program has the database open. |
+| 9 | `IN_USE` | Another program has the database open, or makes a copy into the folder right now. |
 | 10 | `OTHER_TABLE` | The line of the table does not fit to the table in the database. |
 | 11 | `MORE` | There is more to do: call `tidy` again. |
 | 12 | `READ_ONLY` | The database is open for reading only. |

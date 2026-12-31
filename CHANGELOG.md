@@ -1,0 +1,31 @@
+# Changes
+
+## 0.1.1
+
+This version fixes ways to lose data in 0.1.0. Please update. The files are the same: a database of 0.1.0 opens as it is.
+
+**Data that could be lost**
+
+- A damaged database or backup could be taken for a new folder, and `open` then made an empty database over it. Now it is reported as damaged and nothing is written.
+- When the power failed while a database was being repaired after a crash, and again during the next repair, the database could end up damaged.
+- A schema change that was refused could still drop or rename columns. Now it happens completely or not at all, also in a crash.
+- Several backups into the same folder at the same time could destroy each other. The folder is locked from the first look to the end now.
+- A new folder could be missing after a power failure, and on Linux the names of new files too. Both are synced now.
+
+**Wrong answers**
+
+- A value that could not be read was given as `null`, as if it was not there. Now it is an error. In C, `emperor_get`, `emperor_scan_value` and `emperor_get_text` return -2 for it.
+- Any file that could not be opened counted as "there is no database".
+
+**JavaScript**
+
+- An `async` function given to `transaction` is refused before it runs. If the function returns a promise in another way, the database takes no changes until that promise has ended.
+- Ids and values in queries that JavaScript has rounded are refused. Above 2^53 they must be a `bigint`. An id given as a string is refused too.
+- Texts come back exactly as they were saved, also when they begin with U+FEFF. Bytes that are no UTF-8 are an error.
+- `update` works when the id field is not called `id`.
+
+If version 0.1.0 was interrupted the very first time it opened a folder, that folder is now reported as damaged: from the files alone nobody can tell it from a database that lost something. Keep a copy unless you are sure that nothing was ever saved in it.
+
+## 0.1.0
+
+The first version.

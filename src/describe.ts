@@ -9,7 +9,7 @@
 // The order of the fields does not matter. Everything is checked before anything is changed.
 import { alloc, free, type i32, type i64, type u32, u8 } from "@perryts/native"
 import { w32, w64 } from "./bytes.ts"
-import { DROPPED, dropField, fieldNamed, fieldOf, fieldsAt, fieldSize, openTable, readDefinition, renameField, ROOM } from "./catalog.ts"
+import { DROPPED, dropIn, fieldNamed, fieldOf, fieldsAt, fieldSize, openChanged, readDefinition, renameIn, ROOM } from "./catalog.ts"
 import { BAD_ARGUMENT, type Engine, OK, OTHER_TABLE } from "./engine.ts"
 import { BOOL, I32, I64, TEXT } from "./row.ts"
 import { Table } from "./table.ts"
@@ -240,28 +240,6 @@ export function freeDescription(p: Description): void {
 }
 function nameAt(b: Uint8Array, i: u32): Uint8Array { return b.subarray(NAME * i + 1, NAME * i + 1 + b[NAME * i]) }
 
-/** Whether every field that the table has now is in the text: under its name, under `was`, or as one that goes. */
-function fits(p: Description, d: Uint8Array): boolean {
-  using name = alloc(u8, NAME)
-  using had = alloc(u8, MOST) // fields of the text that the table has already
-  let at: u32 = fieldsAt(d)
-  for (let f: u32 = 0; f < (d[2] | (d[3] << 8)); f++, at += fieldSize(d, at)) {
-    if (d[at + 1] === DROPPED) continue
-    name.fill(0)
-    name.set(d.subarray(at + 2, at + 3 + d[at + 2]))
-    let i = numberOf(p.names!, p.count, name, 0)
-    if (i === NOTHING) i = numberOf(p.olds!, p.count, name, 0)
-    if (i === NOTHING) {
-      if (f === 0 || numberOf(p.drops!, p.dropCount, name, 0) === NOTHING) return false
-      continue
-    }
-    if (had[i] === 1 || (i === 0) !== (f === 0) || p.kinds![i] !== d[at] || (p.flags![i] === 1) !== (d[at + 1] === 1)) return false
-    had[i] = 1
-  }
-  for (let i: u32 = 0; i < p.count; i++) if (had[i] === 0 && p.flags![i] === 0) return false // new, required, without a value
-  return true
-}
-
 function refused(status: i32): Table {
   const t = new Table()
   t.status = status
@@ -269,13 +247,14 @@ function refused(status: i32): Table {
 }
 /**
  * Opens the table that a text describes, as `openTable` does, after its fields have got the new names and those that go are gone.
- * `place` has the number in the rows for each field of the text then. OTHER_TABLE: it does not fit, and nothing has changed.
+ * `place` has the number in the rows for each field of the text then. OTHER_TABLE: it does not fit. All of this is one change of
+ * the catalog, at the end: whatever `status` says instead of OK, nothing has changed, and a crash leaves all of it or nothing.
  */
 export function openDescribed(e: Engine, name: Uint8Array, p: Description): Table {
   if (e.status !== OK) return refused(e.status)
   if (!p.ok || e.inside || name.length === 0 || name.length > 255) return refused(BAD_ARGUMENT)
   using key = alloc(u8, name.length + 1)
-  using d = alloc(u8, ROOM)
+  using d = alloc(u8, ROOM + NAME) // the definition, as it will be
   using order = alloc(u8, MOST) // position for `openTable` -> field in the text
   using turn = alloc(u8, MOST) // and back
   using fields = alloc(u8, MOST * (4 + 2 * NAME))
@@ -285,17 +264,16 @@ export function openDescribed(e: Engine, name: Uint8Array, p: Description): Tabl
   if (e.status !== OK) return refused(e.status)
   using placed = alloc(u8, MOST)
   if (size !== 0) {
-    if (!fits(p, d)) return refused(OTHER_TABLE)
     for (let i: u32 = 0; i < p.dropCount; i++) if (fieldNamed(d, nameAt(p.drops!, i)) !== 0) {
-      const status = dropField(e, name, nameAt(p.drops!, i))
-      if (status !== OK) return refused(status)
+      const now = dropIn(d, size, nameAt(p.drops!, i))
+      if (now < 0) return refused(-now)
+      size = now
     }
     for (let i: u32 = 0; i < p.count; i++) if (p.olds![NAME * i] !== 0 && fieldNamed(d, nameAt(p.names!, i)) === 0 && fieldNamed(d, nameAt(p.olds!, i)) !== 0) {
-      const status = renameField(e, name, nameAt(p.olds!, i), nameAt(p.names!, i))
-      if (status !== OK) return refused(status)
+      const now = renameIn(d, size, nameAt(p.olds!, i), nameAt(p.names!, i))
+      if (now < 0) return refused(-now)
+      size = now
     }
-    size = readDefinition(e, key, d)
-    if (size === 0) return refused(e.status)
     // First the fields that are there, in their order, then the new ones.
     using is = alloc(u8, NAME)
     let at: u32 = fieldsAt(d)
@@ -304,7 +282,7 @@ export function openDescribed(e: Engine, name: Uint8Array, p: Description): Tabl
       is.fill(0)
       is.set(d.subarray(at + 2, at + 3 + d[at + 2]))
       const i = numberOf(p.names!, p.count, is, 0)
-      if (i === NOTHING) return refused(OTHER_TABLE)
+      if (i === NOTHING || (i === 0) !== (f === 0)) return refused(OTHER_TABLE) // the id stays the id
       order[n++] = i
       placed[i] = 1
     }
@@ -328,7 +306,7 @@ export function openDescribed(e: Engine, name: Uint8Array, p: Description): Tabl
   for (let i: u32 = 0, x: u32 = 0; i < p.indexCount; i++, x += 9 + 2 * indexes[x + 6]) {
     for (let j: u32 = 0; j < indexes[x + 6]; j++) indexes[x + 8 + 2 * j] = turn[indexes[x + 8 + 2 * j]]
   }
-  const t = openTable(e, name, fields.subarray(0, to), n, indexes.subarray(0, p.indexEnd), p.indexCount)
+  const t = openChanged(e, name, fields.subarray(0, to), n, indexes.subarray(0, p.indexEnd), p.indexCount, d, size)
   if (t.status === OK) for (let i: u32 = 0; i < p.count; i++) p.place![i] = fieldOf(t, turn[i])
   return t
 }

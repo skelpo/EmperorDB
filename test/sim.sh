@@ -4,6 +4,8 @@ set -eu
 rm -rf "$1"; mkdir -p "$1"
 cp -R src lib test package.json "$1/"
 cp test/disk.sim.ts "$1/src/disk.ts"
+sed 's/^const LOG = 32 << 20/const LOG = 1 << 20/' lib/emperordb.ts > "$1/lib/emperordb.ts" # its files are small
+grep -q "^const LOG = 1 << 20" "$1/lib/emperordb.ts"
 cp test/sync.sim.ts "$1/src/sync.ts"
 ln -s "$PWD/node_modules" "$1/node_modules"
 # These are only right with the simulated disk, so their types are checked there.

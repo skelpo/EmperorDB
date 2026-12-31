@@ -1,5 +1,6 @@
 // js/test.mjs <empty folder>: the interface for JavaScript in Node.js, Bun and Deno.
 import { EmperorError, open } from "./emperordb.mjs"
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 
 const folder = (globalThis.Deno?.args ?? process.argv.slice(2))[0], decoder = new TextDecoder()
 let checks = 0, failed = 0
@@ -95,5 +96,74 @@ same([db.bucket("things").getText("ä"), other.bucket("things").getText("ä")], 
 fails(() => db.bucket("things").put("a", "b"), 12, "a change")
 db.close()
 other.close()
+
+// Ids and values: a number that JavaScript has rounded, or one of another kind, never stands for a row
+db = open(folder + "/ids"); t = db.table("ids", "id i64, slug text, n i32 null, big i64 null, raw bytes null, ok bool null; unique slug; index n; index big; index ok; index raw")
+const last = 9007199254740992n
+for (const id of [0n, 1n, last, last + 1n, -last - 1n]) t.insert({ id, slug: "s" + id, n: 1, big: id, ok: true })
+for (const id of [Number("9007199254740993"), -(2 ** 53) - 2, 1.5, NaN, Infinity, 2n ** 64n + 1n, -(2n ** 63n) - 1n, "1", true, null, undefined, [1], ""]) {
+  for (const [what, work] of [["get", () => t.get(id)], ["update", () => t.update(id, { n: 2 })], ["delete", () => t.delete(id)]]) fails(work, /id is i64, and/, `${what} ${typeof id} ${String(id)}`)
+  if (id === null) continue
+  fails(() => t.first("", [id]), /id is i64, and/, `where id is ${String(id)}`)
+  fails(() => t.first("big", [], { from: id === undefined ? "x" : id }), /big is i64, and/, `from big ${String(id)}`)
+}
+same([t.rows, [...t.where("n", [2])].length], [5, 0], "all are still there")
+for (const n of [1.5, 2 ** 32 + 1, 1n, "1", undefined, true]) fails(() => t.first("n", [n]), /n is i32, and/, `where n is ${typeof n} ${n}`)
+for (const ok of [1, "true", undefined]) fails(() => t.first("ok", [ok]), /ok is bool, and/, `where ok is ${ok}`)
+fails(() => t.first("slug", [5]), /slug is text, and/, "where slug is 5")
+same([t.get(last + 1n).slug, t.get(Number.MAX_SAFE_INTEGER), t.first("", [last]).id, t.first("big", [1]).id, t.first("n", [null]), t.first("slug", ["s1"]).id], ["s" + (last + 1n), null, last, 1n, null, 1n], "what is right")
+same([t.delete(last + 1n), t.get(last)?.id, t.get(last + 1n)], [true, last, null], "the row that was meant")
+const keys = db.bucket("k")
+for (const no of [5, null, undefined, {}, ["a"], 1n]) { fails(() => keys.put(no, "x"), /text or bytes/, `a key ${no}`); fails(() => keys.put("x", no), /text or bytes/, `a value ${no}`); fails(() => keys.get(no), /text or bytes/, `get ${no}`); fails(() => keys.delete(no), /text or bytes/, `delete ${no}`) }
+
+// Texts come back as they are
+for (const slug of ["a", "\uFEFFa", "\uFEFF\uFEFFa", "\uFEFF", "a\uFEFF", "\0a", "\uFFFE"]) { const id = t.insert({ slug }); same([t.get(id).slug, t.first("slug", [slug]).id], [slug, id], "a text with " + JSON.stringify(slug)); keys.put(slug, slug); same(keys.getText(slug), slug, "and in a bucket") }
+same(keys.get("a"), new Uint8Array([97]), "each key has its own")
+const wrong = new Uint8Array([97, 255, 98])
+fails(() => t.insert({ slug: wrong }), /slug is text, and/, "bytes that are no text")
+same(t.get(t.insert({ slug: new Uint8Array([195, 164]), raw: wrong })), { id: t.first("slug", ["ä"]).id, slug: "ä", n: null, big: null, raw: wrong, ok: null }, "bytes that are one, and bytes")
+keys.put("wrong", wrong); same(keys.get("wrong"), wrong, "as bytes"); fails(() => keys.getText("wrong"), /not text in UTF-8/, "as text")
+t.close(); t = db.table("ids", "id i64, slug bytes, n i32 null, big i64 null, raw text null, ok bool null; unique slug; index n; index big; index ok; index raw")
+const odd = t.insert({ slug: wrong }); t.close()
+t = db.table("ids", "id i64, slug text, n i32 null, big i64 null, raw bytes null, ok bool null; unique slug; index n; index big; index ok; index raw")
+fails(() => t.get(odd), /slug .*not text in UTF-8/, "a text that is none is not changed silently")
+
+// A transaction that waits: nothing that its function does later gets in
+const wait = () => new Promise(done => setTimeout(done, 5))
+let began = false
+fails(() => db.transaction(async () => { began = true; keys.put("early", "1"); await 0; keys.put("late", "1") }), /must not be async/, "an async function")
+same(began, false, "it is not even called")
+fails(() => db.transaction(function* () { keys.put("early", "1") }), /must not be async/, "nor one with yield")
+const errors = [], later = async () => { keys.put("early", "1"); await 0; for (const work of [() => keys.put("late", "1"), () => keys.delete("a"), () => t.insert({ slug: "late" }), () => t.update(1, { n: 9 }), () => t.delete(1), () => t.tidy(), () => db.table("late", "id i64"), () => db.bucket("late"), () => db.transaction(() => 1)]) try { work(); errors.push("none") } catch (e) { errors.push(/still running/.test(e.message)) } throw new Error("its end") }
+fails(() => db.transaction(() => later()), /must not be async/, "a function that gives a promise")
+fails(() => keys.put("meanwhile", "1"), /still running/, "a change while it runs"); same([keys.getText("a"), t.get(1).n], ["a", 1], "reading goes on"); db.commit()
+await wait()
+same(errors, Array(9).fill(true), "all of its later changes"); same([keys.get("early"), keys.get("late"), t.first("slug", ["late"]), t.get(1).n], [null, null, null, 1], "nothing of it is there")
+keys.put("after", "1"); same([keys.getText("after"), db.transaction(() => { keys.put("again", "1"); return 5 })], ["1", 5], "when it has ended, changes are possible again")
+db.close()
+
+// Damage is an error, not a value that is not there, and nothing is made over it
+const flip = (path, ...places) => { const f = readFileSync(path); for (const at of places) f[at] ^= 1; writeFileSync(path, f) }, PAGE = 16384
+db = open(folder + "/hurt"); const h = db.bucket("b"); for (let i = 0; i < 3000; i++) h.put("k" + i, "x".repeat(200)); h.put("long", big); db.commit(); db.backup(folder + "/whole"); db.close()
+for (const at of [0, 40, 100, 9000]) {
+  flip(folder + "/whole/pages", at); const size = statSync(folder + "/whole/pages").size
+  for (const how of [{}, { create: false }, { readOnly: true }]) fails(() => open(folder + "/whole", how), 4, `a copy with damage at ${at}`)
+  same(statSync(folder + "/whole/pages").size, size, "its size"); flip(folder + "/whole/pages", at)
+}
+db = open(folder + "/whole", { readOnly: true }); same(db.bucket("b").getText("k7"), "x".repeat(200), "without the damage it is all there"); db.close()
+const pages = statSync(folder + "/whole/pages").size / PAGE; let refused = 0
+for (let p = 1; p < pages; p++) {
+  flip(folder + "/whole/pages", p * PAGE + 8000)
+  try {
+    db = open(folder + "/whole", { readOnly: true }); const hurt = db.bucket("b"), all = []
+    for (const key of ["k0", "k7", "k1500", "k2999", "long"]) all.push(hurt.get(key)?.length ?? null)
+    if (show(all) !== show([200, 200, 200, 200, 262144])) same(all, "no null", "a damaged page " + p)
+    let n = 0; for (const [,] of hurt.entries()) n++; same(n, 3001, "every key")
+  } catch (e) { if (e.status === 4) refused++; else throw e }
+  try { db.close() } catch (e) { if (e.status !== 4) throw e }
+  flip(folder + "/whole/pages", p * PAGE + 8000)
+}
+same(refused > pages / 2, true, `${refused} of ${pages} damaged pages were noticed`)
+rmSync(folder + "/whole/pages"); fails(() => open(folder + "/whole"), 4, "the pages are gone"); fails(() => open(folder + "/hurt/pages"), 3, "a file is no folder")
 console.log(`js: ${checks} checks, ${failed} failed`)
 if (failed > 0) throw new Error("failed")

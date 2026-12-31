@@ -96,8 +96,8 @@ Queries walk an index: some first fields with given values, then the rows in its
 - One thread at a time may use a database. With several threads, put a lock around it.
 - `commit` blocks the thread for some milliseconds. A server that saves for many users at once can share commits: see `src/shared.ts`, for now only for TypeScript with Perry.
 - Keys up to 1,024 bytes, values and texts up to 256 KB, 1,000 trees in one database: a bucket is one, and so is a table and each of its indexes.
-- Every page has a checksum. Damage is reported as `DAMAGED`, never given out as data. Files are not encrypted.
-- `emperor_backup` copies a database that is open, and checks every page. Do not copy the files of an open one yourself.
+- Every page has a checksum. Damage is reported as `DAMAGED`, never given out as data or as "not found", and no new database is ever made over a damaged one. Files are not encrypted.
+- `emperor_backup` copies a database that is open, and checks every page. If several programs copy into one folder at once, one gets it and the others `IN_USE` or `EXISTS`. Do not copy the files of an open one yourself.
 - It does not have: SQL, joins, replication, access over a network, full-text search.
 
 ## Tests

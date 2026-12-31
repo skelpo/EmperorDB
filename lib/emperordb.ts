@@ -9,8 +9,8 @@ import { indexIsReady, openBucket, tidyTable, treeOfTable } from "../src/catalog
 import { beginBackup, stepBackup } from "../src/backup.ts"
 import { Cursor, cursorStatus, freeCursor, newCursor, next, seek } from "../src/cursor.ts"
 import { Description, freeDescription, openDescribed, readDescription, takeParts } from "../src/describe.ts"
-import { diskClose, diskLock, diskMakeFolder, diskOpenForReading } from "../src/disk.ts"
-import { isUsed, openOld, PAGES } from "../src/folder.ts"
+import { diskClose, diskLock } from "../src/disk.ts"
+import { makeFolder, openFolder, whatIs } from "../src/folder.ts"
 import { Engine, BAD_ARGUMENT, CHANGED, EXISTS, IN_USE, IO_ERROR, MORE, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { readValue, valueSize } from "../src/long.ts"
 import { beginOperation, fix } from "../src/pool.ts"
@@ -94,12 +94,6 @@ export class emperor_scan {
   size: u32 = 0
 }
 
-function withEnd(path: Uint8Array): Uint8Array {
-  const p = alloc(u8, path.length + 1)
-  p.set(path)
-  return p
-}
-
 // The database
 
 export function emperor_open(folder: Uint8Array, memory_mb: u32, how: u32): emperor_db {
@@ -110,32 +104,16 @@ export function emperor_open(folder: Uint8Array, memory_mb: u32, how: u32): empe
     db.status = BAD_ARGUMENT
     return db
   }
-  // Without a file of pages there is nothing to open, and the memory for them is not asked for twice: some systems fill what they
-  // give a second time with zeros, all of it.
-  const there = openOld(folder, PAGES, how === EMPEROR_ONLY_READ)
-  if (there < 0) {
-    if (how !== EMPEROR_CREATE) db.status = NOT_FOUND
-    else makeIn(db, folder, frames)
-    return db
-  }
-  diskClose(there)
-  const e = how === EMPEROR_ONLY_READ ? openForReading(folder, frames) : openStore(folder, frames)
-  if (e.status === OK || e.status === IN_USE || (e.pagesFile >= 0 && isUsed(folder))) {
-    db.e = e
-    return db
-  }
-  // There is no database, or one whose making a crash ended.
-  closeStore(e)
-  if (how !== EMPEROR_CREATE) db.status = NOT_FOUND
-  else makeIn(db, folder, frames)
+  // One is made only where none is for sure. A damaged one says so, and stays as it is.
+  const is = whatIs(folder)
+  if (is === OK) db.e = how === EMPEROR_ONLY_READ ? openForReading(folder, frames) : openStore(folder, frames)
+  else if (is === NOT_FOUND && how === EMPEROR_CREATE) makeIn(db, folder, frames)
+  else db.status = is
   return db
 }
 /** Makes a database and opens it. Only one program at a time does that in a folder: the lock is on the folder itself. */
 function makeIn(db: emperor_db, folder: Uint8Array, frames: u32): void {
-  const path = withEnd(folder)
-  diskMakeFolder(path)
-  const fd = diskOpenForReading(path)
-  free(path)
+  const fd = makeFolder(folder) ? openFolder(folder) : -1
   if (fd < 0) db.status = IO_ERROR
   else {
     db.status = diskLock(fd, false) ? create(folder, LOG) : IN_USE
@@ -159,9 +137,7 @@ export function emperor_checkpoint(db: emperor_db): i32 { return db.e === null ?
 export function emperor_backup(db: emperor_db, folder: Uint8Array): i32 {
   if (db.e === null) return db.status
   if (folder.length === 0) return BAD_ARGUMENT
-  const path = withEnd(folder)
-  diskMakeFolder(path)
-  free(path)
+  if (!makeFolder(folder)) return IO_ERROR
   let status = beginBackup(db.e!, folder)
   if (status !== OK) return status
   do status = stepBackup(db.e!, true)
@@ -187,16 +163,20 @@ export function emperor_delete(db: emperor_db, bucket: u32, key: Uint8Array): i3
   if (!isKey(db, bucket, key)) return db.e === null ? db.status : BAD_ARGUMENT
   return del(db.e!, bucket, key, key.length, 0n)
 }
-/** Copies the value at a cell, if `out` has room for it, and returns its size; -1 after an error. */
+const NONE = -1 // instead of a size: there is no value
+const FAILED = -2 // nobody can say, and the status of the database has the reason
+/** Copies the value at a cell, if `out` has room for it, and returns its size. */
 function valueTo(e: Engine, at: u32, out: Uint8Array): i32 {
   const n = valueSize(e.mem!, at)
-  if (n <= out.length && !readValue(e, at, out)) return -1
+  if (n <= out.length && !readValue(e, at, out)) return FAILED
   return n
 }
 export function emperor_get(db: emperor_db, bucket: u32, key: Uint8Array, out: Uint8Array): i32 {
-  if (!isKey(db, bucket, key)) return -1
-  const at = find(db.e!, bucket, key, key.length)
-  return at === 0 ? -1 : valueTo(db.e!, at, out)
+  const e = db.e
+  if (e === null || e.status !== OK || !isBucket(db, bucket)) return FAILED
+  if (key.length === 0 || key.length > MAX_KEY) return NONE // no value has such a key
+  const at = find(e!, bucket, key, key.length)
+  return at !== 0 ? valueTo(e!, at, out) : e!.status === OK ? NONE : FAILED
 }
 
 export function emperor_scan_new(db: emperor_db, bucket: u32, from: Uint8Array): emperor_scan {
@@ -523,7 +503,7 @@ export function emperor_get_text(r: emperor_row, field: u32, out: Uint8Array): i
   using id = alloc(u8, 9)
   id[keyI64(id, 0, r.id)] = f
   const e = t.db!.e!, at = find(e, t.t!.outside, id, 9)
-  return at === 0 || valueSize(e.mem!, at) !== n || !readValue(e, at, out) ? -1 : n
+  return at === 0 || valueSize(e.mem!, at) !== n || !readValue(e, at, out) ? FAILED : n
 }
 
 // Queries

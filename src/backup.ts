@@ -2,14 +2,14 @@
 // A copy of a database into another folder, made in small steps while the database goes on changing.
 //
 // Between two checkpoints the file `pages` has the state after one change. The copy is one of these states. When a later
-// checkpoint is about to write a page that is not copied yet, the old one goes to the copy first. The meta page comes last:
+// checkpoint is about to write a page that is not copied yet, the old one goes to the copy first. The pages get their name last:
 // without it the folder has no database. What goes wrong with the copy is no error of the database.
 import { alloc, free, type i32, type u32, type u64, u8 } from "@perryts/native"
 import { r64, w64 } from "./bytes.ts"
 import { beginCheckpoint, pagesAreStill, pushCheckpoint } from "./checkpoint.ts"
 import { diskClose, diskLock, diskRead, diskSyncEnd, diskSyncIsDone, diskSyncStart, diskWrite } from "./disk.ts"
-import { Backup, BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, GROUP, IN_USE, IO_ERROR, MORE, OK, READ_ONLY } from "./engine.ts"
-import { isUsed, JOURNAL, LOG_0, LOG_1, openFile, openOld, PAGES, syncFolder } from "./folder.ts"
+import { Backup, BAD_ARGUMENT, DAMAGED, type Engine, EXISTS, GROUP, IN_USE, IO_ERROR, MORE, NOT_FOUND, OK, READ_ONLY } from "./engine.ts"
+import { beginMaking, endMaking, JOURNAL, LOG_0, LOG_1, openFile, openFolder, whatIs } from "./folder.ts"
 import { metaIsWhole, PAGE, pageIsWhole, pagesOfMeta, sealPage } from "./page.ts"
 import { BLOCK, writeLogHeader } from "./record.ts"
 import { commit } from "./store.ts"
@@ -22,39 +22,41 @@ const SYNC_LOG_0 = 3
 const SYNC_LOG_1 = 4
 const SYNC_JOURNAL = 5
 const SYNC_PAGES = 6
-const SYNC_META = 7
 
 const STEP: u32 = GROUP / PAGE
 
 /**
- * Begins a copy of the database into `folder`, which must be there and have no database: EXISTS. The copy will have every
+ * Begins a copy of the database into `folder`, which must be there and have no database, also no damaged one: EXISTS. The copy will have every
  * change made so far, and perhaps some of the next ones. Not inside a transaction, and one at a time.
+ * IN_USE: somebody else makes a database or a copy there. The folder is locked before the first look into it, until the end.
  */
 export function beginBackup(e: Engine, folder: Uint8Array): i32 {
   if (e.status !== OK) return e.status
   if (e.readOnly) return READ_ONLY
   if (e.inside || e.backup !== null) return BAD_ARGUMENT
-  if (isUsed(folder)) return EXISTS
-  // Another copy may be on its way into it.
-  const old = openOld(folder, PAGES, false)
-  if (old >= 0) {
-    const mine = diskLock(old, false)
-    diskClose(old)
-    if (!mine) return IN_USE
+  const lock = openFolder(folder)
+  if (lock < 0) return IO_ERROR
+  const mine = diskLock(lock, false), is = mine ? whatIs(folder) : OK
+  if (is !== NOT_FOUND) {
+    diskClose(lock)
+    return !mine ? IN_USE : is === IO_ERROR ? IO_ERROR : EXISTS
   }
   const b = new Backup()
   e.backup = b
+  b.lock = lock
   b.wanted = e.seq
   b.logSize = e.logSize
   b.buffer = alloc(u8, GROUP)
   b.meta = alloc(u8, PAGE)
   b.folder = alloc(u8, folder.length)
   b.folder!.set(folder)
-  b.pagesFile = openFile(folder, PAGES, true)
-  b.journalFile = openFile(folder, JOURNAL, true)
-  b.logFile0 = openFile(folder, LOG_0, true)
-  b.logFile1 = openFile(folder, LOG_1, true)
-  if (b.pagesFile >= 0 && b.journalFile >= 0 && b.logFile0 >= 0 && b.logFile1 >= 0 && diskLock(b.pagesFile, false)) return OK
+  b.pagesFile = beginMaking(folder)
+  if (b.pagesFile >= 0) {
+    b.journalFile = openFile(folder, JOURNAL, true)
+    b.logFile0 = openFile(folder, LOG_0, true)
+    b.logFile1 = openFile(folder, LOG_1, true)
+    if (b.journalFile >= 0 && b.logFile0 >= 0 && b.logFile1 >= 0) return OK
+  }
   stopBackup(e)
   return IO_ERROR
 }
@@ -83,6 +85,7 @@ export function stopBackup(e: Engine): void {
   if (b.journalFile >= 0) diskClose(b.journalFile)
   if (b.logFile0 >= 0) diskClose(b.logFile0)
   if (b.logFile1 >= 0) diskClose(b.logFile1)
+  diskClose(b.lock)
   if (b.buffer !== null) free(b.buffer)
   if (b.meta !== null) free(b.meta)
   if (b.folder !== null) free(b.folder)
@@ -96,13 +99,12 @@ function advance(e: Engine, b: Backup, atOnce: boolean): i32 {
     const ok = diskSyncEnd(b.syncing!)
     b.syncing = null
     if (!ok) return IO_ERROR
-    if (b.next === SYNC_META) return OK
+    if (b.next === SYNC_PAGES) return endMaking(b.folder!) ? OK : IO_ERROR
     b.next++
   }
   if (b.next === WAIT) return wait(e, b, atOnce)
   if (b.next === COPY) return copy(e, b)
   if (b.next === LOGS) return writeLogs(b)
-  if (b.next === SYNC_META && !(syncFolder(b.folder!) && diskWrite(b.pagesFile, b.meta!, 0, PAGE, 0n))) return IO_ERROR
   b.syncing = diskSyncStart(b.next === SYNC_LOG_0 ? b.logFile0 : b.next === SYNC_LOG_1 ? b.logFile1 : b.next === SYNC_JOURNAL ? b.journalFile : b.pagesFile)
   return MORE
 }
@@ -167,10 +169,7 @@ export function keepForBackup(e: Engine, first: u32, n: u32): void {
   }
 }
 
-/**
- * Two empty logs of the same size. The copy begins with generation 1, as a new database does: only with a higher one would a
- * folder count as used, and until the meta page is there this one is not.
- */
+/** Two empty logs of the same size, and the meta page. The copy begins with generation 1, as a new database does. */
 function writeLogs(b: Backup): i32 {
   const buffer = b.buffer!, left: u32 = b.logSize - b.logAt, n: u32 = left < GROUP ? left : GROUP
   if (n > 0) {
@@ -182,7 +181,7 @@ function writeLogs(b: Backup): i32 {
   w64(meta, 48, 1n)
   sealPage(meta, 0)
   writeLogHeader(buffer, 1n, r64(meta, 40) + 1n)
-  if (!diskWrite(b.logFile1, buffer, 0, BLOCK, 0n)) return IO_ERROR
+  if (!diskWrite(b.logFile1, buffer, 0, BLOCK, 0n) || !diskWrite(b.pagesFile, meta, 0, PAGE, 0n)) return IO_ERROR
   b.next = SYNC_LOG_0
   return MORE
 }
