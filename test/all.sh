@@ -13,7 +13,7 @@ rust_tests() ( cd rust && cargo test --release 2>&1 | grep -E "^test |error|pani
 sim() ( cd out/sim && "../$1" "${@:2}" )
 all() { local p; for p in "$@"; do wait "$p" || bad=1; done; }
 blood() { blood/build.sh blood "$E/out/blood" > out/blood.log 2>&1 || { echo "NOT COMPILED blood"; head -30 out/blood.log; }; }
-P="lib-guard example-c emperor tool-make blood formats rows tree store damage backup crash transactions large find tables shared errors catalog alter lib-test steps kill-child kill-slow kill-tables tables-slow kill-catalog catalog-slow long answer emperordb-server server-later"
+P="lib-guard example-c emperor tool-make blood formats rows tree store damage backup crash transactions large find tables shared errors catalog alter lib-test steps kill-child kill-slow kill-tables tables-slow kill-catalog catalog-slow long answer emperordb-server server-later js-perry/js-test js-perry/js-finds"
 for p in $P; do rm -f "out/$p"; done # an old program must not pass for a new one
 test/sim.sh out/sim; test/slow.sh out/slow; test/later.sh out/later; t=$SECONDS
 [ -n "${BLOOD:-}" ] && blood &
@@ -22,6 +22,7 @@ compile out/sim test/damage.ts damage & compile out/sim test/transactions.ts tra
 compile . test/kill-child.ts kill-child & compile out/slow test/kill-child.ts kill-slow & rust_tests > out/rust.out & wait
 compile out/sim test/errors.ts errors & compile out/sim test/backup.ts backup & compile out/sim test/catalog.ts catalog & compile out/sim test/alter.ts alter & compile out/sim test/lib.ts lib-test & compile out/sim test/steps.ts steps & compile . test/kill-tables.ts kill-tables & compile out/slow test/kill-tables.ts tables-slow & wait
 compile . test/kill-catalog.ts kill-catalog & compile out/slow test/kill-catalog.ts catalog-slow & compile . test/long.ts long & compile . tools/emperor.ts emperor & compile . test/tool-make.ts tool-make & wait
+test/js-perry.sh out/js-perry; compile . out/js-perry/test.mjs js-perry/js-test & compile . out/js-perry/finds.mjs js-perry/js-finds & wait
 compile . server/main.ts emperordb-server & compile out/later server/main.ts server-later & compile out/sim server/answer.test.ts answer & wait
 PERRY="$PERRY" lib/build.sh out/lib > out/lib-build.out 2>&1 && cc -Wall -Wextra -Werror examples/c/main.c -Iinclude out/lib/libemperordb.a $([ "$(uname)" = Linux ] && echo -pthread) -o out/example-c && cc -O1 -Wall -Wextra test/lib-guard.c -Iinclude out/lib/libemperordb.a $([ "$(uname)" = Linux ] && echo -pthread) -o out/lib-guard || { cat out/lib-build.out; bad=1; }
 cat out/rust.out; grep -q "ok$" out/rust.out && ! grep -qE "FAILED|error" out/rust.out || bad=1
@@ -31,7 +32,7 @@ part formats out/formats & a+=($!); part rows out/rows & a+=($!); part damage si
 part tree1 out/tree 1 8 6000 & a+=($!); part tree2 out/tree 9 8 6000 & a+=($!)
 part crash1 sim crash 1 40 & a+=($!); part crash2 sim crash 41 40 & a+=($!)
 mkdir -p "$DATA/long" "$DATA/long2"; mkdir -p "$DATA/tool"; part tool node test/tool.ts "$E/out/emperor" "$E/out/tool-make" "$DATA/tool" & a+=($!); mkdir -p "$DATA/guard"; part guard test/lib-guard.sh "$E/out/lib-guard" "$DATA/guard" & a+=($!); mkdir -p "$DATA/js"; part js env EMPERORDB="$E/out/lib/libemperordb.$([ "$(uname)" = Darwin ] && echo dylib || echo so)" node --experimental-ffi --no-warnings js/test.mjs "$DATA/js" & a+=($!); mkdir -p "$DATA/finds"; part finds env EMPERORDB="$E/out/lib/libemperordb.$([ "$(uname)" = Darwin ] && echo dylib || echo so)" node --experimental-ffi --no-warnings js/finds.mjs "$DATA/finds/a" 1 40 & a+=($!); mkdir -p "$DATA/race"; part race env EMPERORDB="$E/out/lib/libemperordb.$([ "$(uname)" = Darwin ] && echo dylib || echo so)" node --experimental-ffi --no-warnings js/race.mjs "$DATA/race" & a+=($!); part examples examples/run.sh out/lib ${EXAMPLES:-} & a+=($!); mkdir -p "$DATA/open"; part open test/lib-open.sh "$E/out/example-c" "$DATA/open" & a+=($!); part long out/long "$DATA/long" 1 15 10000 300 8192 memory & a+=($!)
-part answer sim answer 1 40 & a+=($!); part server-doc server/doc.sh out/emperordb-server "$DATA/server-doc" & a+=($!)
+part answer sim answer 1 40 & a+=($!); mkdir -p "$DATA/js-test" "$DATA/js-finds"; part js-perry out/js-perry/js-test "$DATA/js-test" & a+=($!); part finds-perry out/js-perry/js-finds "$DATA/js-finds" 1 20 & a+=($!); part server-doc server/doc.sh out/emperordb-server "$DATA/server-doc" & a+=($!)
 part twins test/twins.sh "$E/out/store" "$E/rust/target/release/store_tool" "$DATA/twins" & a+=($!)
 [ -n "${BLOOD:-}" ] && { part twins-blood test/twins.sh "$E/out/store" "$E/out/blood" "$DATA/twins-blood" & a+=($!); }
 all "${a[@]}"; a=()

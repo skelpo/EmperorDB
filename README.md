@@ -12,7 +12,7 @@ For macOS 15 or later and for Linux with glibc 2.34 or later (Ubuntu 22.04, Debi
 
 ## Install
 
-For Node.js, Bun and Deno:
+For Node.js, Bun, Deno and programs compiled by Perry:
 
     npm install emperordb
 
@@ -21,7 +21,7 @@ For all other languages, download the C library from the [release page](https://
 ## A first look
 
 ```js
-import { open } from "emperordb" // Node.js, Bun and Deno
+import { open } from "emperordb" // Node.js, Bun, Deno and Perry
 
 const db = open("data")
 const posts = db.table("posts", "id i64, slug text, title text, views i32 = 0, note text null; unique slug; index views desc")
