@@ -8,7 +8,11 @@ import { Engine, NOT_FOUND, OK } from "../src/engine.ts"
 import { begin, commit, del, end, put, undo } from "../src/store.ts"
 import { find } from "../src/tree.ts"
 
+declare const __platform__: number // 3 is Windows
 declare function write(fd: i32, b: Uint8Array, n: i64): i64
+// `write` of the C library of Windows makes two bytes of a 10.
+declare function GetStdHandle(which: i32): i64
+declare function WriteFile(file: i64, b: Uint8Array, n: u32, put: Uint32Array, at: Uint8Array | null): i32
 
 const KEYS = 500 // number i is in tree i % 3
 const LONGEST = 330000 // bytes of a value
@@ -69,6 +73,10 @@ export function verify(e: Engine, seed: u32): i32 {
 /** Tells the parent one number: 8 bytes, the lowest first. */
 export function tell(b: Uint8Array, x: u64): boolean {
   for (let i: u32 = 0; i < 8; i++) b[i] = Number((x >> BigInt(i * 8)) & 255n)
+  if (__platform__ === 3) {
+    using put = alloc(u32, 1)
+    return WriteFile(GetStdHandle(-11), b, 8, put, null) !== 0 && put[0] === 8
+  }
   return write(1, b, 8n) === 8n
 }
 

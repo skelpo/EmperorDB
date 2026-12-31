@@ -333,6 +333,8 @@ export function diskClose(fd: i32): void {
 }
 /** As `diskOpen`: that nothing is written through it is seen in `simCalls`. */
 export function diskOpenForReading(path: Uint8Array): i32 { return diskOpen(path) }
+export function diskOpenFolder(path: Uint8Array): i32 { return diskOpen(path) }
+export const IS_WINDOWS = false // its paths are the same on every system
 export function diskLock(fd: i32, shared: boolean): boolean {
   const f = theFile(fd & 15), readers = f.readers!
   if (f.lock !== 0) return false

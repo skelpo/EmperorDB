@@ -10,8 +10,8 @@ def change(p,a,b):
 d=sys.argv[1]+"/src/"
 change(d+"store.ts","  if (!diskWrite(logOf(e, e.generation), e.group!, 0, size, BigInt(e.logEnd)))","  if (!diskLater(logOf(e, e.generation), e.group!, size, BigInt(e.logEnd)))")
 change(d+"store.ts",'} from "./disk.ts"',', diskLater } from "./disk.ts"')
-change(d+"disk.ts",'import { alloc, free, i32, ','import { r64, w64 } from "./bytes.ts"\nimport { alloc, free, i32, u8, ')
-change(d+"disk.ts","export function diskSize(fd: i32): i64 { return lseek(fd, 0n, 2) }","export function diskSize(fd: i32): i64 {\n  const n: i64 = lseek(fd, 0n, 2)\n  return n < NOTE ? n : diskRealSize(fd)\n}\nfunction diskRealSize(fd: i32): i64 {\n  using b = alloc(u8, 24)\n  return diskRead(fd, b, 0, 24, NOTE) === 24 ? BigInt.asIntN(64, r64(b, 16)) : 0n\n}")
+change(d+"disk.ts",'import { alloc, free, i32, ','import { r64, w64 } from "./bytes.ts"\nimport { alloc, free, i32, ')
+change(d+"disk.ts","export function diskSize(fd: i32): i64 { return IS_WINDOWS ? sizeWide(fd) : lseek(fd, 0n, 2) }","export function diskSize(fd: i32): i64 {\n  const n: i64 = IS_WINDOWS ? sizeWide(fd) : lseek(fd, 0n, 2)\n  return n < NOTE ? n : diskRealSize(fd)\n}\nfunction diskRealSize(fd: i32): i64 {\n  using b = alloc(u8, 24)\n  return diskRead(fd, b, 0, 24, NOTE) === 24 ? BigInt.asIntN(64, r64(b, 16)) : 0n\n}")
 change(d+"disk.ts","export function diskSync(","""// The bytes wait 1 GB behind the log, and where they belong at 2 GB.
 const ASIDE: i64 = 1073741824n, NOTE: i64 = 2147483648n
 export function diskLater(fd: i32, b: Uint8Array, n: u32, at: i64): boolean {

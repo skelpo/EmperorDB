@@ -1,7 +1,7 @@
 "use native"
 // The folder of a database and its four files.
 import { alloc, free, type i32, type u32, u8 } from "@perryts/native"
-import { diskClose, diskCreate, diskExists, diskMakeFolder, diskOpen, diskOpenForReading, diskRename, diskSyncFolder } from "./disk.ts"
+import { diskClose, diskCreate, diskExists, diskMakeFolder, diskOpen, diskOpenFolder, diskOpenForReading, diskRename, diskSyncFolder, IS_WINDOWS } from "./disk.ts"
 import { DAMAGED, IO_ERROR, NOT_FOUND, OK } from "./engine.ts"
 
 export const PAGES = 0
@@ -53,9 +53,12 @@ export function folderAbove(folder: Uint8Array, path: Uint8Array): void {
 }
 /** Makes the folder of a database, if it is not there, and brings its name to the disk. False after an error. */
 export function makeFolder(folder: Uint8Array): boolean {
-  const path = alloc(u8, folder.length + 1), above = alloc(u8, folder.length + 2)
+  const path = alloc(u8, folder.length + 1), above = alloc(u8, folder.length + 4)
   path.set(folder)
-  folderAbove(folder, above)
+  if (IS_WINDOWS) { // which finds the folder above in a path with `\`, `C:` or a server itself
+    above.set(folder)
+    above[folder.length] = 47; above[folder.length + 1] = 46; above[folder.length + 2] = 46
+  } else folderAbove(folder, above)
   const made = diskMakeFolder(path), safe = diskSyncFolder(above)
   free(path)
   free(above)
@@ -65,7 +68,7 @@ export function makeFolder(folder: Uint8Array): boolean {
 export function openFolder(folder: Uint8Array): i32 {
   const path = alloc(u8, folder.length + 1)
   path.set(folder)
-  const fd = diskOpenForReading(path)
+  const fd = diskOpenFolder(path)
   free(path)
   return fd
 }

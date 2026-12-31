@@ -11,6 +11,7 @@ The files are the same, but 0.2 cannot check a database that has values over 256
 - **The same interface in programs compiled by Perry.** `import { open } from "emperordb"` works there too, with the engine as a part of the program.
 - **Rows of other tables.** `with: { customer: customers.by("customerId"), lines: lines.of("orderId") }` does what a join does in SQL.
 - **Large values.** Values and texts can have up to 16 MB, until now 256 KB.
+- Windows 10 and later on x86-64: `emperordb.dll` for all languages, and a static library. Names of folders are UTF-8 there too, and can be longer than 260 characters. A network share is refused, because Windows cannot sync a folder there. The server does not run on Windows yet.
 
 ## 0.2.0
 

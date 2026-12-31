@@ -358,7 +358,7 @@ const LIMIT = "Several programs need the same data? Start the [EmperorDB server]
 const NO = [
   "You need SQL. EmperorDB has no query language: you ask with objects, and related rows come along with `with`.",
   "Several processes need to write to the same folder at once. Only one can open it for changes. The [server](/server/) shares it between them.",
-  "You need Windows. It is not there yet.",
+  "You need a ready-made version for Windows. It comes with the next release, without the server.",
   "You cannot accept a young project. This is version 0.2, and the format of the files can still change."
 ]
 const SAFE = "After `commit()` your changes are on the disk. We test that by killing the program while it writes, 30,000 times on macOS and 30,000 times on Linux. No confirmed change was lost. We also test power failures, full disks and damaged files, with simulated disks."

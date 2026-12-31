@@ -6,7 +6,7 @@
   "scripts": {
     "golden": "python3 test/golden.py test/golden",
     "test": "node test/formats.ts",
-    "check": "tsc --noEmit && test/sim.sh out/sim && tsc --noEmit -p out/sim"
+    "check": "tsc --noEmit && bash test/sim.sh out/sim && tsc --noEmit -p out/sim"
   },
   "devDependencies": {
     "@perryts/mysql": "^0.1.8",

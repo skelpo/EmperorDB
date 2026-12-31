@@ -8,7 +8,7 @@ An embedded database: a library in your program and a folder on the disk. It nee
 - **Fast.** Level with the same engine in Rust, and in most steps faster than SQLite and LMDB. [All measurements](BENCHMARKS.md), also those where others are ahead.
 - **Simple.** A table is described in one line of text. Change the line, and the table changes with it.
 
-For macOS 15 or later and for Linux with glibc 2.34 or later (Ubuntu 22.04, Debian 12); tested on an Apple M1 and on x86-64. No Windows yet. **This is early work: until version 1.0 the file format can change.**
+For macOS 15 or later, for Linux with glibc 2.34 or later (Ubuntu 22.04, Debian 12) and for Windows 10 or later; tested on an Apple M1 and on x86-64. Windows is new, has no server and is in no release yet: [build it](#building-the-library). **This is early work: until version 1.0 the file format can change.**
 
 ## Install
 
@@ -75,6 +75,8 @@ This needs [Perry](https://github.com/PerryTS/perry), for now as a [nightly buil
     # then, for example
     cc main.c -Iout/lib -Lout/lib -lemperordb -o main
 
+On Windows the scripts run in the bash of [Git for Windows](https://gitforwindows.org), and need Node.js, Python, the Visual Studio Build Tools and [LLVM](https://llvm.org), whose clang stands in for `cc`. Perry must have [C libraries](https://github.com/PerryTS/perry/pull/19141) and [threads](https://github.com/PerryTS/perry/pull/19140) for Windows, which are newer than the nightly build above. The library is `emperordb.dll`; a C program links `emperordb.dll.lib` to use it, or `emperordb.lib` to have it inside.
+
 On x86-64 it needs a processor with AVX2 (x86-64-v3); `MARCH=x86-64-v2 lib/build.sh …` builds for older ones. `vendor/perry-native` is a copy of `@perryts/native` with some calls of the system that its version on npm does not have yet.
 
 ## Tables
@@ -98,7 +100,7 @@ Queries walk an index: some first fields with given values, then the rows in its
 
 ## Safety and limits
 
-- `commit` waits for the disk itself (`F_FULLFSYNC` on macOS, `fdatasync` on Linux). Many changes for one commit are much faster than a commit for each.
+- `commit` waits for the disk itself (`F_FULLFSYNC` on macOS, `fdatasync` on Linux, `FlushFileBuffers` on Windows). Many changes for one commit are much faster than a commit for each.
 - Changes between `begin` and `end` (`transaction` in JavaScript) are one: after a crash all of them are there or none. One such group can change about half of the memory that the database may use (32 MB, unless you give it more). With more than 512 KB of changes it is saved at its end already, without waiting for `commit`. A commit can cover any number of groups.
 - One process can have a database open for changes; a second gets `IN_USE`. Many can read one that nobody changes (`EMPEROR_ONLY_READ`).
 - One thread at a time may use a database. With several threads, put a lock around it.
@@ -110,7 +112,7 @@ Queries walk an index: some first fields with given values, then the rows in its
 
 ## Tests
 
-`PERRY=perry DATA=<empty folder> test/all.sh` runs everything as compiled programs in a few minutes, and `test/all.sh long` the long version. It passes on macOS (M1) and Linux (x86-64).
+`PERRY=perry DATA=<empty folder> test/all.sh` runs everything as compiled programs in a few minutes, and `test/all.sh long` the long version. It passes on macOS (M1), Linux (x86-64) and Windows 11 (x86-64).
 
 - **Real kills:** a process that writes is killed again and again, 30,000 times in the long version; every confirmed change must be there.
 - **Power failures** on a simulated disk that loses, reorders and tears what was not synced yet, at every step of a commit, a checkpoint, a backup or a change of a table.

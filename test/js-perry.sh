@@ -1,9 +1,9 @@
 #!/bin/bash
 # js-perry.sh <folder>: writes the tests of js/ as programs for Perry there, with the engine in them. What waits is in a function.
-set -eu
-mkdir -p "$1"; up=$(python3 -c 'import os, sys; print(os.path.relpath(os.getcwd(), sys.argv[1]))' "$1")
+set -eu; . "$(dirname "$0")/../lib/system.sh"
+mkdir -p "$1"; up=$("$py" -c 'import os, sys; print(os.path.relpath(os.getcwd(), sys.argv[1]).replace(os.sep, "/"))' "$1")
 for t in test finds; do
-  python3 - "js/$t.mjs" "$up" > "$1/$t.mjs" <<'P'
+  PYTHONUTF8=1 "$py" - "js/$t.mjs" "$up" > "$1/$t.mjs" <<'P'
 import re, sys
 lines = open(sys.argv[1]).read().replace('"./emperordb.mjs"', '"./perry.ts"').split("\n")
 last = max(i for i, l in enumerate(lines) if l.startswith("import "))

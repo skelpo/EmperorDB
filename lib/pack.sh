@@ -1,23 +1,26 @@
 #!/bin/bash
 # lib/pack.sh <version> <new folder> <system>=<folder of build.sh> ...: what a release has: for each system an archive with the C library,
-# one with the standalone server (`emperordb-server` in the same folder), and the package for npm with the libraries of all systems in it. Publishes nothing. Systems: darwin-arm64, linux-x64, linux-arm64.
+# one with the standalone server (`emperordb-server` in the same folder), and the package for npm with the libraries of all systems in it. Publishes nothing. Systems: darwin-arm64, linux-x64, linux-arm64, and win32-x64, which has no server yet.
 #   lib/pack.sh 0.1.0 out/release darwin-arm64=out/lib linux-x64=out/lib-linux
 set -eu
-cd "$(dirname "$0")/.."; v=${1:?version} to=${2:?folder}; shift 2; [ $# -gt 0 ] || { echo "no system"; exit 2; }
+cd "$(dirname "$0")/.."; . lib/system.sh; v=${1:?version} to=${2:?folder}; shift 2; [ $# -gt 0 ] || { echo "no system"; exit 2; }
 [ ! -e "$to" ] || { echo "$to is there already"; exit 1; }
-mkdir -p "$to/npm/native" && to=$(cd "$to" && pwd)
+mkdir -p "$to/npm/native" && to=$(cd "$to" && pwd); os=""
 for x in "$@"; do
-  system=${x%%=*} from=${x#*=}; so=libemperordb.so
-  case $system in darwin-arm64) so=libemperordb.dylib kind='Mach-O.*arm64';; linux-x64) kind='ELF.*x86-64';; linux-arm64) kind='ELF.*aarch64';; *) echo "unknown: $system"; exit 1;; esac
+  system=${x%%=*} from=${x#*=}; so=libemperordb.so; also=libemperordb.a
+  case $system in darwin-arm64) so=libemperordb.dylib kind='Mach-O.*arm64';; linux-x64) kind='ELF.*x86-64';; linux-arm64) kind='ELF.*aarch64';; win32-x64) so=emperordb.dll also='emperordb.lib emperordb.dll.lib' kind='PE32\+.*DLL.*x86-64';; *) echo "unknown: $system"; exit 1;; esac
   # A library of another system would only be noticed by the user.
   file "$from/$so" | grep -q "$kind" || { echo "$from/$so is not for $system"; exit 1; }
   cmp -s include/emperordb.h "$from/emperordb.h" || { echo "the header in $from is another one"; exit 1; }
+  case $os in *"\"${system%-*}\""*) ;; *) os="$os${os:+, }\"${system%-*}\"";; esac
   mkdir "$to/npm/native/$system"; cp "$from/$so" "$to/npm/native/$system/"
-  d=$to/emperordb-$v-$system; mkdir "$d"; cp "$from/$so" "$from/libemperordb.a" include/emperordb.h LICENSE README.md "$d/"
+  d=$to/emperordb-$v-$system; mkdir "$d"; cp "$from/$so" include/emperordb.h LICENSE README.md "$d/"; for f in $also; do cp "$from/$f" "$d/"; done
+  if [ "$system" = win32-x64 ]; then p=""; else
   file "$from/emperordb-server" | grep -q "$kind" || { echo "$from/emperordb-server is not for $system"; exit 1; }
   p=$to/emperordb-server-$v-$system; mkdir "$p"; cp "$from/emperordb-server" LICENSE "$p/"; cp docs/server.md "$p/README.md"
+  fi
   # With Python: tar would write down the name of the user, and on macOS what the Finder knows about the files.
-  python3 - "$d" "$p" <<'P'
+  "$py" - "$d" ${p:+"$p"} <<'P'
 import sys, tarfile, os
 def plain(i):
     i.uid = i.gid = 0; i.uname = i.gname = "root"; i.mode = 0o755 if i.isdir() or i.name.endswith("/emperordb-server") else 0o644
@@ -25,7 +28,7 @@ def plain(i):
 for d in sys.argv[1:]:
     with tarfile.open(d + ".tar.gz", "w:gz", format=tarfile.USTAR_FORMAT) as t: t.add(d, os.path.basename(d), filter=plain)
 P
-  rm -rf "${d:?}" "${p:?}"
+  rm -rf "${d:?}" ${p:+"$p"}
 done
 mkdir "$to/npm/js"; cp js/emperordb.mjs js/emperordb.d.mts js/client.mjs js/client.d.mts js/database.mjs js/library.mjs js/perry.ts js/find.mjs js/keys.mjs js/saves.mjs js/values.mjs js/wire.mjs "$to/npm/js/"; cp -R src lib include "$to/npm/"; rm -f "$to"/npm/lib/*.sh
 cp README.md BENCHMARKS.md FORMATS.md LICENSE "$to/npm/"
@@ -47,7 +50,7 @@ cat > "$to/npm/package.json" <<J
     "./client": { "types": "./js/client.d.mts", "default": "./js/client.mjs" },
     "./perry": "./lib/emperordb.ts"
   },
-  "os": ["darwin", "linux"],
+  "os": [$os],
   "dependencies": { "@perryts/native": "0.2.0" },
   "bundleDependencies": ["@perryts/native"]
 }
