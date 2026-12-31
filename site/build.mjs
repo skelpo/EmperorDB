@@ -141,6 +141,9 @@ th,td{text-align:left;vertical-align:top;padding:10px 16px;border-bottom:1px sol
 .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-block:28px 24px}.card{border:1px solid var(--line);border-radius:14px;padding:22px 24px}.card h3{margin:0 0 18px;font-size:17px}
 .bars{display:grid;gap:16px}.bars div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 12px;align-items:baseline;font-size:15px}.bars i{grid-column:1/-1;grid-row:2;display:block;height:10px;min-width:3px;border-radius:5px;background:var(--bar)}
 .bars .us i{background:var(--gold)}.bars .us span{font-weight:650}.bars span:last-child{font-variant-numeric:tabular-nums}
+.clients .card p{margin:18px 0 0}.clients{padding:0;margin:20px 0 0;border:none}.clients legend{font-weight:600;margin-bottom:8px}
+.clients input{accent-color:var(--link)}.clients label{padding:8px 14px 8px 5px;cursor:pointer}
+#one:checked~.many,#ten:checked~.single{display:none}
 .no{list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-block:20px 0}.no li{margin:0;border:1px solid var(--line);border-radius:14px;padding:18px 20px;color:var(--soft)}.no b{display:block;color:var(--ink);margin-bottom:4px}
 .stats{list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-block:32px 0}.stats li{margin:0;border-left:2px solid var(--gold);padding-left:16px;color:var(--soft);font-size:15px;line-height:1.45}
 .stats b{display:block;color:var(--ink);font-size:clamp(28px,3.4vw,40px);line-height:1.1;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin-bottom:6px}
@@ -171,7 +174,7 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:14.5px;paddi
 .lane i{margin:0 6px}.two.compare,.two.grow{gap:20px}
 }
 @media(max-width:700px){
-header .in{padding-block:6px}header .name{width:100%}header a{font-size:14.5px;padding-block:6px}html{scroll-padding-top:104px}
+header .in{padding-block:6px;column-gap:clamp(5px,calc(20vw - 60px),22px)}header .name{width:100%}header a{font-size:14.5px;padding-block:6px}html{scroll-padding-top:104px}
 .two,.cards,.no,.stats{grid-template-columns:minmax(0,1fr)}table{font-size:14px}th,td{padding:9px 12px}
 .lanes{grid-template-columns:1fr 1fr;grid-template-rows:auto repeat(4,auto 34px) auto;gap:0 16px}
 .lane{grid-column:auto;grid-row:1/-1;grid-template-columns:1fr;grid-template-rows:subgrid}
@@ -252,11 +255,15 @@ for (const [d, name, files, [needs, run]] of EXAMPLES) {
   page("/server/", "The EmperorDB server", "How to run EmperorDB as a server for several programs: start it, give each app a key, use it from JavaScript, transactions, errors, backups, speed, limits.",
     doc(html(md), ["On this page", sections(md)]), md)
 }
-const bench = links(read("BENCHMARKS.md"))
+const frameworks = read("integrations/RESULTS.md").replace(/\]\((?!https?:|#)([^)]+)\)/g,
+  (_, file) => `](${REPO}/${file.endsWith(".md") ? "blob" : "tree"}/main/integrations/${file})`)
+page("/benchmarks/frameworks/", "EmperorDB framework benchmarks", "Compare the embedded library and the standalone server in nine frameworks. Read and write timings, SQL controls and how to repeat each test.",
+  doc(html(frameworks), ["On this page", sections(frameworks)]), frameworks)
+const bench = links(read("BENCHMARKS.md")).replaceAll(`${REPO}/blob/main/integrations/RESULTS.md`, "/benchmarks/frameworks/")
 page("/benchmarks/", "EmperorDB benchmarks", "How fast EmperorDB is: a whole app, against SQLite, LMDB, MySQL and Postgres, in 18 language variants, on macOS and Linux, with everything needed to repeat it.",
   doc(html(bench), ["On this page", sections(bench)]), bench)
 
-// Home. Use the table timings from bench/tables.c, not the HTTP app or the key/value tests.
+// Home. Keep the C microbenchmarks and HTTP workloads in separate charts.
 const library = bench.split("\n## ").find(s => s.startsWith("The library against SQLite and LMDB"))
 const table = library?.split("\n\n").find(s => s.startsWith("| | EmperorDB | SQLite |"))
 if (!table) throw new Error("Missing in-process C comparison in BENCHMARKS.md")
@@ -269,12 +276,29 @@ const measurements = [
   if (values?.length !== 2 || !values.every(v => Number.isFinite(Number(v)) && Number(v) > 0)) throw new Error(`Missing C benchmark: ${label}`)
   return { label, values }
 })
-function bars({ label, values }) {
-  const max = Math.max(...values)
+function bars({ label, values, names = ["EmperorDB", "SQLite"], unit = "µs", max = Math.max(...values), note = "" }) {
   return `<div class=card><h3>${label}</h3><div class=bars>${values.map((v, i) =>
-    `<div${i === 0 ? " class=us" : ""}><span>${i === 0 ? "EmperorDB" : "SQLite"}</span><i style="width:${100 * v / max}%"></i><span>${v} µs</span></div>`
-  ).join("")}</div></div>`
+    `<div${i === 0 ? " class=us" : ""}><span>${names[i]}</span><i style="width:${100 * v / max}%"></i><span>${v} ${unit}</span></div>`
+  ).join("")}</div>${note ? `<p class=small>${note}</p>` : ""}</div>`
 }
+
+// Build the two views from the same HTTP table as the benchmark page.
+const http = bench.split("\n\n").find(t => t.startsWith("| Workload | Clients | Standalone TLS | Embedded | MySQL | PostgreSQL |"))
+if (!http) throw new Error("Missing HTTP comparison in BENCHMARKS.md")
+const httpRows = http.split("\n").slice(2).map(row => row.split("|").slice(1, -1).map(c => c.trim()))
+const httpMax = Math.max(...httpRows.flatMap(row => row.slice(2, 6)))
+const charts = clients => ["Express / TypeORM", "Fastify / Sequelize"].map(label => {
+  const row = httpRows.find(r => r[0] === label && r[1] === clients)
+  if (!row || row.length !== 7 || !row.slice(2, 6).every(v => Number.isFinite(+v) && +v > 0)) throw new Error(`Missing HTTP times for ${label}, ${clients} clients`)
+  const [, , server, embedded, mysql, postgres, saved] = row
+  if (!/^[+-]\d+\.\d%$/.test(saved) || Math.abs(parseFloat(saved) - 100 * (1 - embedded / server)) > 0.1) throw new Error(`Check the savings for ${label}, ${clients} clients`)
+  const note = `Embedding took <b>${saved.slice(1)} ${saved.startsWith("-") ? "more" : "less"} time</b> than the EmperorDB server.`
+  return bars({ label, values: [embedded, server, mysql, postgres], names: ["EmperorDB embedded", "EmperorDB server", "MySQL", "PostgreSQL"], unit: "ms", max: httpMax, note })
+}).join("")
+const APPS = "How fast are HTTP reads?"
+const REQUESTS = "After warm-up, we timed 1,000 requests for individual posts by slug. The app either calls the native library Perry compiled from TypeScript or sends a query to a separate database server."
+const SETUP = "Median elapsed time over four rounds on one busy Apple M1 Max. Lower is faster. The EmperorDB server used TLS and the SQL servers used plain TCP on loopback."
+const DETAILS = "[Compare all nine frameworks](/benchmarks/frameworks/), including Payload, Statamic and WordPress. See [how to run the HTTP tests](/benchmarks/#app-server-and-database-server)."
 
 const HEADLINE = "Your data is already binary.", PROMISE = "Skip the SQL."
 const SUBHEAD = "Save an object. Read it back. Use the same calls in a local app or in your own web server."
@@ -412,6 +436,16 @@ ${BREAKDOWN}
 
 ${MORE}
 
+## ${APPS}
+
+${REQUESTS}
+
+${http}
+
+${SETUP}
+
+${DETAILS}
+
 ## Grow without rewriting the database code
 
 ${GROW}
@@ -462,6 +496,12 @@ ${band(`<h2>Same task, two ways</h2>${lead(`${TASK} ${TRANSLATION}`)}
 ${band(`<h2>How fast is it?</h2>${lead(FAIR)}
 <div class=cards>${measurements.map(bars).join("")}</div>
 <p class=small>${UNITS}</p><p class=small>${inline(BREAKDOWN)}</p><p>${inline(MORE)}</p>`)}
+${band(`<h2>${APPS}</h2>${lead(REQUESTS)}
+<fieldset class=clients><legend>Concurrent clients</legend>
+<input type=radio name=clients id=one><label for=one>1 client</label>
+<input type=radio name=clients id=ten checked><label for=ten>10 clients</label>
+<div class="cards single">${charts("1")}</div><div class="cards many">${charts("10")}</div></fieldset>
+<p class=small>${SETUP}</p><p>${inline(DETAILS)}</p>`, "frameworks")}
 ${band(`<h2>Grow without rewriting the database code</h2>${lead(GROW)}
 <div class="two grow"><div class=fork><b>Your database calls, unchanged</b><span>${LOCAL}</span><span>${SERVER}</span></div>
 <div>${code(OPEN, "js")}<p class=small>${inline(LIMIT)}</p></div></div>`)}
@@ -471,13 +511,21 @@ ${band(`<h2>Start in three steps</h2><ol class=steps><li><b>Install it</b>${RUNT
 ${band(`<h2>Who makes it?</h2>${lead(inline(YOU))}`)}`, home)
 
 file("style.css", CSS); file("copy.js", COPY); file("icon.svg", ICON)
-const order = ["/", "/docs/", "/server/", "/benchmarks/", "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
+const order = ["/", "/docs/", "/server/", "/benchmarks/", "/benchmarks/frameworks/", "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
 file("llms.txt", `# EmperorDB\n\n> ${WHAT} For JavaScript, Python, C, Rust, Go, Java and more, on macOS and Linux. Version ${VERSION}, MIT licence.\n\nEverything on one page: ${SITE}/llms-full.txt\n\n## Pages\n\n${order.map(p => `- [${p.title}](${SITE}${p.path}index.md): ${p.about}`).join("\n")}\n\n## Source\n\n- [Repository](${REPO})\n`)
 file("llms-full.txt", order.map(p => `<!-- ${SITE}${p.path} -->\n\n${p.md.trimEnd()}\n`).join("\n\n"))
 file("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`)
 file("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${order.map(p => `<url><loc>${SITE}${p.path}</loc></url>`).join("")}</urlset>\n`)
 file("404.html", `<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Not found</title><link rel=stylesheet href="${STYLE}"><div class="band page"><div class=in><h1>This page does not exist</h1><p><a href="/">Go to the start page</a></p></div></div></html>\n`)
 // Every link inside the site must lead somewhere.
-const there = new Set(order.map(p => p.path)); let bad = 0
-for (const p of order) { const h = readFileSync(join(out, p.path, "index.html"), "utf8"), ids = new Set([...h.matchAll(/ id="?([^">\s]+)/g)].map(m => m[1])); for (const [, u] of h.matchAll(/href="([^"]+)"/g)) if (u.startsWith("#") ? !ids.has(u.slice(1)) : !/^https?:/.test(u) && !there.has(u) && !/^\/(style\.css\?\w+|icon\.svg|llms\.txt)$/.test(u) && !u.endsWith("index.md")) { console.log(`${p.path}: ${u} leads nowhere`); bad = 1 } }
+const rendered = new Map(order.map(({ path }) => [path, readFileSync(join(out, path, "index.html"), "utf8")]))
+const anchors = new Map([...rendered].map(([path, body]) => [path, new Set([...body.matchAll(/ id="?([^">\s]+)/g)].map(m => m[1]))]))
+let bad = 0
+for (const [path, body] of rendered) {
+  for (const [, url] of body.matchAll(/href="([^"]+)"/g)) {
+    if (/^https?:/.test(url) || /^\/(style\.css\?\w+|icon\.svg|llms\.txt)$/.test(url) || url.endsWith("index.md")) continue
+    const [page, hash] = url.split("#"), ids = anchors.get(page || path)
+    if (!ids || (hash && !ids.has(hash))) { console.log(`${path}: ${url} leads nowhere`); bad = 1 }
+  }
+}
 console.log(`${order.length} pages in ${out}`); process.exit(bad)

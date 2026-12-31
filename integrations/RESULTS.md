@@ -2,7 +2,20 @@
 
 Measured on 31 December 2026 on an Apple M1 Max, macOS 27.2.1. Applications and separate database processes shared a busy development machine. These are local results. Small differences can change between runs. Each test compares equivalent operations inside one framework. Frameworks do different work, so compare across a row only.
 
-**Embedded time saved** is 100 × (1 − embedded time / standalone time). Negative numbers mean embedded took longer. The standalone server uses a Unix socket except in the Node HTTP test, which uses TLS. The application opens a different database directory for each embedded run. Operations include framework overhead and result checks run outside the timer. Write measurements include durable commits.
+**Embedded time saved** is 100 × (1 − embedded time / standalone time). Negative numbers mean embedded took longer. The standalone server uses a Unix socket except in the Node HTTP test, which uses TLS. The application opens a different database directory for each embedded run. The timer includes framework overhead. Results are checked after timing. Write measurements include durable commits.
+
+## How the apps use EmperorDB
+
+[Perry](https://github.com/PerryTS/perry) compiles the TypeScript engine into shared and static libraries with the same [C interface](https://github.com/skelpo/EmperorDB/blob/v0.3.0/include/emperordb.h). Every embedded test runs this engine inside the application process. Perry also compiles the [standalone executable](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) from the same engine sources. In that mode the server owns the database directory and can serve multiple app processes.
+
+| Embedded app | How it calls the engine | Data in EmperorDB |
+|---|---|---|
+| Express, Fastify, Payload | Node.js loads the shared library through the npm package | Native tables |
+| Statamic | PHP loads the shared library through FFI | Native tables |
+| Axum, Gin, Blood | The app links the static library through a small C wrapper | Key/value buckets |
+| Django, WordPress | A SQLite virtual file system links the static library | SQLite pages in a bucket |
+
+The Node.js apps still run in Node.js. The Rust, Go and Blood demos all call the Perry build. SQLite executes SQL for Django and WordPress in both modes.
 
 ## Express and Fastify
 
@@ -14,6 +27,8 @@ Median **elapsed milliseconds per 1,000 HTTP reads** over four rotating rounds, 
 | Express / TypeORM | 10 | 103.89 | 77.83 | 123.58 | 120.36 | +25.1% |
 | Fastify / Sequelize | 1 | 362.08 | 184.09 | 410.89 | 355.18 | +49.2% |
 | Fastify / Sequelize | 10 | 122.23 | 68.73 | 157.47 | 186.79 | +43.8% |
+
+At ten clients the standalone server took 15.9% less time than MySQL and 13.7% less than PostgreSQL in Express. In Fastify it saved 22.4% and 34.6% respectively. At one client, Fastify with PostgreSQL finished slightly ahead of the standalone server.
 
 ## Statamic and Payload
 

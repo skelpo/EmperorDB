@@ -43,11 +43,23 @@ Node.js needs version 26.1 or later and `--experimental-ffi`; Deno needs `--allo
 
 ## ORM and web framework plugins
 
-[Node.js plugins and examples](https://github.com/skelpo/EmperorDB/tree/main/integrations) are available from source. Open native tables from TypeORM EntitySchema or Sequelize models, share them across Express or Fastify requests, or keep SQL and use EmperorDB as TypeORM's query cache.
+[Source and setup](integrations) · [Framework benchmarks](https://emperordb.dev/benchmarks/frameworks/) · [Reproduce the measurements](BENCHMARKS.md#app-server-and-database-server)
 
-In a local test of 1,000 HTTP reads, switching the data access code from TypeORM on SQLite to native EmperorDB tables saved **90 ms in Express**. Switching from Sequelize on SQLite saved **192 ms in Fastify**. [Measurements, including prepared SQLite](BENCHMARKS.md#nodejs-plugins).
+All nine experimental integrations can run **embedded** or connect to the [standalone server](docs/server.md). In embedded mode each app calls the native library that Perry builds from the TypeScript engine. Use the server when several processes need to share a database.
 
-[Compare the standalone server and embedded library](integrations/RESULTS.md) with the same app workload, including MySQL and PostgreSQL controls. Source integrations include [Statamic and Payload](integrations/CMS.md), [Axum, Gin and Blood](integrations/HTTP.md), [Django](integrations/django) and [WordPress](integrations/wordpress). Django and WordPress use a SQLite storage adapter.
+- [Express and Fastify](integrations) use TypeORM or Sequelize models to define native tables. TypeORM can also keep its SQL queries and use EmperorDB as a cache.
+- [Statamic and Payload](integrations/CMS.md) store entries and documents in native tables.
+- [Axum, Gin and Blood](integrations/HTTP.md) serve binary values from buckets.
+- [Django](integrations/django) and [WordPress](integrations/wordpress) run SQL in SQLite and store database pages in EmperorDB.
+
+**Time for 1,000 HTTP reads with ten concurrent clients**, in milliseconds. Each app looked up posts by slug. The app and database servers ran in separate processes on one busy Apple M1 Max. EmperorDB used TLS and the SQL servers used plain TCP.
+
+| App | MySQL | PostgreSQL | EmperorDB server | EmperorDB embedded |
+|---|---:|---:|---:|---:|
+| Express / TypeORM | 123.58 | 120.36 | 103.89 | **77.83** |
+| Fastify / Sequelize | 157.47 | 186.79 | 122.23 | **68.73** |
+
+Embedding saved **25.1%** of elapsed time in Express and **43.8%** in Fastify compared with the EmperorDB server. Results depend on how long the app keeps the database open. Payload read ten articles in 0.130 ms embedded versus 0.312 ms through the server. WordPress opened the database on each REST request and took 39.632 ms embedded versus 24.263 ms through the server for one post. [Read and write results for all nine frameworks](integrations/RESULTS.md).
 
 ## Languages
 

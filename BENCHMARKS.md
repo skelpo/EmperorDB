@@ -1,8 +1,10 @@
 # Benchmarks
 
-Measured on 30 December 2026, except for the Node.js plugins. All but the parts about Linux and the plugins are from a quiet Apple M1 (Mac mini, 8 GB, macOS 26.5). Each number is the median of several rounds in which the programs take turns. Every commit is on the disk before it counts, for every database: with `F_FULLFSYNC` on macOS, which costs about 4 ms and is what makes a single save slow. Without it, commits look a hundred times faster and can be lost.
+Measured on 30 December 2026, except for the framework and plugin tests. All but the Linux, framework and plugin tests are from a quiet Apple M1 (Mac mini, 8 GB, macOS 26.5). Each number is the median of several rounds in which the programs take turns. Every commit is on the disk before it counts, for every database: with `F_FULLFSYNC` on macOS, which costs about 4 ms and is what makes a single save slow. Without it, commits look a hundred times faster and can be lost.
 
 Your data, your disk and your program will give other numbers. All of this can be run again; the commands are below each table.
+
+For an app with its own database server, see [Express and Fastify](#app-server-and-database-server). For the cost of embedding the same engine, see [framework reads and writes](#framework-reads-and-writes).
 
 ## A whole app
 
@@ -73,11 +75,35 @@ Median milliseconds per 1,000 HTTP reads over four rounds on an Apple M1 Max, 31
 | Fastify / Sequelize | 1 | 362.08 | 184.09 | 410.89 | 355.18 | +49.2% |
 | Fastify / Sequelize | 10 | 122.23 | 68.73 | 157.47 | 186.79 | +43.8% |
 
+With ten clients, embedding saved 26.06 ms per 1,000 reads in Express and 53.50 ms in Fastify. The standalone server also finished ahead of both SQL servers in those two runs. At one client, PostgreSQL finished 6.90 ms ahead of standalone EmperorDB in Fastify. Prepared SQL was faster than standalone EmperorDB for both single-client database lookups.
+
 [Full Node.js measurements](https://github.com/skelpo/EmperorDB/blob/main/integrations/servers/results.md) include the prepared SQL controls and p99 latency. [Framework measurements](https://github.com/skelpo/EmperorDB/blob/main/integrations/RESULTS.md) cover Statamic, Payload, Axum, Gin, Blood, Django and WordPress, including writes.
 
     cd integrations
     npm ci
     EMPEROR_SERVER=/path/to/emperordb-server npm run bench:servers -- 4 1000 1,10
+
+## Framework reads and writes
+
+Every embedded test here and in the preceding section uses the native library [built by Perry](https://github.com/skelpo/EmperorDB/blob/main/lib/build.sh) from the TypeScript engine. The standalone executable runs the same engine in another process. The application connects over a Unix socket in the tests below. These local runs on 31 December 2026 shared a busy Apple M1 Max. Small differences can change between runs.
+
+**Median milliseconds per operation**, including framework work. Compare across each row. Savings use the standalone time as the baseline. A negative value means embedding took longer.
+
+| Operation | Standalone | Embedded | Time saved |
+|---|---|---|---|
+| Statamic, list 10 articles | 1.790 | 1.621 | +9.4% |
+| Payload, list 10 articles | 0.312 | 0.130 | +58.2% |
+| Axum, HTTP GET 1 KiB | 0.149 | 0.133 | +10.5% |
+| Gin, HTTP GET 1 KiB | 0.169 | 0.116 | +31.6% |
+| Blood, HTTP GET 1 KiB | 0.116 | 0.093 | +19.8% |
+| Django, list 20 rows | 0.209 | 0.166 | +20.9% |
+| WordPress, REST GET one post | 24.263 | 39.632 | -63.3% |
+
+**Keeping the database open matters.** WordPress opened the embedded database on each HTTP request. With WordPress already loaded, the median `get_post` call fell from 0.295 to 0.210 ms. Both WordPress and Django use SQLite to execute SQL and EmperorDB to store the database pages.
+
+**Writes still wait for disk.** Payload edits took 5.977 ms through the server and 5.910 ms embedded. Axum, Gin and Blood each took about 5 ms for a durable 1 KiB PUT in either mode.
+
+[All nine frameworks, including p95 latency, SQL comparisons and reproduction instructions](https://github.com/skelpo/EmperorDB/blob/main/integrations/RESULTS.md).
 
 ## The library against SQLite and LMDB
 
