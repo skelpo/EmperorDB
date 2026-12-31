@@ -1,0 +1,157 @@
+// answer.test.ts [first seed] [seeds]: messages to the server's core and its answers, on the simulated disk (test/sim.sh): each
+// kind of request, wrong ones, random work of several clients against a model, and random bytes, which must do no harm.
+import * as L from "../lib/emperordb.ts"
+import { create } from "../src/store.ts"
+import { check as wholeProblem } from "../src/verify.ts"
+import { simReset } from "../src/disk.ts"
+import { answer, freeService, newService, tidyService } from "./answer.ts"
+// @ts-ignore: plain JavaScript, the part of the client that knows the messages
+import { OP, Reader, Writer } from "../js/wire.mjs"
+
+const [first, seeds] = [Number(process.argv[2] ?? 1), Number(process.argv[3] ?? 40)]
+let checks = 0, failed = 0, rng = 1, place = "fixed"
+function is(a: unknown, b: unknown, what: string): void { checks++; const x = show(a), y = show(b); if (x !== y && failed++ < 20) console.log(`FAILED ${place}: ${what}: ${x.slice(0, 200)}, not ${y.slice(0, 200)}`) }
+const show = (x: unknown): string => JSON.stringify(x, (_, v) => typeof v === "bigint" ? v + "n" : v) ?? "undefined"
+function random(n: number): number { rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5; return (rng >>> 0) % n }
+const text = (s: string): Uint8Array => new TextEncoder().encode(s), folder = text("d")
+const OK = 0, NOT_FOUND = 1, BAD = 2, EXISTS = 7, OTHER = 10
+type Build = (w: any) => unknown
+type Service = ReturnType<typeof newService>
+function fresh(seed: number): { db: ReturnType<typeof L.emperor_open>; s: Service } {
+  simReset(seed); is(create(folder, 4096 * 256), OK, "create")
+  const db = L.emperor_open(folder, 1, 0)
+  return { db, s: newService(db) }
+}
+let number = 0
+/** One message, and what comes back: the status, and the rest to read. */
+function ask(s: Service, what: number, build: Build = () => {}): { status: number; r: any } {
+  const w = new Writer().start(++number, what)
+  build(w)
+  const m = w.end().bytes()
+  s.n = 0
+  is(answer(s, m, 4, m.length), true, "a message"); is(s.at <= s.end, true, "nothing read behind it")
+  const r = new Reader(s.out!.slice(0, s.n))
+  is(r.u32(), s.n - 4, "the length of the answer"); is(r.u32(), number, "its number")
+  return { status: r.u8(), r }
+}
+const FIELDS: [string, string][] = [["id", "i64"], ["slug", "text"], ["views", "i32"], ["yes", "bool"], ["note", "bytes"]]
+const ABOUT = "id i64, slug text, views i32 = 0, yes bool = true, note bytes null; unique slug; index views desc, slug"
+type Row = Record<string, unknown>
+const row = (r: any): Row => Object.fromEntries(FIELDS.map(([n, k]) => [n, r.value(k)]))
+const fields = (w: any, x: Row): void => { const e = Object.entries(x); w.u16(e.length); for (const [n, v] of e) { const f = FIELDS.findIndex(y => y[0] === n); w.u16(f).value(FIELDS[f][1], v) } }
+function open(s: Service, name = "posts", about = ABOUT): { status: number; t: number; fields: [string, number][] } {
+  const { status, r } = ask(s, OP.table, w => w.short(name).long(about))
+  if (status !== OK) return { status, t: 0, fields: [] }
+  const t = r.u32(), n = r.u16()
+  return { status, t, fields: Array.from({ length: n }, () => [r.text(r.short()), r.u8()]) }
+}
+function query(s: Service, t: number, index: string, values: [string, unknown][], from: boolean, most: number, after: Uint8Array = new Uint8Array(0)): { status: number; rows: Row[]; more: Uint8Array } {
+  const { status, r } = ask(s, OP.query, w => { w.u32(t).short(index).u8(values.length); for (const [k, v] of values) w.value(k, v); w.u8(from ? 1 : 0).u32(most).short(after) })
+  if (status !== OK) return { status, rows: [], more: after }
+  const rows = Array.from({ length: r.u32() }, () => row(r)), more = r.short()
+  is(r.left, 0, "nothing behind the rows")
+  return { status, rows, more }
+}
+/** All rows of a query, a few with each request. */
+function all(s: Service, t: number, index: string, values: [string, unknown][], from: boolean, most: number): Row[] {
+  const out: Row[] = []
+  let after: Uint8Array = new Uint8Array(0)
+  do { const x = query(s, t, index, values, from, most, after); is(x.status, OK, "query"); out.push(...x.rows); after = x.more } while (after.length > 0)
+  return out
+}
+
+{ // each request, and wrong ones
+  const { db, s } = fresh(3)
+  is(ask(s, OP.ping).status, OK, "ping"); is(ask(s, OP.ping, w => w.u8(1)).status, BAD, "a ping with more"); is(ask(s, 99).status, BAD, "no such request"); is(ask(s, 0).status, BAD, "nor 0")
+  s.n = 0; is(answer(s, new Uint8Array(4), 0, 4), false, "no message")
+  const o = open(s), t = o.t
+  is(o.fields, [["id", 3], ["slug", 4], ["views", 2], ["yes", 1], ["note", 4]], "fields")
+  is(open(s).t, t, "the same for the next client"); is(open(s, "posts", "id i32").status, BAD, "a wrong description"); is(open(s, "posts", "id i64, slug text").status, OTHER, "one that does not fit")
+  const add = (x: Row): { status: number; id: bigint } => { const { status, r } = ask(s, OP.insert, w => { w.u32(t); fields(w, x) }); return { status, id: status === OK ? r.i64() : 0n } }
+  const get = (id: number | bigint): Row | number => { const { status, r } = ask(s, OP.get, w => w.u32(t).i64(id)); return status === OK ? row(r) : status }
+  is(add({ slug: "a" }), { status: OK, id: 1n }, "insert"); is(get(1), { id: 1n, slug: "a", views: 0, yes: true, note: null }, "get")
+  is(add({ slug: "a" }).status, EXISTS, "unique"); is(get(2), NOT_FOUND, "nothing of it"); is(add({ slug: null }).status, BAD, "null"); is(add({ id: 7n, slug: "\uFEFFb", note: new Uint8Array([0, 255]) }).id, 7n, "with an id")
+  is((get(7) as Row).slug, "\uFEFFb", "as it was")
+  is(ask(s, OP.insert, w => { w.u32(t); fields(w, { slug: "x" }); w.u8(0) }).status, BAD, "something behind the row"); is(ask(s, OP.count, w => w.u32(t)).r.i64(), 2n, "it was not inserted")
+  is(ask(s, OP.insert, w => w.u32(t).u16(1).u16(9).value("i32", 1)).status, BAD, "no such field"); is(ask(s, OP.insert, w => w.u32(t).u16(1).u16(1).value("i32", 1)).status, BAD, "another kind"); is(ask(s, OP.insert, w => w.u32(t).u16(1).u16(1).u8(4).u32(4000000000)).status, BAD, "a length of nothing")
+  is(ask(s, OP.insert, w => w.u32(77).u16(0)).status, OTHER, "no such table"); is(ask(s, OP.get, w => w.u32(77).i64(1)).status, OTHER, "nor here")
+  is(ask(s, OP.update, w => { w.u32(t).i64(1); fields(w, { views: 5 }) }).status, OK, "update"); is((get(1) as Row).views, 5, "updated"); is(ask(s, OP.update, w => { w.u32(t).i64(3); fields(w, { views: 5 }) }).status, NOT_FOUND, "no such row")
+  is(ask(s, OP.insert, w => w.u32(t).u16(2).u16(9).value("i32", 1).u16(1).value("text", "y")).status, BAD, "a wrong field before a right one")
+  { // A text that ends behind the message, but before the end of what has come: the next message is not part of this one.
+    const w = new Writer().start(++number, OP.insert).u32(t).u16(1).u16(1).u8(4).u32(12).raw(text("abc")).end(), n = w.n, m = w.raw(text("the next message")).bytes()
+    s.n = 0; answer(s, m, 4, n); is(s.out![8], BAD, "a text that is longer than its message"); is(s.at <= s.end, true, "nor read")
+  }
+  is(db.tables, 1, "open tables")
+  const long = "ü".repeat(60000)
+  is(ask(s, OP.update, w => { w.u32(t).i64(7); fields(w, { note: text(long) }) }).status, OK, "a long one"); is(new TextDecoder().decode((get(7) as any).note), long, "comes back")
+  is(query(s, t, "views desc, slug", [["i32", 0]], false, 10).rows.map(r => r.id), [7n], "query"); is(query(s, t, "views", [], false, 10).status, BAD, "no such index"); is(query(s, t, "slug", [], false, 0).status, BAD, "no rows at most")
+  // Conditions and changes as one.
+  const tx = (conditions: Build[], changes: [number, Build][]): { status: number; r: any } => ask(s, OP.transaction, w => { w.u16(conditions.length).u16(changes.length); for (const c of conditions) c(w); for (const [what, c] of changes) { w.u8(what); c(w) } })
+  const still = (id: number, x: Row): Build => w => { w.u32(t).i64(id).u8(1); fields(w, x) }, gone = (id: number): Build => w => w.u32(t).i64(id).u8(0)
+  const change = (id: number, x: Row): [number, Build] => [OP.update, w => { w.u32(t).i64(id); fields(w, x) }]
+  is(tx([still(1, { views: 5, slug: "a", note: null }), gone(9)], [change(1, { views: 6 }), change(7, { views: 1 })]).status, OK, "a transaction"); is([(get(1) as Row).views, (get(7) as Row).views], [6, 1], "both")
+  let x = tx([gone(9), still(1, { views: 5 })], [change(1, { views: 9 })]); is([x.status, x.r.u16()], [NOT_FOUND, 1], "the second condition"); is((get(1) as Row).views, 6, "nothing changed")
+  x = tx([gone(1)], []); is([x.status, x.r.u16()], [EXISTS, 0], "it is there")
+  x = tx([], [change(1, { views: 8 }), [OP.insert, w => { w.u32(t); fields(w, { slug: "a" }) }]]); is([x.status, x.r.u16(), x.r.left], [EXISTS, 1, 0], "the second change"); is((get(1) as Row).views, 6, "the first one is taken back")
+  x = tx([], [[OP.insert, w => { w.u32(t); fields(w, { slug: "new" }) }], [OP.insert, w => { w.u32(t); fields(w, { slug: "a" }) }]]); is([x.status, x.r.u16(), x.r.left], [EXISTS, 1, 0], "no id of a row that is not there")
+  is(tx([still(50, {})], []).status, NOT_FOUND, "a row that must be there, whatever it has")
+  is(ask(s, OP.transaction, w => { w.u16(0).u16(1).u8(OP.update).u32(t).i64(1); fields(w, { views: 8 }); w.u8(0) }).status, BAD, "something behind a transaction"); is((get(1) as Row).views, 6, "it was not made")
+  x = tx([], [change(1, { views: 8 }), [OP.get, w => w.u32(t).i64(1)]]); is(x.status, BAD, "no reading inside"); is((get(1) as Row).views, 6, "nor what was before it")
+  x = tx([still(7, { note: text(long) })], [[OP.insert, w => { w.u32(t); fields(w, { slug: "c" }) }], [OP.insert, w => { w.u32(t); fields(w, { slug: "d" }) }]]); is([x.status, x.r.i64(), x.r.i64()], [OK, 8n, 9n], "the ids")
+  // Another description: the old number is no longer good, and nothing is mixed up.
+  const next = open(s, "posts", "id i64, slug text, more i32 = 3, views i32 = 0, yes bool = true, note bytes null; unique slug"); is(next.status, OK, "a new field"); is(next.t !== t, true, "another number"); is(get(1), OTHER, "the old one"); while (tidyService(s, 5)) ;
+  is(ask(s, OP.get, w => w.u32(next.t).i64(1)).status, OK, "the new one")
+  // Keys and values.
+  const bucket = ask(s, OP.bucket, w => w.short("b")).r.u32(), put = (k: string, v: string): number => ask(s, OP.put, w => w.u32(bucket).short(k).long(v)).status
+  for (let i = 0; i < 25; i++) is(put("k" + String(i).padStart(2, "0"), "v" + i), OK, "put")
+  is(ask(s, OP.value, w => w.u32(bucket).short("k07")).r.raw(2), text("v7"), "value"); is(ask(s, OP.value, w => w.u32(bucket).short("x")).status, NOT_FOUND, "none"); is(ask(s, OP.value, w => w.u32(500).short("x")).status, BAD, "no such bucket"); is(ask(s, OP.value, w => w.u32(t + 1000).short("x")).status, BAD, "nor this")
+  is(ask(s, OP.remove, w => w.u32(bucket).short("k07")).status, OK, "remove"); is(ask(s, OP.remove, w => w.u32(bucket).short("k07")).status, NOT_FOUND, "removed"); is(put("", "x"), BAD, "no key"); is(put("big", "x".repeat(200000)), OK, "a long value"); is(ask(s, OP.value, w => w.u32(bucket).short("big")).r.left, 200000, "all of it")
+  const keys: string[] = []; let from = "", behind = 0
+  for (;;) { const { status, r } = ask(s, OP.scan, w => w.u32(bucket).short(from).u8(behind).u32(7)); is(status, OK, "scan"); for (let n = r.u32(); n > 0; n--) { from = r.text(r.short()); keys.push(from); r.long() } behind = 1; if (r.u8() === 0) break }
+  is(keys, ["big", ...Array.from({ length: 25 }, (_, i) => "k" + String(i).padStart(2, "0")).filter(k => k !== "k07")], "all keys, once")
+  freeService(s); is(wholeProblem(db.e!), "", "the database"); is(L.emperor_close(db), OK, "close")
+}
+for (let seed = first; seed < first + seeds; seed++) {
+  rng = Math.imul(seed, 0x9e3779b1) | 1; place = "seed " + seed
+  const { db, s } = fresh(seed), model = new Map<bigint, Row>(), t = open(s).t
+  const some = (): Row => { const x: Row = { slug: "s" + random(60) }; if (random(2)) x.views = random(5); if (random(3) === 0) x.yes = random(2) === 0; if (random(4) === 0) x.note = random(2) ? null : new Uint8Array(random(6000)).fill(random(256)); return x }
+  const taken = (x: Row, not: bigint): boolean => [...model].some(([id, r]) => id !== not && r.slug === x.slug)
+  const start = (x: Row, id: bigint): Row => ({ id, slug: "", views: 0, yes: true, note: null, ...x })
+  const after = (a: Row, b: Row): number => (b.views as number) - (a.views as number) || ((a.slug as string) < (b.slug as string) ? -1 : 1)
+  for (let round = 0; round < 300; round++) {
+    const what = random(10), id = BigInt(1 + random(70))
+    if (what < 3) {
+      const x = some(), highest = [...model.keys()].reduce((a, b) => a > b ? a : b, 0n), { status, r } = ask(s, OP.insert, w => { w.u32(t); fields(w, x) })
+      if (taken(x, 0n)) is(status, EXISTS, "insert"); else { is(status, OK, "insert"); is(r.i64(), highest + 1n, "id"); model.set(highest + 1n, start(x, highest + 1n)) }
+    } else if (what < 5) {
+      const x = some(), had = model.get(id), { status } = ask(s, OP.update, w => { w.u32(t).i64(id); fields(w, x) })
+      if (had === undefined) is(status, NOT_FOUND, "update"); else if (taken(x, id)) is(status, EXISTS, "update"); else { is(status, OK, "update"); model.set(id, { ...had, ...x }) }
+    } else if (what === 5) { is(ask(s, OP.delete, w => w.u32(t).i64(id)).status, model.delete(id) ? OK : NOT_FOUND, "delete") }
+    else if (what === 6) { const { status, r } = ask(s, OP.get, w => w.u32(t).i64(id)), had = model.get(id); is(status === OK ? row(r) : null, had ?? null, "get") }
+    else if (what === 7) {
+      const views = random(6), from = random(2) === 0, want = [...model.values()].filter(r => from ? (r.views as number) <= views : r.views === views).sort(after)
+      is(all(s, t, "views desc, slug", [["i32", views]], from, 1 + random(8)), want, "query")
+    } else if (what === 8) {
+      // Two changes as one, if a row still is what the client believes.
+      const had = model.get(id), believed = had !== undefined && random(3) ? { slug: had.slug, note: had.note } : { slug: "s" + random(60) }, a = { views: random(5) }, b = some()
+      const { status } = ask(s, OP.transaction, w => { w.u16(1).u16(2).u32(t).i64(id).u8(1); fields(w, believed); w.u8(OP.update).u32(t).i64(id); fields(w, a); w.u8(OP.insert).u32(t); fields(w, b) })
+      const holds = had !== undefined && Object.entries(believed).every(([k, v]) => show(had[k]) === show(v))
+      if (!holds) is(status, NOT_FOUND, "it no longer holds"); else if (taken(b, 0n)) is(status, EXISTS, "the second one"); else {
+        is(status, OK, "a transaction"); const next = [...model.keys()].reduce((x, y) => x > y ? x : y, 0n) + 1n; model.set(id, { ...had, ...a }); model.set(next, start(b, next))
+      }
+    } else { // bytes that nobody checked: a right message with some of them changed, or cut off
+      const w = new Writer().start(++number, 1 + random(14)); w.u32(random(3) ? t : random(9)); if (random(2)) w.i64(id); if (random(2)) fields(w, some())
+      const m = w.end().bytes(), n = 9 + random(m.length - 8)
+      for (let k = random(4); k > 0; k--) m[9 + random(Math.max(1, m.length - 9))] = random(256)
+      // What it did is not known, so the table is read again.
+      s.n = 0; answer(s, m, 4, Math.min(n, m.length)); is(s.n > 8, true, "an answer to anything")
+      const now = query(s, t, "", [], false, 100000)
+      if (now.status !== OK) { is(now.status, OTHER, "only another description closes the table"); break }
+      model.clear(); for (const r of now.rows) model.set(r.id as bigint, r)
+    }
+  }
+  if (s.first !== null && s.first.number === t) is(all(s, t, "", [], false, 9), [...model.values()].sort((a, b) => (a.id as bigint) < (b.id as bigint) ? -1 : 1), "all rows")
+  freeService(s); is(wholeProblem(db.e!), "", "the database"); is(L.emperor_close(db), OK, "close")
+}
+console.log(`answer: ${checks} checks, ${failed} failed`)
+process.exit(failed === 0 ? 0 : 1)

@@ -16,12 +16,13 @@
   "include": [
     "src",
     "lib",
+    "server",
     "app",
     "tools",
     "test"
   ],
   "exclude": [
-    "test/crash.ts", "test/backup.ts", "test/alter.ts", "test/lib.ts",
+    "server/answer.test.ts", "test/crash.ts", "test/backup.ts", "test/alter.ts", "test/lib.ts",
     "test/damage.ts",
     "test/transactions.ts",
     "test/tables.ts",
