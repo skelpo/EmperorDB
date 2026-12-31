@@ -1,8 +1,4 @@
-// Database host only. Initialize the two temporary SQL instances, then serve
-// indexed reads from a separate EmperorDB process. No application routes or cache.
-import { once } from "node:events"
-import { writeFileSync } from "node:fs"
-import { listen } from "./tcp.mjs"
+// Seed all databases before starting the standalone server.
 import { join } from "node:path"
 import mysql from "mysql2/promise"
 import pg from "pg"
@@ -43,11 +39,3 @@ for (const row of rows) {
   posts.insert(row)
   if (row.id % 1000 === 0) db.commit()
 }
-
-const { server, stop } = listen(posts)
-await once(server, "listening")
-console.log("EmperorDB TCP server pid", process.pid)
-process.once("SIGTERM", stop)
-process.once("SIGINT", stop)
-writeFileSync(join(DB, "port"), String(server.address().port))
-await once(server, "close")

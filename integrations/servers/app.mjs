@@ -16,8 +16,8 @@ import { time } from "./timing.mjs"
 
 const rounds = Number(process.argv[2] ?? 5), count = Number(process.argv[3] ?? 1000)
 const levels = (process.argv[4] ?? "1,10").split(",").map(Number)
-const ports = ["MYSQL_PORT", "PG_PORT", "EMPEROR_PORT"].map(key => Number(process.env[key]))
-for (const n of ports) assert(Number.isInteger(n) && n > 0 && n <= 65535, "Run bench:servers or supply all three ports")
+const ports = ["MYSQL_PORT", "PG_PORT"].map(key => Number(process.env[key]))
+for (const n of ports) assert(Number.isInteger(n) && n > 0 && n <= 65535, "Run bench:servers or supply SQL ports")
 for (const n of [rounds, count, ...levels]) assert(Number.isSafeInteger(n) && n > 0, "use positive integers")
 assert(Math.max(...levels) <= count, "use at least one operation per concurrent client")
 
@@ -44,7 +44,7 @@ async function measure(label, runs, concurrency) {
   console.log(`| ${label} | ${concurrency} | ${cells.join(" | ")} | ${savings.join(" | ")} |`)
 }
 
-async function compare(mode, db, posts, load) {
+async function compare(mode, db, posts, load, model) {
   await using resources = new AsyncDisposableStack()
   const clients = []
   for (const [dialect, port] of [["mysql", ports[0]], ["postgres", ports[1]]]) {
@@ -52,14 +52,14 @@ async function compare(mode, db, posts, load) {
     resources.defer(() => client.close())
     clients.push(client)
   }
-  const emperor = emperorClient(ports[2])
+  const emperor = await emperorClient(process.env.EMPEROR_URL, model)
   resources.defer(() => emperor.close())
   const embedded = native(posts)
   clients.push(emperor, embedded)
   const framework = mode === "Sequelize" ? "Fastify" : "Express"
   const servers = []
   for (const client of clients) {
-    const store = client === embedded ? { db, tables: () => ({ posts }) } : null
+    const store = client === embedded ? { db, tables: () => ({ posts }) } : client.store
     const server = await serve(framework, store, client.one)
     resources.defer(server.close)
     servers.push(server)
@@ -83,8 +83,8 @@ async function compare(mode, db, posts, load) {
 }
 
 console.log(`${process.version}, ${cpus()[0].model}, pid ${process.pid}, ${rows.length} rows, ${rounds} rounds of ${count}, max pool 10`)
-console.log("Median elapsed ms / operations per second / p99 ms. Savings use EmperorDB TCP.")
-console.log("| Workload | Clients | MySQL | PostgreSQL | EmperorDB TCP | Embedded | vs MySQL | vs PostgreSQL |")
+console.log("Median elapsed ms / operations per second / p99 ms. Savings use EmperorDB TLS.")
+console.log("| Workload | Clients | MySQL | PostgreSQL | EmperorDB TLS | Embedded | vs MySQL | vs PostgreSQL |")
 console.log("|---|---|---|---|---|---|---|---|")
 const root = mkdtempSync(join(tmpdir(), "emperor-reference-"))
 console.error("1-minute system load at start", loadavg()[0].toFixed(1), "on", cpus().length, "logical CPUs")
@@ -100,7 +100,8 @@ try {
   await compare("TypeORM", db, posts, load)
   posts.close()
   const sql = new Sequelize({ dialect: "sqlite", storage: ":memory:", logging: false })
-  try { await compare("Sequelize", db, sequelizeTable(db, definePost(sql)), load) }
+  const model = definePost(sql)
+  try { await compare("Sequelize", db, sequelizeTable(db, model), load, model) }
   finally { await sql.close() }
 } finally {
   console.error("1-minute system load at end", loadavg()[0].toFixed(1))

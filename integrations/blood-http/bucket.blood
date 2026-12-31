@@ -1,0 +1,103 @@
+namespace emperor
+
+@derive(Copy)
+pub enum Error { Protocol, Server(u8), TooLarge }
+
+priv fn read_bytes(fd: std.os.Fd, count: u64) -> Vec<u8> needs { std.sys.Net } fails { std.sys.IoError, Error } {
+    let buf = std.bytes.Bytes.with_capacity(count)
+    while buf.len() < count {
+        let left = count - buf.len()
+        if std.sys.Net.recv_upto(fd, mut buf, left)? == 0 { fail Error.Protocol }
+    }
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+priv fn request(fd: std.os.Fd, seq: u32, op: u8, data: [u8]) -> Option<Vec<u8>> needs { std.sys.Net } fails { std.sys.IoError, Error } {
+    let tx = std.bytes.Bytes.new()
+    tx.push_u32_le(data.len().to_u32() + 5)
+    tx.push_u32_le(seq)
+    tx.push_byte(op)
+    tx.push_bytes(data)
+    std.sys.Net.send(fd, tx.view_of())?
+    let head = read_bytes(fd, 9)?
+    let len = std.bytes.load_u32_le(head, 0)
+    if len < 5 || len > 16777216 || std.bytes.load_u32_le(head, 4) != seq { fail Error.Protocol }
+    let body = read_bytes(fd, len.to_u64() - 5)?
+    if head[8] == 1 && (op == 11 || op == 12) { return .None }
+    if head[8] != 0 { fail Error.Server(head[8]) }
+    .Some(move body)
+}
+
+priv linear struct Session {
+    fd: std.os.Fd
+    handle: u32
+    seq: u32
+}
+
+pub linear struct Bucket {
+    path: str
+    name: str
+    session: Option<Session>
+}
+
+pub fn Bucket.new(directory: str, name: str) -> Bucket {
+    Bucket { path: std.path.join(directory, "socket"), name: name.clone(), session: .None }
+}
+
+pub fn Bucket.close(move bucket: Bucket) needs { std.sys.Net } {
+    let Bucket { session, .. } = move bucket
+    if move session is .Some(s) { close_session(move s) }
+}
+
+priv fn close_session(move session: Session) needs { std.sys.Net } {
+    let Session { fd, .. } = move session
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn open(bucket: Bucket) -> Session needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError, Error } {
+    let fd = std.sys.Unix.connect(bucket.path)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    let hello = read_bytes(fd, 8)?
+    if hello != std.bytes.of_str("EMPEROR\x01") { fail Error.Protocol }
+    let name = std.bytes.Bytes.new()
+    name.push_u16_le(bucket.name.len().to_u16())
+    name.push_str(bucket.name)
+    let opened = request(fd, 1, 9, name.view_of())? ?? fail Error.Protocol
+    if opened.len() != 4 { fail Error.Protocol }
+    Session { fd: move fd, handle: std.bytes.load_u32_le(opened, 0), seq: 1 }
+}
+
+priv fn call(mut bucket: Bucket, op: u8, key: str, value: [u8]) -> Option<Vec<u8>> needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError, Error } {
+    if bucket.name.len() > 65535 || key.len() > 65535 || value.len() > 1048576 { fail Error.TooLarge }
+    let old = bucket.session.take()
+    let session = match move old {
+        .Some(s) => move s,
+        .None => open(bucket)?,
+    }
+    errdefer close_session(move session)
+    let body = std.bytes.Bytes.new()
+    body.push_u32_le(session.handle)
+    body.push_u16_le(key.len().to_u16())
+    body.push_str(key)
+    if op == 10 {
+        body.push_u32_le(value.len().to_u32())
+        body.push_bytes(value)
+    }
+    session.seq = if session.seq == std.u32.MAX { 1 } else { session.seq + 1 }
+    let result = request(session.fd, session.seq, op, body.view_of())?
+    let prev = std.mem.replace(mut bucket.session, .Some(move session))
+    if move prev is .Some(s) { close_session(move s) }
+    result
+}
+
+pub fn Bucket.get(mut bucket: Bucket, key: str) -> Option<Vec<u8>> needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError, Error } {
+    call(mut bucket, 12, key, [])?
+}
+
+pub fn Bucket.put(mut bucket: Bucket, key: str, value: [u8]) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError, Error } {
+    let _ = call(mut bucket, 10, key, value)?
+}
+
+pub fn Bucket.delete(mut bucket: Bucket, key: str) -> bool needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError, Error } {
+    call(mut bucket, 11, key, [])?.is_some()
+}

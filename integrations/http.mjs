@@ -1,10 +1,10 @@
-import { open } from "emperordb"
 import plugin from "fastify-plugin"
 
 // A single set of handles for the lifetime of the app. A caller-supplied
 // database always remains the caller's responsibility.
-function connect({ db, folder, memory, tables }) {
+function connect(open, { db, folder, memory, tables }) {
   if ((db == null) === (folder == null)) throw new TypeError("EmperorDB: give either db or folder")
+  if (!db && !open) throw new TypeError("EmperorDB: pass a connected client as db")
   const database = db ?? open(folder, { memory })
   const close = () => { if (!db) database.close() }
   try {
@@ -21,20 +21,23 @@ function connect({ db, folder, memory, tables }) {
   }
 }
 
-export function expressEmperor(options) {
-  const { context, close } = connect(options)
-  function middleware(req, res, next) {
-    if ("emperor" in req) return next(new Error("EmperorDB: request.emperor already exists"))
-    req.emperor = context
-    next()
+export function plugins(open) {
+  function expressEmperor(options) {
+    const { context, close } = connect(open, options)
+    function middleware(req, res, next) {
+      if ("emperor" in req) return next(new Error("EmperorDB: request.emperor already exists"))
+      req.emperor = context
+      next()
+    }
+    middleware.close = close
+    return middleware
   }
-  middleware.close = close
-  return middleware
-}
 
-export const fastifyEmperor = plugin(async function emperor(app, options) {
-  if (app.hasRequestDecorator("emperor")) throw new Error("EmperorDB: request.emperor already exists")
-  const { context, close } = connect(options)
-  app.addHook("onClose", async () => close())
-  app.decorateRequest("emperor", { getter: () => context })
-}, { name: "emperordb", fastify: "5.x" })
+  const fastifyEmperor = plugin(async function emperor(app, options) {
+    if (app.hasRequestDecorator("emperor")) throw new Error("EmperorDB: request.emperor already exists")
+    const { context, close } = connect(open, options)
+    app.addHook("onClose", async () => close())
+    app.decorateRequest("emperor", { getter: () => context })
+  }, { name: "emperordb", fastify: "5.x" })
+  return { expressEmperor, fastifyEmperor }
+}

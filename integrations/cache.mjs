@@ -19,23 +19,23 @@ export function typeormCache(bucket) {
     },
     async getFromCache(options, runner) {
       if (runner?.isTransactionActive) return
-      const k = key(options), text = bucket.getText(k)
+      const k = key(options), text = await bucket.getText(k)
       if (text === null) return
       const entry = JSON.parse(text)
-      if (this.isExpired(entry)) bucket.delete(k)
+      if (this.isExpired(entry)) await bucket.delete(k)
       else if (entry.query === options.query) return entry
     },
     async storeInCache(options, previous, runner) {
       if (runner?.isTransactionActive) return
       const k = key(options), text = JSON.stringify(options)
-      if (Buffer.byteLength(text) > 256 * 1024) bucket.delete(k)
-      else bucket.put(k, text)
+      if (Buffer.byteLength(text) > 256 * 1024) await bucket.delete(k)
+      else await bucket.put(k, text)
     },
     async remove(identifiers) {
-      for (const identifier of identifiers) bucket.delete(key({ identifier }))
+      for (const identifier of identifiers) await bucket.delete(key({ identifier }))
     },
     async clear() {
-      for (const [k] of bucket.entries()) bucket.delete(k)
+      for await (const [k] of bucket.entries()) await bucket.delete(k)
     }
   })
 }

@@ -1,3 +1,4 @@
+import type { Client, Bucket as RemoteBucket, Table as RemoteTable } from "emperordb/client"
 import type { Bucket, Database, Row, Table } from "emperordb"
 
 // Only the selected framework needs to be installed in the application.
@@ -5,6 +6,11 @@ export function typeormTable<R extends object = Row>(db: Database,
   schema: { options: { name: string, columns: object } }): Table<R>
 export function sequelizeTable<R extends object = Row>(db: Database,
   model: { getAttributes: Function, tableName: string }): Table<R>
+
+export function typeormTable<R extends object = Row>(db: Client,
+  schema: { options: { name: string, columns: object } }): Promise<RemoteTable<R>>
+export function sequelizeTable<R extends object = Row>(db: Client,
+  model: { getAttributes: Function, tableName: string }): Promise<RemoteTable<R>>
 
 interface CacheEntry {
   identifier?: string
@@ -14,7 +20,7 @@ interface CacheEntry {
   result?: unknown
 }
 interface Runner { isTransactionActive: boolean }
-export function typeormCache(bucket: Bucket): () => {
+export function typeormCache(bucket: Bucket | RemoteBucket): () => {
   connect(): Promise<void>
   disconnect(): Promise<void>
   synchronize(): Promise<void>
@@ -25,12 +31,12 @@ export function typeormCache(bucket: Bucket): () => {
   clear(): Promise<void>
 }
 
-export type EmperorOptions = (
+export type EmperorOptions = { db: Client, folder?: never, tables?: (db: Client) => Record<string, RemoteTable<object>> } | ((
   | { folder: string, memory?: number, db?: never }
   | { db: Database, folder?: never, memory?: never }
-) & { tables?: (db: Database) => Record<string, Table<object>> }
-export type EmperorContext<T extends object = Record<string, Table<Row>>> = {
-  readonly db: Database
+) & { tables?: (db: Database) => Record<string, Table<object>> })
+export type EmperorContext<T extends object = Record<string, Table<Row>>, D extends Database | Client = Database> = {
+  readonly db: D
   readonly tables: Readonly<T>
 }
 
