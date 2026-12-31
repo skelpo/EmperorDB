@@ -1,0 +1,50 @@
+# The protocol of the EmperorDB server
+
+One TCP connection, numbers in little-endian order, texts in UTF-8. A client may send many requests without waiting; each has a number, and its answer carries the same one. Answers to requests of one connection come in the order of the requests.
+
+## Messages
+
+| Bytes | Request | Answer |
+|---|---|---|
+| 4 | length of all that follows, up to 16 MB | the same |
+| 4 | number, chosen by the client | the same number |
+| 1 | what to do | status: one of the `EMPEROR_` codes of `include/emperordb.h` |
+| … | the rest depends on what to do | the result, or a text that says what was wrong |
+
+A message that is too long, or that is no message, ends the connection. A request that is a message but makes no sense is `BAD_ARGUMENT`, and the connection goes on.
+
+A value is one byte for its kind and then: 0 null; 1 bool, one byte; 2 i32, four; 3 i64, eight; 4 text or bytes, a length of four bytes and the bytes. A name is a length of two bytes and the bytes. A row is a count of two bytes, and for each value the number of its field, two bytes, and the value.
+
+## Login
+
+The server speaks first: `EMPEROR`, the version 1, the salt of the password (16 bytes), the rounds (4 bytes) and 32 random bytes. The client answers with 32 random bytes of its own and a proof, as in SCRAM-SHA-256: the password is never sent, and what the server has stored is not enough to log in. The server proves that it knows the password too. After a wrong proof it waits a second and ends the connection. Nothing else is answered before the login.
+
+The connection is not encrypted. The server listens on 127.0.0.1 unless it is told otherwise; between machines use a tunnel (SSH, WireGuard) or a private network.
+
+## Requests
+
+| | What | Asks | Gives |
+|---|---|---|---|
+| 1 | ping | | |
+| 2 | table | name, description as in the guide | number of the table, then name and kind of each field |
+| 3 | insert | table, row | id |
+| 4 | update | table, id, row | whether it was there |
+| 5 | delete | table, id | whether it was there |
+| 6 | get | table, id | row, or NOT_FOUND |
+| 7 | query | table, index, values, whether the last one is `from`, most rows | rows, and whether there are more |
+| 8 | count | table | rows of the table |
+| 9 | bucket | name | number of the bucket |
+| 10 | put | bucket, key, value | |
+| 11 | remove | bucket, key | whether it was there |
+| 12 | value | bucket, key | value, or NOT_FOUND |
+| 13 | scan | bucket, first key, most entries | keys and values, and whether there are more |
+| 14 | transaction | conditions, then requests 3, 4, 5, 10 and 11 | the result of each |
+| 15 | backup | name of the copy | |
+
+## What an answer promises
+
+An answer to a change comes after the disk has it. So does an answer that shows a change of somebody else: nobody is told of something that a power failure can still take back. All clients that change something at the same time share one sync.
+
+## Transactions
+
+A transaction is one message, so no client can keep the others waiting. It has all changes and the conditions under which they may be made. A condition names a row and what some of its fields must still be, or that the row must not be there. If one does not hold, nothing is changed and the answer says which one it was. To change something that depends on what was read: read, compute, send the change with what was read as its condition, and start again if it no longer holds.
