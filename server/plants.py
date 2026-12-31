@@ -6,7 +6,8 @@ P = [("server/loop.ts", "  c.right = service.right\n", ""), ("server/loop.ts", "
  ("server/loop.ts", "    c.safe -= c.from\n", ""), ("server/loop.ts", "  if (status === OK && s.backing) status = IN_USE\n", ""), ("server/loop.ts", "b[from] === 46 ? BAD", "b[from] === 0 ? BAD"), ("server/loop.ts", "  if (bad) {", "  if (false) {"),
  ("server/loop.ts", "  c.backing = false\n  emptyOut", "  emptyOut"), ("server/loop.ts", "        turn(s, i)\n      }\n      rest(s, 0n)\n", "        turn(s, i)\n      }\n"), ("server/loop.ts", "else if (c.covered > c.safe) c.safe = c.covered", "else if (false) c.safe = c.covered"),
  ("server/loop.ts", "  if (parent && !interest(s.poll!, 0, 0, READ, END)) return null\n", ""),
- ("server/loop.ts", "const left = s.held < s.expected ? patience(s) : 0n", "const left = s.queueAt === s.queueEnd && s.held < s.expected ? patience(s) : 0n"),
+ ("server/loop.ts", "const left = s.patient && s.held < s.expected ? patience(s) : 0n", "const left = s.patient && s.queueAt === s.queueEnd && s.held < s.expected ? patience(s) : 0n"),
+ ("server/loop.ts", "s.patient = s.back >= 0n && Number(s.back)", "s.patient = s.back < 0n && Number(s.back)"),
  # the gate
  ("server/main.ts", "  process.on(\"SIGINT\", () => {})\n  process.on(\"SIGTERM\", () => {})\n", ""), # Linux
  ("server/main.ts", "    if (gates === 1) { then(); return }\n    const probe", "    if (gates > 0) { then(); return }\n    const probe"), # Linux

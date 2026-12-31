@@ -79,7 +79,10 @@ export class Loop {
   expected: u32 = 0
   deadline: i64 = 0n
   looked: boolean = false
-  gate: boolean = false // the clients come through one, so they need longer to come back than it pays to wait
+  since: i64 = 0n // when the last sync has ended
+  answered: u32 = 0 // how many were told then
+  back: i64 = -1n // how long it took until all were back whom it had kept waiting; -1: they are not yet
+  patient: boolean = true // the next sync waits for them
   most: u32 = 0 // of `held` since the last sync
   grown: i64 = 0n // when it became more
   quiet: i64 = 0n // when nobody has come for so long, nobody will
@@ -111,7 +114,6 @@ export function newLoop(service: Service, path: Uint8Array, greeting: Uint8Array
   if (listener < 0) return null
   const s = new Loop(), e = service.db!.e!, j = new Job(), fds = alloc(i32, 2)
   s.service = service
-  s.gate = parent
   s.e = e
   s.listener = listener
   s.poll = newPoll()
@@ -335,7 +337,10 @@ function turn(s: Loop, i: u32): void {
     append(s, i, service.out!, 0, service.n)
     if (!was && seen <= e.durable) c.safe = c.end
     else {
-      if (!was) s.held++
+      if (!was) {
+        s.held++
+        if (s.held === s.expected && s.back < 0n) s.back = ticks(s.poll!) - s.since
+      }
       if (seen > c.need) c.need = seen
     }
   }
@@ -465,11 +470,17 @@ function landed(s: Loop): void {
   s.flight = false
   s.expected = s.held
   const took: i64 = now - s.started
-  s.deadline = now + took / 2n
-  s.quiet = took / (s.gate ? 8n : 4n)
+  s.deadline = now + took
+  s.quiet = took / 4n
+  // It pays when all are back in less time than a sync takes. Many who come through the gate need longer, and then it is better to take
+  // turns. When they do, only some of them came back, and all would need longer by as much as they are more.
+  s.patient = s.back >= 0n && Number(s.back) * s.expected < Number(took) * s.answered
+  s.since = now
+  s.back = -1n
   s.grown = now
   s.most = 0
   release(s, status === OK)
+  s.answered = s.expected - s.held
 }
 
 /**
@@ -507,7 +518,7 @@ export function run(s: Loop): void {
     if (s.ended || e.status !== OK) return
     if (s.backing) goOnWithBackup(s)
     if (!s.flight && e.seq > e.durable) {
-      const left = s.held < s.expected ? patience(s) : 0n
+      const left = s.patient && s.held < s.expected ? patience(s) : 0n
       if (left > 0n) {
         if (s.queueAt === s.queueEnd) rest(s, left)
         continue
