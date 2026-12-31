@@ -1,6 +1,6 @@
 #!/bin/bash
 # all.sh [long]: all tests as compiled programs, side by side: formats, tree, transactions, damage and crashes on the
-# simulated disk, both engines on real files, and real kills. `long` adds 30,000 kills and over 10,000 simulated crashes.
+# simulated disk, both engines on real files, the standalone server over the network, and real kills. `long` adds 30,000 kills and over 10,000 simulated crashes.
 # With BLOOD, that compiler, the Blood twin takes part too.
 # EXAMPLES are the languages to try, or all that are there. PERRY is the compiler, DATA an empty folder for database files (a folder in memory is fine: a kill shows the same there).
 set -u
@@ -13,15 +13,16 @@ rust_tests() ( cd rust && cargo test --release 2>&1 | grep -E "^test |error|pani
 sim() ( cd out/sim && "../$1" "${@:2}" )
 all() { local p; for p in "$@"; do wait "$p" || bad=1; done; }
 blood() { blood/build.sh blood "$E/out/blood" > out/blood.log 2>&1 || { echo "NOT COMPILED blood"; head -30 out/blood.log; }; }
-P="lib-guard example-c emperor tool-make blood formats rows tree store damage backup crash transactions tables shared errors catalog alter lib-test steps kill-child kill-slow kill-tables tables-slow kill-catalog catalog-slow long"
+P="lib-guard example-c emperor tool-make blood formats rows tree store damage backup crash transactions tables shared errors catalog alter lib-test steps kill-child kill-slow kill-tables tables-slow kill-catalog catalog-slow long answer emperordb-server server-later"
 for p in $P; do rm -f "out/$p"; done # an old program must not pass for a new one
-test/sim.sh out/sim; test/slow.sh out/slow; t=$SECONDS
+test/sim.sh out/sim; test/slow.sh out/slow; test/later.sh out/later; t=$SECONDS
 [ -n "${BLOOD:-}" ] && blood &
 rust & compile . test/formats.ts formats & compile . test/rows.ts rows & compile . test/tree.ts tree & compile . bench/store.ts store & wait
 compile out/sim test/damage.ts damage & compile out/sim test/transactions.ts transactions & compile out/sim test/tables.ts tables & compile out/sim test/shared.ts shared & compile out/sim test/crash.ts crash & wait
 compile . test/kill-child.ts kill-child & compile out/slow test/kill-child.ts kill-slow & rust_tests > out/rust.out & wait
 compile out/sim test/errors.ts errors & compile out/sim test/backup.ts backup & compile out/sim test/catalog.ts catalog & compile out/sim test/alter.ts alter & compile out/sim test/lib.ts lib-test & compile out/sim test/steps.ts steps & compile . test/kill-tables.ts kill-tables & compile out/slow test/kill-tables.ts tables-slow & wait
 compile . test/kill-catalog.ts kill-catalog & compile out/slow test/kill-catalog.ts catalog-slow & compile . test/long.ts long & compile . tools/emperor.ts emperor & compile . test/tool-make.ts tool-make & wait
+compile . server/main.ts emperordb-server & compile out/later server/main.ts server-later & compile out/sim server/answer.test.ts answer & wait
 PERRY="$PERRY" lib/build.sh out/lib > out/lib-build.out 2>&1 && cc -Wall -Wextra -Werror examples/c/main.c -Iinclude out/lib/libemperordb.a $([ "$(uname)" = Linux ] && echo -pthread) -o out/example-c && cc -O1 -Wall -Wextra test/lib-guard.c -Iinclude out/lib/libemperordb.a $([ "$(uname)" = Linux ] && echo -pthread) -o out/lib-guard || { cat out/lib-build.out; bad=1; }
 cat out/rust.out; grep -q "ok$" out/rust.out && ! grep -qE "FAILED|error" out/rust.out || bad=1
 echo "== compiled in $((SECONDS - t)) s"
@@ -30,6 +31,7 @@ part formats out/formats & a+=($!); part rows out/rows & a+=($!); part damage si
 part tree1 out/tree 1 8 6000 & a+=($!); part tree2 out/tree 9 8 6000 & a+=($!)
 part crash1 sim crash 1 40 & a+=($!); part crash2 sim crash 41 40 & a+=($!)
 mkdir -p "$DATA/long" "$DATA/long2"; mkdir -p "$DATA/tool"; part tool node test/tool.ts "$E/out/emperor" "$E/out/tool-make" "$DATA/tool" & a+=($!); mkdir -p "$DATA/guard"; part guard test/lib-guard.sh "$E/out/lib-guard" "$DATA/guard" & a+=($!); mkdir -p "$DATA/js"; part js env EMPERORDB="$E/out/lib/libemperordb.$([ "$(uname)" = Darwin ] && echo dylib || echo so)" node --experimental-ffi --no-warnings js/test.mjs "$DATA/js" & a+=($!); mkdir -p "$DATA/race"; part race env EMPERORDB="$E/out/lib/libemperordb.$([ "$(uname)" = Darwin ] && echo dylib || echo so)" node --experimental-ffi --no-warnings js/race.mjs "$DATA/race" & a+=($!); part examples examples/run.sh out/lib ${EXAMPLES:-} & a+=($!); mkdir -p "$DATA/open"; part open test/lib-open.sh "$E/out/example-c" "$DATA/open" & a+=($!); part long out/long "$DATA/long" 1 15 10000 300 8192 memory & a+=($!)
+part answer sim answer 1 40 & a+=($!); mkdir -p "$DATA/server"; part server node server/test.mjs out/emperordb-server "$DATA/server" & a+=($!); part server-doc server/doc.sh out/emperordb-server "$DATA/server-doc" & a+=($!)
 part twins test/twins.sh "$E/out/store" "$E/rust/target/release/store_tool" "$DATA/twins" & a+=($!)
 [ -n "${BLOOD:-}" ] && { part twins-blood test/twins.sh "$E/out/store" "$E/out/blood" "$DATA/twins-blood" & a+=($!); }
 all "${a[@]}"; a=()
@@ -40,7 +42,9 @@ part kill-tables node test/kill.ts out/kill-tables "$DATA/rows" $n $((n > 200 ? 
 part tables-slow node test/kill.ts out/tables-slow "$DATA/rows-slow" $n $((n > 200 ? 4 : 2)) & a+=($!)
 part kill-catalog node test/kill.ts out/kill-catalog "$DATA/changes" $n $((n > 200 ? 4 : 2)) & a+=($!)
 part catalog-slow node test/kill.ts out/catalog-slow "$DATA/changes-slow" $n $((n > 200 ? 4 : 2)) & a+=($!)
+part kill-server node server/kill.mjs out/server-later "$DATA/kill-server" $((n > 200 ? 1000 : 100)) 2 & a+=($!)
 if [ "${1:-}" = long ]; then
+  part answer2 sim answer 1000 2000 & a+=($!)
   part long2 out/long "$DATA/long2" 2 60 100000 2000 32768 memory & a+=($!)
   part crash3 sim crash 1000 1200 & a+=($!); part crash4 sim crash 5000 1200 & a+=($!); part tables2 sim tables 1000 600 & a+=($!); part catalog2 sim catalog 1000 600 & a+=($!); part alter2 sim alter 1000 600 & a+=($!); part lib2 sim lib-test 1000 5000 & a+=($!); part backup2 sim backup 1000 1500 & a+=($!); part steps4 sim steps 100 30 & a+=($!); part steps5 sim steps 200 30 & a+=($!)
 fi

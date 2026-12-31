@@ -1,6 +1,6 @@
 #!/bin/bash
 # lib/pack.sh <version> <new folder> <system>=<folder of build.sh> ...: what a release has: for each system an archive with the C library,
-# and the package for npm with the libraries of all systems in it. Publishes nothing. Systems: darwin-arm64, linux-x64, linux-arm64.
+# one with the standalone server (`emperordb-server` in the same folder), and the package for npm with the libraries of all systems in it. Publishes nothing. Systems: darwin-arm64, linux-x64, linux-arm64.
 #   lib/pack.sh 0.1.0 out/release darwin-arm64=out/lib linux-x64=out/lib-linux
 set -eu
 cd "$(dirname "$0")/.."; v=${1:?version} to=${2:?folder}; shift 2; [ $# -gt 0 ] || { echo "no system"; exit 2; }
@@ -14,15 +14,18 @@ for x in "$@"; do
   cmp -s include/emperordb.h "$from/emperordb.h" || { echo "the header in $from is another one"; exit 1; }
   mkdir "$to/npm/native/$system"; cp "$from/$so" "$to/npm/native/$system/"
   d=$to/emperordb-$v-$system; mkdir "$d"; cp "$from/$so" "$from/libemperordb.a" include/emperordb.h LICENSE README.md "$d/"
+  file "$from/emperordb-server" | grep -q "$kind" || { echo "$from/emperordb-server is not for $system"; exit 1; }
+  p=$to/emperordb-server-$v-$system; mkdir "$p"; cp "$from/emperordb-server" LICENSE "$p/"; cp docs/server.md "$p/README.md"
   # With Python: tar would write down the name of the user, and on macOS what the Finder knows about the files.
-  python3 - "$d" <<'P'
+  python3 - "$d" "$p" <<'P'
 import sys, tarfile, os
 def plain(i):
-    i.uid = i.gid = 0; i.uname = i.gname = "root"; i.mode = 0o755 if i.isdir() else 0o644
+    i.uid = i.gid = 0; i.uname = i.gname = "root"; i.mode = 0o755 if i.isdir() or i.name.endswith("/emperordb-server") else 0o644
     return i
-with tarfile.open(sys.argv[1] + ".tar.gz", "w:gz", format=tarfile.USTAR_FORMAT) as t: t.add(sys.argv[1], os.path.basename(sys.argv[1]), filter=plain)
+for d in sys.argv[1:]:
+    with tarfile.open(d + ".tar.gz", "w:gz", format=tarfile.USTAR_FORMAT) as t: t.add(d, os.path.basename(d), filter=plain)
 P
-  rm -rf "${d:?}"
+  rm -rf "${d:?}" "${p:?}"
 done
 mkdir "$to/npm/js"; cp js/emperordb.mjs js/emperordb.d.mts js/client.mjs js/client.d.mts js/values.mjs js/wire.mjs "$to/npm/js/"; cp -R src lib include "$to/npm/"; rm -f "$to"/npm/lib/*.sh
 cp README.md BENCHMARKS.md FORMATS.md LICENSE "$to/npm/"
