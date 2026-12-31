@@ -9,7 +9,7 @@ It is one program that needs nothing else. Take the one for your system from the
 | | |
 |---|---|
 | macOS 15 or later, Apple chip | `emperordb-server-0.2.0-darwin-arm64.tar.gz` |
-| Linux x86-64, glibc 2.34 or later | `emperordb-server-0.2.0-linux-x64.tar.gz` |
+| Linux x86-64, glibc 2.35 or later (Ubuntu 22.04, Debian 12) | `emperordb-server-0.2.0-linux-x64.tar.gz` |
 
 ```sh
 curl -LO https://github.com/skelpo/EmperorDB/releases/download/v0.2.0/emperordb-server-0.2.0-linux-x64.tar.gz

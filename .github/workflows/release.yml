@@ -44,10 +44,16 @@ jobs:
         env: { MARCH: "${{ matrix.march }}" }
         run: |
           lib/build.sh out/release-lib
+          # Two functions of glibc 2.39 that Perry's runtime only uses when they are there. Without this the program would not start where they are not.
+          [ "$(uname)" != Linux ] || export PERRY_EXTRA_LINK_ARGS="-Wl,--defsym=pidfd_spawnp=0 -Wl,--defsym=pidfd_getpid=0"
           MACOSX_DEPLOYMENT_TARGET=15.0 "$PERRY" compile server/main.ts ${MARCH:+--march "$MARCH"} -o out/release-lib/emperordb-server
           if [ "$(uname)" = Linux ]; then
-            newest=$(objdump -T out/release-lib/libemperordb.so out/release-lib/emperordb-server | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
-            [ "$(printf '%s\n' GLIBC_2.34 "$newest" | sort -V | tail -1)" = GLIBC_2.34 ] || { echo "it needs $newest"; exit 1; }
+            for x in libemperordb.so=2.34 emperordb-server=2.35; do
+              newest=$(objdump -T "out/release-lib/${x%=*}" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+              [ "$(printf '%s\n' "GLIBC_${x#*=}" "$newest" | sort -V | tail -1)" = "GLIBC_${x#*=}" ] || { echo "${x%=*} needs $newest"; exit 1; }
+            done
+            # The oldest system it is for: it has to run there until it is stopped (124).
+            docker run --rm -v "$PWD/out/release-lib:/new:ro" ubuntu:22.04 timeout 5 /new/emperordb-server /tmp/data || [ $? = 124 ]
           fi
           EMPERORDB=$PWD/out/release-lib/$([ "$(uname)" = Darwin ] && echo libemperordb.dylib || echo libemperordb.so) node --experimental-ffi --no-warnings js/test.mjs "$(mktemp -d)"
           node server/test.mjs out/release-lib/emperordb-server "$(mktemp -d)"
