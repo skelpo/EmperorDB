@@ -5,6 +5,7 @@ import { create } from "../src/store.ts"
 import { check as wholeProblem } from "../src/verify.ts"
 import { simReset } from "../src/disk.ts"
 import { durableSeq, isReadOnly, lastSeq, seenSeq, startSeeing } from "../src/access.ts"
+import { engineOf, openTables } from "../test/lib-inside.ts"
 import { answer, answerSize, clearAnswers, copyAnswer, freeService, newestTable, newService, readInside, tidyService } from "./answer.ts"
 // @ts-ignore: plain JavaScript, the part of the client that knows the messages
 import { OP, Reader, Writer } from "../js/wire.mjs"
@@ -69,11 +70,11 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   const plan = (): number[] => [open(s).status, open(s, "new").status, open(s, "posts", ABOUT + "; index yes").status, ask(s, OP.bucket, w => w.short("b")).status, ask(s, OP.bucket, w => w.short("c")).status]
   is(plan(), [OK, NO, OTHER, OK, NO], "tables and buckets that are there, and none else"); is(open(s).t, t, "the table stays open for the others"); is(ask(s, OP.update, w => { w.u32(t).i64(1); fields(w, { views: 4 }) }).status, OK, "a change")
   is(ask(s, OP.limit, w => w.u8(1)).status, OK, "read"); is(plan(), [OK, NO, OTHER, OK, NO], "the same"); is([rows(), all(s, t, "", [], false, 9).length, ask(s, OP.get, w => w.u32(t).i64(1)).status, ask(s, OP.ping).status, ask(s, OP.scan, w => w.u32(bucket).short("").u8(0).u32(5)).status], [1n, 1, OK, OK, OK], "reading")
-  const seq = lastSeq(db.e!); is([OP.insert, OP.update, OP.delete, OP.add, OP.put, OP.remove, OP.transaction, OP.backup, 0, 18, 255].map(x => ask(s, x, one).status), Array(11).fill(NO), "no change, and nothing unknown"); is([lastSeq(db.e!), isReadOnly(db.e!), rows()], [seq, false, 1n], "nothing has happened")
+  const seq = lastSeq(engineOf(db)); is([OP.insert, OP.update, OP.delete, OP.add, OP.put, OP.remove, OP.transaction, OP.backup, 0, 18, 255].map(x => ask(s, x, one).status), Array(11).fill(NO), "no change, and nothing unknown"); is([lastSeq(engineOf(db)), isReadOnly(engineOf(db)), rows()], [seq, false, 1n], "nothing has happened")
   freeService(s); is(L.emperor_close(db), OK, "close")
   // The same when the table is not open yet: here the engine itself has to notice that something would change.
-  const d2 = L.emperor_open(folder, 1, 0), s2 = newService(d2); ask(s2, OP.limit, w => w.u8(1)); const before = lastSeq(d2.e!)
-  is([open(s2, "posts", ABOUT + "; index yes").status, open(s2, "new").status, open(s2).status, open(s2, "posts", ABOUT.replace("note bytes null", "note bytes null, more i32 = 1")).status, lastSeq(d2.e!) === before, isReadOnly(d2.e!)], [NO, NO, OK, OTHER, true, false], "nothing changes through a limited client")
+  const d2 = L.emperor_open(folder, 1, 0), s2 = newService(d2); ask(s2, OP.limit, w => w.u8(1)); const before = lastSeq(engineOf(d2))
+  is([open(s2, "posts", ABOUT + "; index yes").status, open(s2, "new").status, open(s2).status, open(s2, "posts", ABOUT.replace("note bytes null", "note bytes null, more i32 = 1")).status, lastSeq(engineOf(d2)) === before, isReadOnly(engineOf(d2))], [NO, NO, OK, OTHER, true, false], "nothing changes through a limited client")
   freeService(s2); is(L.emperor_close(d2), OK, "close")
 }
 { // each request, and wrong ones
@@ -97,7 +98,7 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
     const w = new Writer().start(++number, OP.insert).u32(t).u16(1).u16(1).u8(4).u32(12).raw(text("abc")).end(), n = w.n, m = w.raw(text("the next message")).bytes()
     clearAnswers(s); answer(s, m, 4, n); is(answered(s)[8], BAD, "a text that is longer than its message"); is(readInside(s), true, "nor read")
   }
-  is(db.tables, 1, "open tables")
+  is(openTables(db), 1, "open tables")
   const long = "ü".repeat(60000)
   is(ask(s, OP.update, w => { w.u32(t).i64(7); fields(w, { note: text(long) }) }).status, OK, "a long one"); is(new TextDecoder().decode((get(7) as any).note), long, "comes back")
   is(query(s, t, "views desc, slug", [["i32", 0]], false, 10).rows.map(r => r.id), [7n], "query"); is(query(s, t, "views", [], false, 10).status, BAD, "no such index"); is(query(s, t, "slug", [], false, 0).status, BAD, "no rows at most")
@@ -118,7 +119,7 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   const next = open(s, "posts", "id i64, slug text, more i32 = 3, views i32 = 0, yes bool = true, note bytes null; unique slug"); is(next.status, OK, "a new field"); is(next.t !== t, true, "another number"); is(get(1), OTHER, "the old one"); while (tidyService(s, 5)) ;
   is(ask(s, OP.get, w => w.u32(next.t).i64(1)).status, OK, "the new one")
   // Whoever reads a row waits for the changes of this row, and not for those of its neighbours; but what is not there may be so only since just now.
-  is(L.emperor_commit(db), OK, "commit"); const waits = (what: number, build: Build): boolean => { startSeeing(db.e!, 0n); ask(s, what, build); return seenSeq(db.e!) > durableSeq(db.e!) }, put2 = (id: number, x: Row): number => ask(s, OP.update, w => { w.u32(next.t).i64(id).u16(1).u16(3).value("i32", x.views) }).status
+  is(L.emperor_commit(db), OK, "commit"); const waits = (what: number, build: Build): boolean => { startSeeing(engineOf(db), 0n); ask(s, what, build); return seenSeq(engineOf(db)) > durableSeq(engineOf(db)) }, put2 = (id: number, x: Row): number => ask(s, OP.update, w => { w.u32(next.t).i64(id).u16(1).u16(3).value("i32", x.views) }).status
   is(put2(1, { views: 77 }), OK, "a change that is not safe yet"); const row1: Build = w => w.u32(next.t).i64(1), row7: Build = w => w.u32(next.t).i64(7), slug = (v: string): Build => w => w.u32(next.t).short("slug").u8(1).value("text", v).u8(0).u32(1).short("")
   is([waits(OP.get, row1), waits(OP.get, row7), waits(OP.get, w => w.u32(next.t).i64(3)), waits(OP.query, slug("a")), waits(OP.query, slug("\uFEFFb")), waits(OP.query, w => w.u32(next.t).short("").u8(0).u8(0).u32(9).short(""))], [true, false, true, true, false, true], "who waits")
   is(L.emperor_commit(db), OK, "commit"); is(waits(OP.get, row1), false, "nobody afterwards")
@@ -141,7 +142,7 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   const about = "id i64, slug text, more i32 = 3, views i32 = 0, yes bool = true, note bytes null; unique slug", ids = (r: any): bigint[] => Array.from({ length: r.u32() }, () => { const id = r.value("i64"); r.value("text"); r.value("i32"); r.value("i32"); r.value("bool"); r.value("bytes"); return id })
   const some = (s: Service, t: number, most: number, more: Uint8Array): { got: bigint[]; more: Uint8Array } => { const { r } = ask(s, OP.query, w => w.u32(t).short("").u8(0).u8(0).u32(most).short(more)); return { got: ids(r), more: r.short() } }
   const one = some(s, next.t, 2, new Uint8Array(0)), keep = one.more.slice()
-  freeService(s); is(wholeProblem(db.e!), "", "the database"); is(L.emperor_close(db), OK, "close")
+  freeService(s); is(wholeProblem(engineOf(db)), "", "the database"); is(L.emperor_close(db), OK, "close")
   const again = L.emperor_open(folder, 1, 0), s2 = newService(again), t2 = open(s2, "posts", about).t
   is([one.got, some(s2, t2, 9, keep).got], [[1n, 7n], [8n, 9n]], "the rest of the rows, from another start")
   freeService(s2); is(L.emperor_close(again), OK, "close again")
@@ -186,7 +187,7 @@ for (let seed = first; seed < first + seeds; seed++) {
     }
   }
   if (newestTable(s) === t) is(all(s, t, "", [], false, 9), [...model.values()].sort((a, b) => (a.id as bigint) < (b.id as bigint) ? -1 : 1), "all rows")
-  freeService(s); is(wholeProblem(db.e!), "", "the database"); is(L.emperor_close(db), OK, "close")
+  freeService(s); is(wholeProblem(engineOf(db)), "", "the database"); is(L.emperor_close(db), OK, "close")
 }
 console.log(`answer: ${checks} checks, ${failed} failed`)
 process.exit(failed === 0 ? 0 : 1)
