@@ -18,7 +18,9 @@ start() {
   else
     [ -d "$D" ] || "$B/bin/initdb" -D "$D" -U postgres --auth=trust --locale=C --encoding=UTF8 > "$D.init" 2>&1 || { tail -5 "$D.init"; exit 1; }
     local sync=(); [ "$(uname)" = Darwin ] && sync=(-c wal_sync_method=fsync_writethrough)
-    "$B/bin/postgres" -D "$D" -p "$PG" -c listen_addresses=127.0.0.1 -c unix_socket_directories= -c shared_buffers="${M}MB" -c max_wal_size=512MB -c synchronous_commit=on -c timezone=UTC ${sync[@]+"${sync[@]}"} > "$D.log" 2>&1 &
+    local tls=() # with TLS a certificate of its own; MySQL makes one itself
+    if [ -n "${TLS:-}" ]; then [ -f "$D/server.key" ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj /CN=localhost -keyout "$D/server.key" -out "$D/server.crt" 2> /dev/null; chmod 600 "$D/server.key"; tls=(-c ssl=on -c ssl_min_protocol_version=TLSv1.3); fi
+    "$B/bin/postgres" -D "$D" -p "$PG" -c listen_addresses=127.0.0.1 -c unix_socket_directories="$DB" ${tls[@]+"${tls[@]}"} -c shared_buffers="${M}MB" -c max_wal_size=512MB -c synchronous_commit=on -c timezone=UTC ${sync[@]+"${sync[@]}"} > "$D.log" 2>&1 &
     echo $! > "$D.pid"
     for i in $(seq 200); do grep -q "ready to accept" "$D.log" && break; sleep 0.1; done
     return

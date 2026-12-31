@@ -1,5 +1,5 @@
 // bench/servers.mjs [rounds] [ms] [clients,...] [programs]: EmperorDB's server beside MySQL and Postgres, each a process of its own on this machine,
-// asked by so many Node.js programs over TCP, which share the clients. With one program, Node.js is the limit of most reads. Every client has a connection of its own and one request at a time, with prepared statements in SQL.
+// asked by so many Node.js programs, which share the clients: over the sockets of the machine, or with TLS=1 encrypted over TCP. With one program, Node.js is the limit of most reads. Every client has a connection of its own and one request at a time, with prepared statements in SQL.
 // Every change is on the disk before its answer comes, in all three. bench/servers.sh starts them.
 import assert from "node:assert/strict"
 import { fork } from "node:child_process"
@@ -11,10 +11,11 @@ import { connect } from "../js/client.mjs"
 const rounds = Number(process.argv[2] ?? 3), ms = Number(process.argv[3] ?? 500), levels = (process.argv[4] ?? "1,10,100").split(",").map(Number), programs = Number(process.argv[5] ?? 1), me = Number(process.env.PROGRAM ?? -1), MOST = Math.ceil(Math.max(...levels) / programs)
 const POSTS = 10000, AUTHORS = 200, host = "127.0.0.1"
 const seed = Array.from({ length: POSTS }, (_, i) => ({ id: i + 1, slug: "post-" + String(i + 1).padStart(5, "0"), author: i % AUTHORS, title: "Article " + (i + 1), views: i * 7, note: i % 3 ? null : "An editor\u2019s note" }))
+const TLS = Boolean(process.env.TLS)
 const plain = r => ({ id: Number(r.id), slug: r.slug, author: r.author, title: r.title, views: r.views, note: r.note })
 
 async function emperor() {
-  const about = "id i64, slug text, author i32, title text, views i32, note text null; unique slug; index author, slug", all = await Promise.all(Array.from({ length: MOST }, () => connect({ port: Number(process.env.EMPEROR_PORT), password: process.env.EMPERORDB_PASSWORD })))
+  const about = "id i64, slug text, author i32, title text, views i32, note text null; unique slug; index author, slug", all = await Promise.all(Array.from({ length: MOST }, () => connect(process.env.EMPEROR)))
   const posts = await Promise.all(all.map(db => db.table("posts", about))), authors = await Promise.all(all.map(db => db.table("authors", "id i64, posts i32")))
   if (me === 0) for (let i = 0; i < POSTS; i += 500) await all[0].transaction(t => { for (const r of seed.slice(i, i + 500)) t.insert(posts[0], r) })
   if (me === 0) await all[0].transaction(t => { for (let a = 0; a < AUTHORS; a++) t.insert(authors[0], { id: a + 1, posts: 0 }) })
@@ -30,7 +31,7 @@ async function emperor() {
   }
 }
 async function sql(name) {
-  const my = name === "MySQL", all = await Promise.all(Array.from({ length: MOST }, async () => { if (my) return mysql.createConnection({ host, port: Number(process.env.MYSQL_PORT), user: "root", database: "app" }); const c = new pg.Client({ host, port: Number(process.env.PG_PORT), user: "postgres", database: "postgres" }); await c.connect(); return c }))
+  const my = name === "MySQL", all = await Promise.all(Array.from({ length: MOST }, async () => { if (my) return mysql.createConnection({ ...(TLS ? { host, port: Number(process.env.MYSQL_PORT), ssl: { rejectUnauthorized: false, minVersion: "TLSv1.3" } } : { socketPath: process.env.DB + "/m.sock" }), user: "root", database: "app" }); const c = new pg.Client({ host: TLS ? host : process.env.DB, port: Number(process.env.PG_PORT), ssl: TLS && { rejectUnauthorized: false, minVersion: "TLSv1.3" }, user: "postgres", database: "postgres" }); await c.connect(); return c }))
   const run = my ? async (c, _, text, values) => (await all[c].execute(text, values))[0] : async (c, name, text, values) => (await all[c].query({ name, text: text.replace(/\?/g, (n => () => "$" + ++n)(0)), values })).rows, plainly = text => all[0].query(text)
   if (me === 0) {
   await plainly("CREATE TABLE posts (id BIGINT PRIMARY KEY, slug VARCHAR(255) NOT NULL UNIQUE, author INTEGER NOT NULL, title VARCHAR(255) NOT NULL, views INTEGER NOT NULL, note TEXT)")
@@ -72,7 +73,7 @@ if (me >= 0) { // one of the programs that ask
     if (check) { const out = []; for (const d of databases) { assert.deepEqual(await d.one(0, seed[0].slug).then(r => r.title), seed[0].title); out.push({ state: await d.state(), made: d.made, both: d.both1 }) } process.send(out); return }
     let i = me * 1_000_003, on = true; const took = [], begun = performance.now(), d = databases[which]; setTimeout(() => { on = false }, ms)
     await Promise.all(Array.from({ length: clients }, async (_, c) => { while (on) { const t = performance.now(); await WORK[name](d, c, i++); took.push(performance.now() - t) } }))
-    process.send({ rate: took.length / (performance.now() - begun) * 1000, took: took.sort((a, b) => a - b).filter((_, k) => k >= took.length * 0.98), all: took.length })
+    process.send({ rate: took.length / (performance.now() - begun) * 1000, took: took.sort((a, b) => a - b).filter((_, k) => k >= Math.floor(took.length * 0.98)), all: took.length })
   })
   process.send("ready")
 } else {
@@ -84,7 +85,7 @@ if (me >= 0) { // one of the programs that ask
     const slow = got.flatMap(g => g.took).sort((a, b) => b - a), count = got.reduce((n, g) => n + g.all, 0); return { rate: got.reduce((n, g) => n + g.rate, 0), p99: slow[Math.floor(count * 0.01)] ?? slow[0] }
   }
   const middle = list => list.toSorted((a, b) => a - b)[list.length >> 1]
-  console.log(`Requests per second (p99 in ms), ${programs} program${programs > 1 ? "s" : ""} asking\n\n| | Clients | ${NAMES.join(" | ")} |\n|---|---|${NAMES.map(() => "---|").join("")}`)
+  console.log(`Requests per second (p99 in ms), ${programs} program${programs > 1 ? "s" : ""} asking, ${TLS ? "TLS 1.3 over TCP on one machine" : "sockets of this machine"}\n\n| | Clients | ${NAMES.join(" | ")} |\n|---|---|${NAMES.map(() => "---|").join("")}`)
   for (const name of Object.keys(WORK)) for (const clients of levels) {
     const got = NAMES.map(() => [])
     for (let r = -1; r < rounds; r++) for (let k = 0; k < 3; k++) { const x = (k + r + 1) % 3, one = await time(name, x, clients); if (r >= 0) got[x].push(one) }
