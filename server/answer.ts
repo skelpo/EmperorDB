@@ -9,7 +9,7 @@ import { BOOL, I32, I64, TEXT } from "../src/row.ts"
 import { emperor_begin, emperor_bucket, emperor_db, emperor_delete, emperor_delete_row, emperor_end, emperor_get, emperor_get_bool, emperor_get_i32, emperor_get_i64, emperor_get_text, emperor_insert, emperor_is_null, emperor_put, emperor_query, emperor_query_free, emperor_query_new, emperor_query_next, emperor_read, emperor_row, emperor_row_clear, emperor_row_free, emperor_row_id, emperor_row_new, emperor_scan_free, emperor_scan_key, emperor_scan_new, emperor_scan_next, emperor_scan_value, emperor_set_bool, emperor_set_i32, emperor_set_i64, emperor_set_null, emperor_set_text, emperor_status, emperor_table, emperor_table_close, emperor_table_mistake, emperor_table_open, emperor_table_rows, emperor_table_status, emperor_table_tidy, emperor_undo, emperor_update, emperor_where_bool, emperor_where_from, emperor_where_i32, emperor_where_i64, emperor_where_null, emperor_where_text } from "../lib/emperordb.ts"
 
 export const PING = 1, TABLE = 2, INSERT = 3, UPDATE = 4, DELETE = 5, GET = 6, QUERY = 7, COUNT = 8
-export const BUCKET = 9, PUT = 10, REMOVE = 11, VALUE = 12, SCAN = 13, TRANSACTION = 14, BACKUP = 15
+export const BUCKET = 9, PUT = 10, REMOVE = 11, VALUE = 12, SCAN = 13, TRANSACTION = 14, BACKUP = 15, ADD = 16
 const FULL: u32 = 8 << 20 // an answer with more than this says that there is more
 const MOST_TABLES = 500
 
@@ -254,7 +254,7 @@ function change(s: Service, what: u32): i32 {
     const vn = get32(s), v = skip(s, vn)
     return s.ok ? emperor_put(s.db!, bucket, s.b!.subarray(k, k + kn), s.b!.subarray(v, v + vn)) : BAD_ARGUMENT
   }
-  if (what !== INSERT && what !== UPDATE && what !== DELETE) {
+  if (what !== INSERT && what !== UPDATE && what !== DELETE && what !== ADD) {
     s.ok = false
     return BAD_ARGUMENT
   }
@@ -264,6 +264,7 @@ function change(s: Service, what: u32): i32 {
     return OTHER_TABLE
   }
   if (what === DELETE) return s.ok ? emperor_delete_row(o!.t!, id) : BAD_ARGUMENT
+  if (what === ADD) return add(s, o!.row!, id)
   const r = o!.row!, status = readRow(s, r)
   if (status !== OK) return status
   if (what === UPDATE) {
@@ -273,6 +274,20 @@ function change(s: Service, what: u32): i32 {
   const done = emperor_insert(r)
   if (done === OK) put64(s, emperor_row_id(r))
   return done
+}
+/** Adds to numbers of a row, so that nobody has to read it first. */
+function add(s: Service, r: emperor_row, id: i64): i32 {
+  let status = s.ok ? emperor_read(r, id) : BAD_ARGUMENT
+  const n = get16(s)
+  for (let i: u32 = 0; i < n && s.ok && status === OK; i++) {
+    const f = get16(s), kind = get8(s)
+    if ((kind !== I32 && kind !== I64) || f === 0 || emperor_is_null(r, f) || f >= r.table!.d!.count || r.table!.d!.kinds![f] !== kind) return BAD_ARGUMENT
+    const more: i64 = kind === I32 ? BigInt(get32(s) | 0) : get64(s), was: i64 = kind === I32 ? BigInt(emperor_get_i32(r, f)) : emperor_get_i64(r, f)
+    const sum: i64 = BigInt.asIntN(64, was + more)
+    if ((more > 0n && sum < was) || (more < 0n && sum > was) || (kind === I32 && (sum > 2147483647n || sum < -2147483648n))) return TOO_LARGE
+    status = kind === I32 ? emperor_set_i32(r, f, Number(sum)) : emperor_set_i64(r, f, sum)
+  }
+  return !s.ok ? BAD_ARGUMENT : status === OK ? emperor_update(r) : status
 }
 /** Whether a row still has what the message says, or is still not there. */
 function holds(s: Service): i32 {

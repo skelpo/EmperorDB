@@ -22,8 +22,7 @@ async function emperor() {
     list: async (c, author) => (await posts[c].list("author, slug", [author], { limit: 10 })).map(plain),
     insert: (c, r) => posts[c].insert(r),
     update: (c, id, views) => posts[c].update(id, { views }),
-    // Both or none, and only if the number is still what was read, so that no other one gets lost.
-    async both(c, r) { for (;;) { const a = await authors[c].get(r.author + 1); try { await all[c].transaction(t => { t.expect(authors[c], a.id, { posts: a.posts }); t.insert(posts[c], r); t.update(authors[c], a.id, { posts: a.posts + 1 }) }); return } catch (e) { if (e.name !== "ConflictError") throw e } } },
+    both: (c, r) => all[c].transaction(t => { t.insert(posts[c], r); t.add(authors[c], r.author + 1, { posts: 1 }) }),
     state: async () => [await posts[0].count(), (await authors[0].list()).reduce((n, a) => n + a.posts, 0)],
     close: () => Promise.all(all.map(db => db.close())),
   }

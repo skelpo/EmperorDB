@@ -244,6 +244,8 @@ class Transaction {
   insert(table, values) { const set = table.valuesOf(values); this.#add(this.#changes, table, (w, n) => set(w.u8(OP.insert).u32(n(table)))) }
   /** The row must be there. */
   update(table, id, values) { const key = table.idOf(id), set = table.valuesOf(values, true); this.#add(this.#changes, table, (w, n) => set(w.u8(OP.update).u32(n(table)).i64(key))) }
+  /** Adds to numbers of a row that must be there: `t.add(posts, id, { views: 1 })`. */
+  add(table, id, values) { const key = table.idOf(id), set = table.valuesOf(values, true); this.#add(this.#changes, table, (w, n) => set(w.u8(OP.add).u32(n(table)).i64(key))) }
   /** The row must be there. */
   delete(table, id) { const key = table.idOf(id); this.#add(this.#changes, table, (w, n) => w.u8(OP.delete).u32(n(table)).i64(key)) }
   put(bucket, key, value) { const k = Uint8Array.from(bytes(key)), v = Uint8Array.from(bytes(value)); this.#add(this.#changes, bucket, (w, n) => w.u8(OP.put).u32(n(bucket)).short(k).long(v)) }
@@ -334,6 +336,12 @@ export class Table {
     if (status === NOT_FOUND) return null
     must(status, "get")
     return this.#row(r)
+  }
+  /** Adds to numbers of a row, without reading it first: `add(id, { views: 1 })`. Whether the row was there. */
+  async add(id, values) {
+    const key = this.idOf(id), set = this.valuesOf(values, true), { status } = await this.#db.ask(OP.add, [this], (w, [t]) => set(w.u32(t).i64(key)))
+    if (status !== NOT_FOUND) must(status, "add")
+    return status === OK
   }
   /** Whether the row was there. */
   async delete(id) { const key = this.idOf(id), { status } = await this.#db.ask(OP.delete, [this], (w, [t]) => w.u32(t).i64(key)); if (status !== NOT_FOUND) must(status, "delete"); return status === OK }

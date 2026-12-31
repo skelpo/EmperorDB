@@ -20,6 +20,7 @@ export interface Transaction {
   expectNone<R extends object>(table: Table<R>, id: number | bigint): void
   insert<R extends object>(table: Table<R>, values: Partial<R>): void
   update<R extends object>(table: Table<R>, id: number | bigint, values: Partial<R>): void
+  add<R extends object>(table: Table<R>, id: number | bigint, values: Partial<R>): void
   delete<R extends object>(table: Table<R>, id: number | bigint): void
   put(bucket: Bucket, key: string | Uint8Array, value: string | Uint8Array): void
   remove(bucket: Bucket, key: string | Uint8Array): void
@@ -34,6 +35,7 @@ export class Bucket {
 export class Table<R extends object = Row> {
   insert(values: Partial<R>): Promise<bigint>
   update(id: number | bigint, values: Partial<R>): Promise<boolean>
+  add(id: number | bigint, values: Partial<R>): Promise<boolean>
   get(id: number | bigint): Promise<R | null>
   delete(id: number | bigint): Promise<boolean>
   count(): Promise<number>

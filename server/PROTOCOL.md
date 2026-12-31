@@ -48,8 +48,9 @@ The connection is not encrypted. The server listens on 127.0.0.1 unless it is to
 | 11 | remove | bucket, key | whether it was there |
 | 12 | value | bucket, key | value, or NOT_FOUND |
 | 13 | scan | bucket, first key, most entries | keys and values, and whether there are more |
-| 14 | transaction | conditions, then requests 3, 4, 5, 10 and 11 | the result of each |
+| 14 | transaction | conditions, then requests 3, 4, 5, 10, 11 and 16 | the result of each |
 | 15 | backup | name of the copy | |
+| 16 | add | table, id, row: what to add to these numbers | |
 
 After an error of `table` comes the place in the description that is wrong, four bytes, or -1. After an error of `transaction` comes the number of the condition or change that failed, two bytes, counted from 0 through both.
 

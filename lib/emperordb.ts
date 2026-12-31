@@ -17,7 +17,7 @@ import { beginOperation, fix } from "../src/pool.ts"
 import { MAX_KEY, MAX_VALUE } from "../src/record.ts"
 import { BOOL, freeWriter, getBool, getI32, getI64, I32, I64, isNull, isOutside, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, startRow, TEXT, textLength, textStart, valueOf, Writer } from "../src/row.ts"
 import { begin, checkpoint, closeStore, commit, create, del, end, openForReading, openStore, put, undo } from "../src/store.ts"
-import { COPY_ROOM, copyRow, copyRowAt, copyText, deleteRow, entryId, findRow, freeTable, insertRow, ROW_AT, startsWith, Table, updateRow } from "../src/table.ts"
+import { COPY_ROOM, copyRow, copyRowAt, copyText, deleteRow, entryId, findOnly, freeTable, insertRow, ROW_AT, startsWith, Table, updateRow } from "../src/table.ts"
 import { cellAt, childPage, compare, find } from "../src/tree.ts"
 
 export const EMPEROR_OK = 0
@@ -468,7 +468,7 @@ function load(r: emperor_row, id: i64, at: u32): i32 {
 }
 export function emperor_read(r: emperor_row, id: i64): i32 {
   const t = r.table!
-  return t.status !== OK ? t.status : load(r, id, findRow(t.db!.e!, t.t!, id))
+  return t.status !== OK ? t.status : load(r, id, findOnly(t.db!.e!, t.t!, id))
 }
 
 /** The number in the rows of a field that has a value of this kind in the row that was read. */
@@ -631,7 +631,7 @@ export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
   q.lastEnd = r16(e.mem!, at)
   q.last!.set(e.mem!.subarray(at + 4, at + 4 + q.lastEnd))
   const id = entryId(e, at)
-  return load(r, id, q.index < 0 ? at + ROW_AT : findRow(e, q.table!.t!, id)) // by id the entry is the row
+  return load(r, id, q.index < 0 ? at + ROW_AT : findOnly(e, q.table!.t!, id)) // by id the entry is the row
 }
 export function emperor_query_free(q: emperor_query): void {
   freeCursor(q.c!)

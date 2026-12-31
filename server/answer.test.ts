@@ -4,6 +4,7 @@ import * as L from "../lib/emperordb.ts"
 import { create } from "../src/store.ts"
 import { check as wholeProblem } from "../src/verify.ts"
 import { simReset } from "../src/disk.ts"
+import { durableSeq, seenSeq, startSeeing } from "../src/access.ts"
 import { answer, freeService, newService, tidyService } from "./answer.ts"
 // @ts-ignore: plain JavaScript, the part of the client that knows the messages
 import { OP, Reader, Writer } from "../js/wire.mjs"
@@ -101,6 +102,14 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   // Another description: the old number is no longer good, and nothing is mixed up.
   const next = open(s, "posts", "id i64, slug text, more i32 = 3, views i32 = 0, yes bool = true, note bytes null; unique slug"); is(next.status, OK, "a new field"); is(next.t !== t, true, "another number"); is(get(1), OTHER, "the old one"); while (tidyService(s, 5)) ;
   is(ask(s, OP.get, w => w.u32(next.t).i64(1)).status, OK, "the new one")
+  // Whoever reads a row waits for the changes of this row, and not for those of its neighbours; but what is not there may be so only since just now.
+  is(L.emperor_commit(db), OK, "commit"); const waits = (what: number, build: Build): boolean => { startSeeing(db.e!, 0n); ask(s, what, build); return seenSeq(db.e!) > durableSeq(db.e!) }, put2 = (id: number, x: Row): number => ask(s, OP.update, w => { w.u32(next.t).i64(id).u16(1).u16(3).value("i32", x.views) }).status
+  is(put2(1, { views: 77 }), OK, "a change that is not safe yet"); const row1: Build = w => w.u32(next.t).i64(1), row7: Build = w => w.u32(next.t).i64(7), slug = (v: string): Build => w => w.u32(next.t).short("slug").u8(1).value("text", v).u8(0).u32(1).short("")
+  is([waits(OP.get, row1), waits(OP.get, row7), waits(OP.get, w => w.u32(next.t).i64(3)), waits(OP.query, slug("a")), waits(OP.query, slug("\uFEFFb")), waits(OP.query, w => w.u32(next.t).short("").u8(0).u8(0).u32(9).short(""))], [true, false, true, true, false, true], "who waits")
+  is(L.emperor_commit(db), OK, "commit"); is(waits(OP.get, row1), false, "nobody afterwards")
+  // Adding to numbers.
+  const plus = (id: number, kind: string, f: number, v: unknown): number => ask(s, OP.add, w => w.u32(next.t).i64(id).u16(1).u16(f).value(kind, v)).status, views = (): number => { const { r } = ask(s, OP.get, row1); r.value("i64"); r.value("text"); r.value("i32"); return r.value("i32") }
+  is([plus(1, "i32", 3, 5), plus(1, "i32", 3, -2), views()], [OK, OK, 80], "added"); is([plus(1, "i32", 3, 2147483600), plus(3, "i32", 3, 1), plus(1, "text", 1, "x"), plus(1, "i64", 3, 1n), plus(1, "i64", 0, 1n), plus(1, "i32", 9, 1), views()], [8, NOT_FOUND, BAD, BAD, BAD, BAD, 80], "what cannot be added")
   // Keys and values.
   const bucket = ask(s, OP.bucket, w => w.short("b")).r.u32(), put = (k: string, v: string): number => ask(s, OP.put, w => w.u32(bucket).short(k).long(v)).status
   for (let i = 0; i < 25; i++) is(put("k" + String(i).padStart(2, "0"), "v" + i), OK, "put")

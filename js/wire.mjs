@@ -1,6 +1,6 @@
 // The messages between a client and the server, as server/PROTOCOL.md has them: texts and numbers to bytes and back.
 import { bytes, textOf } from "./values.mjs"
-export const OP = { ping: 1, table: 2, insert: 3, update: 4, delete: 5, get: 6, query: 7, count: 8, bucket: 9, put: 10, remove: 11, value: 12, scan: 13, transaction: 14, backup: 15 }
+export const OP = { ping: 1, table: 2, insert: 3, update: 4, delete: 5, get: 6, query: 7, count: 8, bucket: 9, put: 10, remove: 11, value: 12, scan: 13, transaction: 14, backup: 15, add: 16 }
 export const KIND = { bool: 1, i32: 2, i64: 3, text: 4, bytes: 4 }
 
 export class Writer {

@@ -3,7 +3,8 @@
 // in one transaction. Each table, each index and the long texts of a table have a tree of their own; FORMATS.md has the keys.
 // Field 0 is the id, an i64.
 import { alloc, free, type i32, i64, u32, type u64, u8 } from "@perryts/native"
-import { r16, w64 } from "./bytes.ts"
+import { r16, r64, w64 } from "./bytes.ts"
+import { see } from "./pool.ts"
 import { Cursor, freeCursor, newCursor, next, seek } from "./cursor.ts"
 import { BAD_ARGUMENT, DAMAGED, Engine, EXISTS, NOT_FOUND, OK, TOO_LARGE } from "./engine.ts"
 import { idAt, keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "./key.ts"
@@ -206,6 +207,18 @@ export function copyRow(e: Engine, t: Table, id: i64, out: Uint8Array): u32 {
   return r === 0 ? 0 : copyRowAt(e, t, r, out)
 }
 /** The same for a row that is known to start at `r`. */
+/**
+ * The same for whoever wants this row and nothing else: only the last change of the row itself counts as seen, not those of its
+ * neighbours on the page. When there is no such row, it may be so since any change of the page.
+ */
+export function findOnly(e: Engine, t: Table, id: i64): u32 {
+  const before = e.seen, r = findRow(e, t, id)
+  if (r !== 0) {
+    e.seen = before
+    see(e, r64(e.mem!, r + 4))
+  }
+  return r
+}
 export function copyRowAt(e: Engine, t: Table, r: u32, out: Uint8Array): u32 {
   const m = e.mem!, n = r16(m, r - ROW_AT + 2), now = t.layout!
   if (r16(m, r) === now.version) {
