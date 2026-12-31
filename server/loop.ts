@@ -79,6 +79,7 @@ export class Loop {
   expected: u32 = 0
   deadline: i64 = 0n
   looked: boolean = false
+  gate: boolean = false // the clients come through one, so they need longer to come back than it pays to wait
   most: u32 = 0 // of `held` since the last sync
   grown: i64 = 0n // when it became more
   quiet: i64 = 0n // when nobody has come for so long, nobody will
@@ -110,6 +111,7 @@ export function newLoop(service: Service, path: Uint8Array, greeting: Uint8Array
   if (listener < 0) return null
   const s = new Loop(), e = service.db!.e!, j = new Job(), fds = alloc(i32, 2)
   s.service = service
+  s.gate = parent
   s.e = e
   s.listener = listener
   s.poll = newPoll()
@@ -464,7 +466,7 @@ function landed(s: Loop): void {
   s.expected = s.held
   const took: i64 = now - s.started
   s.deadline = now + took / 2n
-  s.quiet = took / 8n
+  s.quiet = took / (s.gate ? 8n : 4n)
   s.grown = now
   s.most = 0
   release(s, status === OK)

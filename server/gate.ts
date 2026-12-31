@@ -8,8 +8,8 @@ import { type App, readAccess } from "./access.ts"
 
 const GREETING = 8, FIRST = GREETING + 9 // the greeting of the database, and its answer to `limit`
 const MOST = 1000, NO = Buffer.from("EMPEROR\0", "latin1") // connections, and what somebody with a key that is not known is told
-/** Calls `ready` with null, or with why it cannot listen. `socket` is where the database listens. */
-export function openGate(file: string, host: string, port: number, socket: string, ready: (why: string | null) => void): void {
+/** Calls `ready` with null, or with why it cannot listen. `socket` is where the database listens. A `shared` port has several gates. */
+export function openGate(file: string, host: string, port: number, socket: string, shared: boolean, ready: (why: string | null) => void): void {
   let access = readAccess(file)!, look = ""
   const me = identity(keyOf(access.secret)!), inside = new Map<TLSSocket, App>()
   const stamp = (): string => { try { const s = statSync(file); return `${s.ino} ${s.size} ${s.mtimeMs}` } catch { return "gone" } }
@@ -54,5 +54,5 @@ export function openGate(file: string, host: string, port: number, socket: strin
   })
   server.on("tlsClientError", (_, c) => c.destroy())
   server.on("error", e => ready((e as Error).message))
-  server.listen(port, host, () => ready(null))
+  server.listen({ port, host, reusePort: shared }, () => ready(null))
 }

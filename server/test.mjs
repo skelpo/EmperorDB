@@ -184,9 +184,18 @@ if (NET) { // the gate: which keys come in, and what they may do
   same(once("g", "remove", "writes").code, 0, "remove"); await sleep(1500); await fails(() => wt.insert({ n: 9 }), Error, "its connection has ended"); await fails(() => connect(writes), 13, "it does not come in again"); same([await rt.count(), (await mt.get(1)).n], [2, 1], "the others stay")
   const more = add("writes", "--read").out; same(more !== writes, true, "another key"); await (await connect(more)).ping(); await fails(() => connect(writes), 13, "the old one is no good")
   writeFileSync(file, kept.replace("reads read", "reads raed")); await sleep(1500); await fails(() => mt.count(), Error, "a file that is wrong lets nobody in"); await fails(() => connect(manages), 13, "nobody"); writeFileSync(file, kept); await (await connect(manages)).ping()
-  // One of the two processes never lives on without the other.
-  const kids = execFileSync("pgrep", ["-P", String(server.pid)], { encoding: "utf8" }).trim().split("\n").map(Number); same(kids.length, 1, "two processes"); const gone = () => { try { process.kill(kids[0], 0); return false } catch { return true } }
-  await stop("SIGKILL"); for (let i = 0; i < 50 && !gone(); i++) await sleep(100); same(gone(), true, "without the gate the database ends"); same(await start("g"), "ready", "and starts again"); const kid = Number(execFileSync("pgrep", ["-P", String(server.pid)], { encoding: "utf8" })), p = server; server = null; const ended = new Promise(done => p.on("exit", done)); process.kill(kid, "SIGKILL"); same(await Promise.race([ended, sleep(5000).then(() => "alive")]) !== "alive", true, "without the database the gate ends")
+  // None of the processes lives on without the others: the database, the gate that has started it, and on Linux more gates for the same port.
+  const LINUX = process.platform === "linux", args = pid => { try { return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8" }) } catch { return "" } }
+  const kids = () => execFileSync("pgrep", ["-P", String(server.pid)], { encoding: "utf8" }).trim().split("\n").map(Number), gone = pid => { try { process.kill(pid, 0); return false } catch { return true } }
+  const allGone = async list => { for (let i = 0; i < 50 && !list.every(gone); i++) await sleep(100); return list.every(gone) }
+  const ends = async () => { const p = server; server = null; return Promise.race([new Promise(done => p.on("exit", code => done(code))), sleep(5000).then(() => "alive")]) }
+  const gates = LINUX ? ["--gates", "3"] : []
+  await stop(); same(await start("g", gates), "ready", "with more gates"); let all = kids(); same([all.length, all.filter(k => args(k).includes("--child")).length], [LINUX ? 3 : 1, 1], "one database, and the other gates")
+  const many = await Promise.all(Array.from({ length: 60 }, () => connect(manages))); same((await Promise.all(many.map(async c => { await c.ping(); return 1 }))).length, 60, "sixty at once, through any gate"); await Promise.all(many.map(c => c.close()))
+  { const p = spawn(program, [folder + "/other", "--port", String(port), "--host", "127.0.0.1"]); let said = ""; p.stderr.on("data", b => { said += b }); const code = await Promise.race([new Promise(done => p.on("exit", done)), sleep(8000).then(() => "alive")]); if (code === "alive") p.kill("SIGKILL"); same([code, /EADDRINUSE/.test(said)], [1, true], "a port that another one has") }
+  { const main = server.pid, end = ends(); for (const pid of [...all, main]) process.kill(pid, "SIGINT"); same(await end, 0, "Ctrl-C reaches all of them, and all is well"); same(await allGone(all), true, "nobody stays behind") }
+  same(await start("g", gates), "ready", "and starts again"); all = kids(); await stop("SIGKILL"); same(await allGone(all), true, "without the first gate all end")
+  for (const what of LINUX ? ["--child", "--gate "] : ["--child"]) { same(await start("g", gates), "ready", "again"); all = kids(); const end = ends(); process.kill(all.find(k => args(k).includes(what)), "SIGKILL"); same(["alive", 0].includes(await end), false, `without ${what} the server ends, and says so`); same(await allGone(all), true, "and nobody stays behind") }
 }
 console.log(`server${NET ? " over the network" : ""}: ${checks} checks, ${failed} failed`)
 process.exit(failed === 0 ? 0 : 1)

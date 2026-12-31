@@ -2,7 +2,8 @@
 // others over the network: then this program is the gate, and starts the database as a second process.
 import { spawn } from "node:child_process"
 import { mkdirSync, rmSync } from "node:fs"
-import { hostname } from "node:os"
+import { createServer } from "node:net"
+import { availableParallelism, hostname } from "node:os"
 import { emperor_close, emperor_open, emperor_status } from "../lib/emperordb.ts"
 import { addApp, changeAccess, isName, readAccess, removeApp, RIGHTS } from "./access.ts"
 import { freeService, newService } from "./answer.ts"
@@ -11,20 +12,22 @@ import { finish, newLoop, run } from "./loop.ts"
 
 const USE = `emperordb-server <folder> [--memory <MB>] [--backups <folder>]       for programs on this machine
 emperordb-server <folder> --port 7700 [--host <address>] [...]      also over the network
+                          [--gates <number>]                        programs that share the encryption (Linux)
 emperordb-server <folder> add <app> [--read | --write | --manage]   lets an app in over the network, and shows its key once
                           [--port 7700] [--host <name>]             under which it finds this machine
 emperordb-server <folder> remove <app>
 emperordb-server <folder> list`
 const PROBLEMS = ["", "not found", "bad argument", "the disk could not read or write", "the files are damaged, and stay as they are", "", "too small", "exists", "too large", "another program has it open", "", "", "read only"]
 function stop(why: string): never { console.error(why); process.exit(1) }
-const given = process.argv.slice(2), options: Record<string, string> = { port: "", host: "", memory: "256", backups: "" }, words: string[] = []
-let right = 0, child = false
+const given = process.argv.slice(2), options: Record<string, string> = { port: "", host: "", memory: "256", backups: "", gates: "" }, words: string[] = []
+let right = 0, child = false, gate = false
 for (let i = 0; i < given.length; i++) {
   const a = given[i]
   if (a === "--help" || a === "-h") { console.log(USE); process.exit(0) }
   if (!a.startsWith("--")) { words.push(a); continue }
   const name = a.slice(2), value = given[i + 1]
   if (name === "child") { child = true; continue }
+  if (name === "gate") { gate = true; continue }
   if (RIGHTS.indexOf(name) > 0) { if (right !== 0) stop("one right: --read, --write or --manage"); right = RIGHTS.indexOf(name); continue }
   if (options[name] === undefined || value === undefined) stop(`${a}?\n${USE}`)
   options[name] = value
@@ -57,8 +60,20 @@ if (right !== 0) stop(USE)
 const memory = whole("memory", 65536)
 if (options.backups !== "") mkdirSync(options.backups, { recursive: true })
 
-if (options.port !== "") {
+if (gate) { // one more gate for the same port; it ends with the program that has started it
+  // Ctrl-C reaches all of them at once. The end of the database is what counts, and the others wait for it.
+  process.on("SIGINT", () => {})
+  process.on("SIGTERM", () => {})
+  process.stdin.on("end", () => process.exit(0))
+  process.stdin.on("error", () => process.exit(0))
+  process.stdin.resume()
+  openGate(access, options.host, whole("port", 65535), socket, true, why => { if (why !== null) stop(`${options.host}:${options.port}: ${why}`); console.log("ready") })
+} else if (options.port !== "") {
   const port = whole("port", 65535), host = options.host === "" ? "0.0.0.0" : options.host
+  // Encryption is most of the work, and one gate uses one core. Only Linux shares the connections of a port out among several programs.
+  const many = process.platform === "linux"
+  if (options.gates === "") options.gates = many ? String(Math.max(1, Math.min(4, availableParallelism() >> 1))) : "1"
+  const gates = whole("gates", many ? 64 : 1)
   let apps = 0
   try { apps = (readAccess(access) ?? changeAccess(access, () => {})).apps.length } catch (e) { stop((e as Error).message) }
   // The database ends when it cannot read from here any more, so it never stays behind alone.
@@ -69,11 +84,29 @@ if (options.port !== "") {
   process.on("SIGINT", end)
   db.stdin!.on("error", () => {})
   db.on("exit", (c: number | null) => process.exit(code || (c ?? 1)))
-  db.stdout!.once("data", () => openGate(access, host, port, socket, why => {
-    if (why !== null) { console.error(`${host}:${port}: ${why}`); code = 1; end(); return }
+  const fail = (why: string): void => { if (code === 0) console.error(`${host}:${port}: ${why}`); code = 1; end() }
+  /** Starts the other gates, one after the other, and then calls `then`. */
+  const more = (n: number, then: () => void): void => {
+    if (n === 0) { then(); return }
+    const g = spawn(process.execPath, [folder, "--gate", "--host", host, "--port", String(port)], { stdio: ["pipe", "pipe", "inherit"] })
+    g.stdin!.on("error", () => {})
+    g.on("exit", () => fail("a gate has stopped"))
+    g.stdout!.once("data", () => more(n - 1, then))
+  }
+  /** A shared port would also be shared with a stranger, so first it has to be free. */
+  const free = (then: () => void): void => {
+    if (gates === 1) { then(); return }
+    const probe = createServer()
+    probe.on("error", e => fail((e as Error).message))
+    probe.listen(port, host, () => probe.close(() => then()))
+  }
+  db.stdout!.once("data", () => free(() => openGate(access, host, port, socket, gates > 1, why => {
+    if (why !== null) { fail(why); return }
+    more(gates - 1, () => {
     if (apps === 0) console.log(`no app may come in over the network yet: emperordb-server ${folder} add <app>`)
     console.log(`ready on ${host}:${port} and ${socket}`)
-  }))
+    })
+  })))
 } else {
   const bytes = (s: string): Uint8Array => new Uint8Array(Buffer.from(s, "utf8"))
   const db = emperor_open(bytes(folder), memory, 1), status = emperor_status(db)

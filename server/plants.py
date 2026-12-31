@@ -8,6 +8,10 @@ P = [("server/loop.ts", "  c.right = service.right\n", ""), ("server/loop.ts", "
  ("server/loop.ts", "  if (parent && !interest(s.poll!, 0, 0, READ, END)) return null\n", ""),
  ("server/loop.ts", "const left = s.held < s.expected ? patience(s) : 0n", "const left = s.queueAt === s.queueEnd && s.held < s.expected ? patience(s) : 0n"),
  # the gate
+ ("server/main.ts", "  process.on(\"SIGINT\", () => {})\n  process.on(\"SIGTERM\", () => {})\n", ""), # Linux
+ ("server/main.ts", "    if (gates === 1) { then(); return }\n    const probe", "    if (gates > 0) { then(); return }\n    const probe"), # Linux
+ ("server/main.ts", "    g.on(\"exit\", () => fail(\"a gate has stopped\"))\n", ""), # Linux
+ ("server/main.ts", "  process.stdin.on(\"end\", () => process.exit(0))\n", ""), # Linux
  ("server/gate.ts", "if (app === undefined || inside", "if (inside"), ("server/gate.ts", "a => a.key === key)", "a => true)"), ("server/gate.ts", 'minVersion: "TLSv1.3"', 'minVersion: "TLSv1.2"'),
  ("server/gate.ts", "17, app.right", "17, 3"), ("server/gate.ts", "a.key === app.key && a.right === app.right)) c.destroy()", "a.key === app.key || a.key !== \"\")) c.destroy()"), ("server/gate.ts", "  setInterval(again, 1000)\n", ""), ("server/gate.ts", "handshakeTimeout: 10_000", "handshakeTimeout: 100_000"),
  ("server/gate.ts", 'access = { secret: "", apps: [] }; console', "console"), ("server/access.ts", "right < 1 || ", ""), ("server/access.ts", '"wx", 0o600', '"wx", 0o644'),
