@@ -76,7 +76,7 @@ let posts = await db.table("posts", ABOUT)
   same(all.every((b, i) => i % 2 === 0 || (b.length === big.length && b.every(x => x === 9))), true, "large answers between changes")
   // Whoever changes something all the time still gets answers all the time.
   let on = true, first = 0, n = 0; const begun = performance.now(), wait = []; while (on) { wait.push(things.put("s", String(n++)).then(() => { first ||= performance.now() - begun })); if (n % 2 === 0) await new Promise(done => setImmediate(done)); on = performance.now() - begun < 700 }
-  await Promise.all(wait); same(first < 350, true, `an answer during ${n} changes without a pause, not after ${first} ms`)
+  await Promise.all(wait); same(first < 150, true, `an answer during ${n} changes without a pause, not after ${first} ms`)
 }
 { // transactions
   const things = await db.bucket("things")
