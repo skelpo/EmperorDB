@@ -75,8 +75,10 @@ let posts = await db.table("posts", ABOUT)
   await things.put("big", big); const all = await Promise.all(Array.from({ length: 400 }, (_, i) => i % 2 ? things.get("big") : things.put("m" + i, "v" + i).then(() => null)))
   same(all.every((b, i) => i % 2 === 0 || (b.length === big.length && b.every(x => x === 9))), true, "large answers between changes")
   // Whoever changes something all the time still gets answers all the time.
-  let on = true, first = 0, n = 0; const begun = performance.now(), wait = []; while (on) { wait.push(things.put("s", String(n++)).then(() => { first ||= performance.now() - begun })); if (n % 2 === 0) await new Promise(done => setImmediate(done)); on = performance.now() - begun < 700 }
-  await Promise.all(wait); same(first < 150, true, `an answer during ${n} changes without a pause, not after ${first} ms`)
+  const alone = []; for (let i = 0; i < 20; i++) { const t = performance.now(); await things.put("s", "x"); alone.push(performance.now() - t) }
+  const middle = list => list.sort((a, b) => a - b)[list.length >> 1], one = middle(alone), wait = [], took = [], begun = performance.now(); let n = 0
+  while (performance.now() - begun < 700) { const t = performance.now(); wait.push(things.put("s", String(n++)).then(() => took.push(performance.now() - t))); if (n % 2 === 0) await new Promise(done => setImmediate(done)) }
+  await Promise.all(wait); const usual = middle(took); same(usual < 10 * one + 20, true, `an answer takes ${usual.toFixed(1)} ms during ${n} changes without a pause, and ${one.toFixed(1)} ms alone`)
 }
 { // transactions
   const things = await db.bucket("things")
