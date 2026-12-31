@@ -24,7 +24,7 @@ const FUNCTIONS = {
   insert: ["i32", "ptr"], update: ["i32", "ptr"], read: ["i32", "ptr", "i64"], is_null: ["u8", "ptr", "u32"], get_bool: ["u8", "ptr", "u32"], get_i32: ["i32", "ptr", "u32"], get_i64: ["i64", "ptr", "u32"], get_text: ["i32", "ptr", "u32", "buf", "u32"], get_row: ["i32", "ptr", "buf", "u32", "buf", "u32"],
   query_new: ["ptr", "ptr", "buf", "u32"], query_free: ["void", "ptr"], where_null: ["i32", "ptr"], where_bool: ["i32", "ptr", "u8"], where_i32: ["i32", "ptr", "i32"], where_i64: ["i32", "ptr", "i64"], where_text: ["i32", "ptr", "buf", "u32"], where_from: ["i32", "ptr"], query_next: ["i32", "ptr", "ptr"],
   where_until: ["i32", "ptr"], where_or: ["i32", "ptr"], match_null: ["i32", "ptr", "u32", "u32", "u8"], match_bool: ["i32", "ptr", "u32", "u32", "u32", "u8"], match_i32: ["i32", "ptr", "u32", "u32", "u32", "i32"], match_i64: ["i32", "ptr", "u32", "u32", "u32", "i64"], match_text: ["i32", "ptr", "u32", "u32", "u32", "buf", "u32"],
-  query_order: ["i32", "ptr", "buf", "u32"], query_limit: ["i32", "ptr", "i64", "i64"], query_count: ["i64", "ptr"], group_by: ["i32", "ptr", "buf", "u32", "i64"], group_total: ["i32", "ptr", "u32"], group_rows: ["i64", "ptr"], group_value: ["i64", "ptr", "u32", "u32"],
+  query_order: ["i32", "ptr", "buf", "u32"], query_limit: ["i32", "ptr", "i64", "i64"], query_count: ["i64", "ptr"], group_by: ["i32", "ptr", "buf", "u32", "i64"], group_total: ["i32", "ptr", "u32"], group_rows: ["i64", "ptr"], group_value: ["i64", "ptr", "u32", "u32"], group_having: ["i32", "ptr", "u32", "u32", "i32", "u32", "i64"], group_order: ["i32", "ptr", "u32", "u32", "i32", "u8"],
 }
 
 async function load(path) {

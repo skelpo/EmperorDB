@@ -211,6 +211,12 @@ int64_t emperor_group_rows(emperor_query *query); /* of the group that came last
 #define EMPEROR_HIGHEST 2
 #define EMPEROR_NUMBER 3 /* how many were not null; without any the others are 0 */
 int64_t emperor_group_value(emperor_query *query, uint32_t total, uint32_t what);
+/* Before the first group: only groups with such a total, and another order than that of the fields. Up to 8 of each; the first
+ * order counts most, and groups that are the same in all come by their fields. `total` and `what` are those of `emperor_group_value`.
+ * EMPEROR_ROWS stands for the rows of the group, whatever `total` is. `less` is a total whose sum is taken off an EMPEROR_SUM, or -1. */
+#define EMPEROR_ROWS 4
+int32_t emperor_group_having(emperor_query *query, uint32_t total, uint32_t what, int32_t less, uint32_t op, int64_t value); /* op up to EMPEROR_AT_LEAST */
+int32_t emperor_group_order(emperor_query *query, uint32_t total, uint32_t what, int32_t less, bool down);
 
 #ifdef __cplusplus
 }

@@ -78,4 +78,6 @@ use({
   group_total: (a: any, b: any) => L.emperor_group_total(a, b),
   group_rows: (a: any) => L.emperor_group_rows(a),
   group_value: (a: any, b: any, c: any) => L.emperor_group_value(a, b, c),
+  group_having: (a: any, b: any, c: any, d: any, e: any, f: any) => L.emperor_group_having(a, b, c, d, e, f),
+  group_order: (a: any, b: any, c: any, d: any, e: any) => L.emperor_group_order(a, b, c, d, e),
 })

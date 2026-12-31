@@ -66,7 +66,7 @@ Integers below are unsigned except for `i64`. A `name` and a typed `value` use t
 
 | Request part | Encoding, in order |
 |---|---|
-| Header | table u32, mode u8 (0 rows, 1 count, 2 groups), index name (empty for id) |
+| Header | table u32, mode u8 (0 rows, 1 count, 2 groups, 3 chosen groups), index name (empty for id) |
 | Index alternatives | u32 count (1–65,535), then each alternative below |
 | One alternative | u16 number of equal fields, their values in index order, u8 flags, optional upper then lower value |
 | Remaining conditions | u32 count (at most 1,048,576), then each condition below |
@@ -74,11 +74,13 @@ Integers below are unsigned except for `i64`. A `name` and a typed `value` use t
 | Count | End of request |
 | Rows | order name, empty to keep index order |
 | Groups | grouping fields as a name, per i64 (0 disables rounding), u16 count of numeric fields to total, their u16 positions |
+| Chosen groups | the same as groups, u16 count of conditions, each a total, operator u8 (1–6) and i64; u16 count of order parts, each a total and u8 (1 for descending). At most 8 of each |
+| A total | u32 number among those requested, u8 value (0 sum, 1 minimum, 2 maximum, 3 non-null count, 4 rows of the group), u32 number of the total whose sum is taken off a sum, or 4,294,967,295 |
 | Both rows and groups | skip i64, limit i64 (−1 for all), u16 count of projected fields, their distinct u8 positions in output order |
 
 For an unrestricted scan send one alternative with zero equal fields and zero flags. Flag 1 adds an inclusive end and flag 2 an inclusive start, both on the next field in index order. Send disjoint alternatives because their results are concatenated. Use remaining conditions for strict bounds. Consecutive conditions with the same group number are joined by OR, groups by AND. Operators 1 through 10 are `=`, `!=`, `<`, `<=`, `>`, `>=`, `has`, `starts`, `is null`, `is not null`. A client can retry a read with a different plan if an index is still being built (status 11).
 
-A count reply contains one i64. A rows or groups reply starts with a u32 row count and a u8 continuation flag, then each row in projection order. Each field begins with 0 for null or 1 for present, followed when present by its payload without the kind byte. An empty projection contributes zero bytes. For a group, the fields are from a representative row. Round each i64 grouping key down to a multiple of `per` when it exceeds 1. Each group also carries its row count as i64 and four i64 numbers for each requested numeric field in request order (sum, minimum, maximum, non-null count). A zero non-null count makes the minimum and maximum null.
+A count reply contains one i64. A rows or groups reply starts with a u32 row count and a u8 continuation flag, then each row in projection order. Each field begins with 0 for null or 1 for present, followed when present by its payload without the kind byte. An empty projection contributes zero bytes. Servers up to 0.3 answer mode 3 with status 2. For a group, the fields are from a representative row. Round each i64 grouping key down to a multiple of `per` when it exceeds 1. Each group also carries its row count as i64 and four i64 numbers for each requested numeric field in request order (sum, minimum, maximum, non-null count). A zero non-null count makes the minimum and maximum null.
 
 The server stops at a row boundary after 8 MiB or 65,536 results. When the flag is 1, repeat the plan with skip increased by the number returned and any finite limit decreased by that number. The final reply can be empty. Each request is an independent read.
 

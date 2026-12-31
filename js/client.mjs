@@ -12,7 +12,7 @@ import { connect as dial } from "node:net"
 import { connect as dialTls } from "node:tls"
 import { identity, keyIn, keyOf } from "./keys.mjs"
 import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
-import { amount, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, totalsOf, waysOf } from "./find.mjs"
+import { amount, choiceOf, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, summedOf, totalsOf, valueOf, waysOf } from "./find.mjs"
 import { OP, Reader, Writer } from "./wire.mjs"
 export { EmperorError }
 
@@ -398,12 +398,12 @@ export class Table {
   }
   /** One request per portion. Sorted rows and groups have no index cursor, so the next portion uses an offset. */
   async #find(how, order, names, group) {
-    const mode = names === undefined ? 1 : group === undefined ? 0 : 2
+    const mode = names === undefined ? 1 : group === undefined ? 0 : group.by.length + group.must.length === 0 ? 2 : 3 // a server before 0.4 does not know 3
     // Return projected fields in table order, like the embedded reader.
     if (names !== undefined) names = this.#fields.map(([name]) => name).filter(name => names.includes(name))
     const fields = names?.map(name => this.#number(name)), rows = []
     const skip = how.skip === undefined ? 0n : amount("skip", how.skip), limit = how.limit === undefined ? -1n : amount("limit", how.limit)
-    const question = mode === 2 ? { where: how.where, any: how.any, all: how.all } : how
+    const question = mode >= 2 ? { where: how.where, any: how.any, all: how.all } : how
     let indexes = this.#indexes, plan = this.#plan(question, order, indexes)
     for (;;) {
       if (plan.left.some(g => g.length === 0)) return mode === 1 ? 0 : []
@@ -414,6 +414,13 @@ export class Table {
         else {
           w.short(group.parts.text).i64(group.per).u16(group.wanted.length)
           for (const name of group.wanted) w.u16(this.#number(name))
+          if (mode === 3) {
+            const value = total => { const [n, what, less] = valueOf(group.wanted, total); return w.u32(n).u8(what).u32(less >>> 0) }
+            w.u16(group.must.length)
+            for (const [total, op, v] of group.must) value(total).u8(op).i64(v)
+            w.u16(group.by.length)
+            for (const [total, down] of group.by) value(total).u8(down ? 1 : 0)
+          }
         }
         const offset = BigInt(rows.length)
         w.i64(skip + offset).i64(limit < 0n ? -1n : limit - offset).u16(fields.length)
@@ -425,7 +432,7 @@ export class Table {
         rows.length = 0
         continue
       }
-      must(status, mode === 1 ? "count" : mode === 2 ? "group" : "find")
+      must(status, mode === 1 ? "count" : mode >= 2 ? "group" : "find")
       if (mode === 1) return Number(r.i64())
       const n = r.u32(), more = r.u8()
       for (let i = 0; i < n; i++) {
@@ -441,10 +448,10 @@ export class Table {
   #totals(r, row, names, { all, per, wanted }) {
     const count = Number(r.i64()), values = wanted.map(() => [r.i64(), r.i64(), r.i64(), r.i64()])
     if (per > 1n) for (const name of names) if (typeof row[name] === "bigint") row[name] -= (row[name] % per + per) % per
-    for (const [as, name, what] of all) {
+    for (const [as, name, what, less] of all) {
       if (name === null) { row[as] = count; continue }
       const total = values[wanted.indexOf(name)], kind = this.#kinds.get(name), v = total[what]
-      row[as] = what === 3 ? Number(v) : what === 0 ? v : total[3] === 0n ? null : kind === "i64" ? v : kind === "bool" ? v === 1n : Number(v)
+      row[as] = what === 3 ? Number(v) : what === 0 ? less === undefined ? v : v - values[wanted.indexOf(less)][0] : total[3] === 0n ? null : kind === "i64" ? v : kind === "bool" ? v === 1n : Number(v)
     }
   }
   #order(text) {
@@ -487,14 +494,15 @@ export class Table {
   async sum(field, how = {}) { knows(how, "where", "any", "all"); return (await this.group([], { sum: `sum ${field}` }, how))[0]?.sum ?? 0n }
   /**
    * One row for each group: the fields in `by`, and the totals, like { orders: "count", revenue: "sum total", last: "max createdAt" }.
-   * A sum is a bigint. With `per` an i64 in `by` is rounded down to a multiple of it, so 86400000 makes days of milliseconds.
+   * A sum is a bigint, and can be one field less another: "sum stock - reserved". `having` says what the totals must be, and
+   * `order` sorts the groups by them, like "revenue desc". With `per` an i64 in `by` is rounded down to a multiple of it, so 86400000 makes days of milliseconds.
    */
   async group(by, totals = { count: "count" }, how = {}) {
-    knows(how, "where", "any", "all", "limit", "skip", "per")
+    knows(how, "where", "any", "all", "limit", "skip", "per", "order", "having")
     const parts = by.length === 0 ? NO_PARTS : this.#order(Array.isArray(by) ? by.join(", ") : by), names = parts.map(p => p[0]), all = totalsOf(this.#kinds, totals), per = how.per === undefined ? 0n : amount("per", how.per)
     for (const [as] of all) if (names.includes(as)) throw new TypeError(`EmperorDB: ${as} is a field and a total`)
-    const wanted = [...new Set(all.map(a => a[1]).filter(name => name !== null))]
-    return this.#find(how, NO_PARTS, [...new Set(names)], { all, parts, per, wanted })
+    const wanted = summedOf(all)
+    return this.#find(how, NO_PARTS, [...new Set(names)], { all, parts, per, wanted, ...choiceOf(all, how) })
   }
   /** Which index `find` would use, how many of its fields have a value, and whether it still has to sort: to see why something is slow. */
   how(how = {}) {

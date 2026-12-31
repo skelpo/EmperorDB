@@ -1,4 +1,4 @@
-import type { Row, Value, Which, Question } from "./emperordb.mjs"
+import type { Row, Value, Which, Question, TotalCondition } from "./emperordb.mjs"
 export type { Row, Value, Which, Question }
 export class EmperorError extends Error { status: number }
 /** The connection was lost. A change that was under way may have been made or not. */
@@ -46,7 +46,7 @@ export class Table<R extends object = Row> {
   findOne<B = {}>(how?: Question<R> & { with?: { [as in keyof B]: Bring<B[as]> } }): Promise<(R & B) | null>
   count(how?: Question<R> & { with?: object }): Promise<number>
   sum(field: Name<R>, how?: Which<R>): Promise<bigint>
-  group(by: string | string[], totals?: Record<string, string>, how?: Which<R> & { limit?: number; skip?: number; per?: number | bigint }): Promise<Row[]>
+  group(by: string | string[], totals?: Record<string, string>, how?: Which<R> & { limit?: number; skip?: number; per?: number | bigint; order?: string; having?: Record<string, TotalCondition> }): Promise<Row[]>
   how(how?: Question<R>): { index: string; equal: number; list: number; range: boolean; checks: number; sorts: boolean }
   by(field: string, how?: Which<R> & { key?: Name<R>; fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R | null>
   of(field: Name<R>, how?: Which<R> & { key?: string; order?: string; fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R[]>

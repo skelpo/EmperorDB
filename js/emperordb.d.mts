@@ -23,6 +23,8 @@ type Name<R> = Extract<keyof R, string>
 /** What a field must be: a value, one of a list, or for example { ">=": 10, "<": 20 } or { has: "ana" }. */
 export type Asked<V> = V | V[] | { "="?: V | V[]; "!="?: V | V[]; "<"?: V; "<="?: V; ">"?: V; ">="?: V; has?: string | Uint8Array; starts?: string | Uint8Array }
 export type Where<R> = { [K in keyof R]?: Asked<R[K] extends bigint | null ? R[K] | number : R[K]> }
+/** What a total of a group must be: a number, or for example { ">=": 10, "<": 20 }. */
+export type TotalCondition = number | bigint | { "="?: number | bigint; "!="?: number | bigint; "<"?: number | bigint; "<="?: number | bigint; ">"?: number | bigint; ">="?: number | bigint }
 export type Which<R> = { where?: Where<R>; any?: Where<R>[]; all?: Which<R>[] }
 export type Question<R> = Which<R> & { order?: string; limit?: number; skip?: number; fields?: Name<R>[] }
 export interface Bring<T> { readonly needs?: string; bring(rows: object[], as: string, id: string): void; readonly type?: T }
@@ -38,7 +40,7 @@ export class Table<R extends object = Row> {
   findOne<B = {}>(how?: Question<R> & { with?: { [as in keyof B]: Bring<B[as]> } }): (R & B) | null
   count(how?: Question<R> & { with?: object }): number
   sum(field: Name<R>, how?: Which<R>): bigint
-  group(by: string | string[], totals?: Record<string, string>, how?: Which<R> & { limit?: number; skip?: number; per?: number | bigint }): Row[]
+  group(by: string | string[], totals?: Record<string, string>, how?: Which<R> & { limit?: number; skip?: number; per?: number | bigint; order?: string; having?: Record<string, TotalCondition> }): Row[]
   how(how?: Question<R>): { index: string; equal: number; list: number; range: boolean; checks: number; sorts: boolean }
   by(field: string, how?: Which<R> & { key?: Name<R>; fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R | null>
   of(field: Name<R>, how?: Which<R> & { key?: string; order?: string; fields?: Name<R>[]; with?: Record<string, Bring<any>> }): Bring<R[]>

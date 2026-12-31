@@ -3,7 +3,7 @@
 // Of a row only a key is kept, whose bytes sort as its fields do (key.ts), and its id.
 import { alloc, free, i64, type i32, u32, u8 } from "@perryts/native"
 import type { Engine } from "./engine.ts"
-import { bringText, type Filter } from "./filter.ts"
+import { bringText, type Filter, holdsFor, OTHER } from "./filter.ts"
 import { keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "./key.ts"
 import { BOOL, getBool, getI32, getI64, I32, I64, isNull, TEXT } from "./row.ts"
 import type { Table } from "./table.ts"
@@ -17,6 +17,9 @@ export const SUM = 0
 export const LOWEST = 1
 export const HIGHEST = 2
 export const NUMBER = 3
+export const ROWS = 4 // of no field: how many rows the group has
+const MOST_TERMS = 8
+const TERM = 4 // total, which value of it, 1 more than the total whose sum is taken off, and the operation or 1 for down
 
 export class Found {
   fields: Uint8Array | null = null // field, then 1 if it goes down
@@ -37,6 +40,11 @@ export class Found {
   wanted: Uint32Array | null = null // fields with totals
   wantedCount: u32 = 0
   totals: BigInt64Array | null = null
+  having: Uint32Array | null = null // what the totals of a group must be
+  than: BigInt64Array | null = null
+  havingCount: u32 = 0
+  by: Uint32Array | null = null // the order of the groups, if it is not that of their fields
+  byCount: u32 = 0
   tooMuch: boolean = false // a sum that no i64 can have, or more keys than there is room for
 }
 export function newFound(): Found {
@@ -44,6 +52,9 @@ export function newFound(): Found {
   x.fields = alloc(u8, 2 * MOST_FIELDS)
   x.key = alloc(u8, ROOM)
   x.wanted = alloc(u32, MOST_FIELDS)
+  x.having = alloc(u32, MOST_TERMS * TERM)
+  x.than = alloc(i64, MOST_TERMS)
+  x.by = alloc(u32, MOST_TERMS * TERM)
   return x
 }
 export function freeFound(x: Found): void {
@@ -51,6 +62,9 @@ export function freeFound(x: Found): void {
   free(x.fields!)
   free(x.key!)
   free(x.wanted!)
+  free(x.having!)
+  free(x.than!)
+  free(x.by!)
   free(x)
 }
 /** Lets go of all rows and groups. */
@@ -208,14 +222,21 @@ function before(x: Found, a: u32, b: u32): boolean {
 export function sortAll(x: Found): void {
   const count = x.count
   if (x.order !== null) free(x.order!)
-  let a = alloc(u32, count > 0 ? count : 1), b = alloc(u32, count > 0 ? count : 1)
-  for (let i: u32 = 0; i < count; i++) a[i] = i
+  const all = alloc(u32, count > 0 ? count : 1)
+  for (let i: u32 = 0; i < count; i++) all[i] = i
+  x.order = all
+  sort(x, false)
+}
+/** Sorts `order` by the keys, or by the totals. Those that are the same stay as they are. */
+function sort(x: Found, totals: boolean): void {
+  const count = x.count
+  let a: Uint32Array = x.order!, b: Uint32Array = alloc(u32, a.length)
   for (let run: u32 = 1; run < count; run *= 2) {
     for (let start: u32 = 0; start < count; start += 2 * run) {
       const middle: u32 = start + run < count ? start + run : count, end: u32 = start + 2 * run < count ? start + 2 * run : count
       let i = start, j = middle
       for (let to = start; to < end; to++) {
-        if (j === end || (i < middle && !before(x, a[j], a[i]))) b[to] = a[i++]
+        if (j === end || (i < middle && !(totals ? isAhead(x, a[j], a[i]) : before(x, a[j], a[i])))) b[to] = a[i++]
         else b[to] = a[j++]
       }
     }
@@ -225,6 +246,73 @@ export function sortAll(x: Found): void {
   }
   free(b)
   x.order = a
+}
+
+/** Of a group: whether there is no such value, because the field is null in all of its rows. */
+function isNothing(x: Found, g: u32, terms: Uint32Array, at: u32): boolean {
+  const what = terms[at + 1]
+  return (what === LOWEST || what === HIGHEST) && totalOf(x, g, terms[at], NUMBER) === 0n
+}
+function termOf(x: Found, g: u32, terms: Uint32Array, at: u32): i64 {
+  if (terms[at + 1] === ROWS) return x.rows![g]
+  const v = totalOf(x, g, terms[at], terms[at + 1])
+  if (terms[at + 2] === 0) return v
+  const less = totalOf(x, g, terms[at + 2] - 1, SUM), rest: i64 = BigInt.asIntN(64, v - less)
+  if ((less > 0n && rest > v) || (less < 0n && rest < v)) x.tooMuch = true
+  return rest
+}
+function isAhead(x: Found, a: u32, b: u32): boolean {
+  const by = x.by!
+  for (let i: u32 = 0; i < x.byCount; i++) {
+    const at: u32 = TERM * i, down = by[at + 3] === 1, noA = isNothing(x, a, by, at), noB = isNothing(x, b, by, at)
+    if (noA && noB) continue
+    if (noA || noB) return noA !== down // nothing comes first, as a null does
+    const v = termOf(x, a, by, at), w = termOf(x, b, by, at)
+    if (v !== w) return v < w !== down
+  }
+  return false
+}
+/** One more condition on a total, or part of the order; false when there are too many. */
+export function addHaving(x: Found, total: u32, what: u32, less: u32, op: u32, v: i64): boolean {
+  if (x.havingCount === MOST_TERMS) return false
+  x.than![x.havingCount] = v
+  addTerm(x.having!, x.havingCount, total, what, less, op)
+  x.havingCount++
+  return true
+}
+export function addBy(x: Found, total: u32, what: u32, less: u32, down: boolean): boolean {
+  if (x.byCount === MOST_TERMS) return false
+  addTerm(x.by!, x.byCount, total, what, less, down ? 1 : 0)
+  x.byCount++
+  return true
+}
+function addTerm(terms: Uint32Array, n: u32, total: u32, what: u32, less: u32, last: u32): void {
+  terms[TERM * n] = total
+  terms[TERM * n + 1] = what
+  terms[TERM * n + 2] = less
+  terms[TERM * n + 3] = last
+}
+/** Leaves only the groups whose totals are as they must be, and brings those into the order by totals. `order` has them by their fields. */
+export function chooseGroups(x: Found): void {
+  const order = x.order!, having = x.having!
+  if (x.havingCount > 0) {
+    let kept: u32 = 0
+    for (let i: u32 = 0; i < x.count; i++) {
+      const g = order[i]
+      let fits = true
+      for (let j: u32 = 0; j < x.havingCount && fits; j++) {
+        const at: u32 = TERM * j, op = having[at + 3], than = x.than![j]
+        if (isNothing(x, g, having, at)) fits = op === OTHER // null is another value than any
+        else {
+          const v = termOf(x, g, having, at)
+          fits = holdsFor(op, v < than ? -1 : v > than ? 1 : 0)
+        }
+      }
+      if (fits) order[kept++] = g
+    }
+    x.count = kept
+  }
+  if (x.byCount > 0) sort(x, true)
 }
 
 /** One more row for the groups. */

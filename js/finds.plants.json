@@ -23,9 +23,17 @@
   ["js/database.mjs", "what === 3 ? Number(v) : ", ""],
   ["js/database.mjs", "BigInt(c.group_value(q, total, 3)) === 0n ? null : ", ""],
   ["js/database.mjs", "(row[name] % per + per) % per", "0n"],
-  ["js/database.mjs", "for (const [, , name] of join) if (!fields.includes(name)) for (const row of rows) delete row[name]", ""],
+  ["js/find.mjs", "for (const [, , name] of join) if (!fields.includes(name)) for (const row of rows) delete row[name]", ""],
   ["js/find.mjs", "typeof v === \"number\" ? BigInt(v) : ", ""],
   ["js/find.mjs", "v instanceof Uint8Array ? \"bytes \" + v.join() : v", "v"],
-  ["js/database.mjs", "keys.filter(k => k !== null).map", "keys.map"],
-  ["js/database.mjs", "row[key] !== null && !lists.has(same(row[key]))", "row[key] !== null"]
+  ["js/find.mjs", "for (const row of rows) if (row[parent] !== null) found.set", "for (const row of rows) found.set"],
+  ["js/find.mjs", "if (how.fields !== undefined && !how.fields.includes(child)) delete row[child]", ""],
+  ["js/find.mjs", "word !== \"sum\" || sign !== \"-\"", "sign !== \"-\""],
+  ["js/find.mjs", "for (const name of [field, less]) if", "for (const name of [field]) if"],
+  ["js/find.mjs", "group.length !== 1 || group[0].op > AT_LEAST", "group.length !== 1"],
+  ["js/find.mjs", "group.length !== 1 || group[0].op > AT_LEAST", "group[0].op > AT_LEAST"],
+  ["js/find.mjs", "name === null ? [0, 4, -1]", "name === null ? [0, 3, -1]"],
+  ["js/database.mjs", "...valueOf(wanted, total), down ? 1 : 0)", "...valueOf(wanted, total), 0)"],
+  ["js/database.mjs", "v - BigInt(c.group_value(q, wanted.indexOf(less), 0))", "v"],
+  ["js/find.mjs", "less === undefined ? -1 : wanted.indexOf(less)]", "-1]"]
 ]

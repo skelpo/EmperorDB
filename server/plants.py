@@ -16,6 +16,7 @@ P = [("server/loop.ts", "  c.right = service.right\n", ""), ("server/loop.ts", "
  ("server/gate.ts", "if (app === undefined || inside", "if (inside"), ("server/gate.ts", "a => a.key === key)", "a => true)"), ("server/gate.ts", 'minVersion: "TLSv1.3"', 'minVersion: "TLSv1.2"'),
  ("server/gate.ts", "17, app.right", "17, 3"), ("server/gate.ts", "a.key === app.key && a.right === app.right)) c.destroy()", "a.key === app.key || a.key !== \"\")) c.destroy()"), ("server/gate.ts", "  setInterval(again, 1000)\n", ""), ("server/gate.ts", "handshakeTimeout: 10_000", "handshakeTimeout: 100_000"),
  ("server/gate.ts", 'access = { secret: "", apps: [] }; console', "console"), ("server/access.ts", "right < 1 || ", ""), ("server/access.ts", '"wx", 0o600', '"wx", 0o644'),
+ ("server/answer.ts", "less, down === 1) !== OK", "less, false) !== OK"), ("server/answer.ts", "what, less, op, v) !== OK", "what, -1, op, v) !== OK"), ("js/client.mjs", "value(total).u8(op)", "value(total).u8(1)"),
  ("js/client.mjs", "if (!known) c.end(", "if (false) c.end("), ("server/main.ts", 'process.exit(code || (c ?? 1))', 'void c')]
 # Several gates are only there on Linux.
 if sys.platform != "linux": P = [p for p in P if p[0] != "server/main.ts" or "code ||" in p[1]]

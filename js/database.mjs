@@ -1,5 +1,5 @@
 // The classes of the package: the same for every way to call the library, which `library.mjs` has.
-import { amount, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, totalsOf, waysOf } from "./find.mjs"
+import { amount, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, choiceOf, summedOf, totalsOf, valueOf, waysOf } from "./find.mjs"
 import { Saves } from "./saves.mjs"
 import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
 export { EmperorError }
@@ -339,18 +339,22 @@ export class Table {
   sum(field, how = {}) { knows(how, "where", "any", "all"); return this.group([], { sum: `sum ${field}` }, how)[0]?.sum ?? 0n }
   /**
    * One row for each group: the fields in `by`, and the totals, like { orders: "count", revenue: "sum total", last: "max createdAt" }.
-   * A sum is a bigint. With `per` an i64 in `by` is rounded down to a multiple of it, so 86400000 makes days of milliseconds.
+   * A sum is a bigint, and can be one field less another: "sum stock - reserved". `having` says what the totals must be, and
+   * `order` sorts the groups by them, like "revenue desc". With `per` an i64 in `by` is rounded down to a multiple of it, so 86400000 makes days of milliseconds.
    */
   group(by, totals = { count: "count" }, how = {}) {
-    knows(how, "where", "any", "all", "limit", "skip", "per")
+    knows(how, "where", "any", "all", "limit", "skip", "per", "order", "having")
     const parts = by.length === 0 ? NO_PARTS : this.#order(Array.isArray(by) ? by.join(", ") : by), names = parts.map(p => p[0]), all = totalsOf(this.#kinds, totals), per = how.per === undefined ? 0n : amount("per", how.per)
     for (const [as] of all) if (names.includes(as)) throw new TypeError(`EmperorDB: ${as} is a field and a total`)
+    const { by: order, must: having } = choiceOf(all, how)
     return this.#ask({ where: how.where, any: how.any, all: how.all }, [], q => {
       if (q === null) return []
       const text = bytes(parts.text)
       must(c.group_by(q, at(text), text.length, per), "group")
-      const wanted = [...new Set(all.map(a => a[1]).filter(name => name !== null))]
+      const wanted = summedOf(all)
       for (const name of wanted) if (c.group_total(q, this.#number(name)) < 0) throw new TypeError("EmperorDB: too many totals")
+      for (const [total, op, v] of having) must(c.group_having(q, ...valueOf(wanted, total), op, v), "having")
+      for (const [total, down] of order) must(c.group_order(q, ...valueOf(wanted, total), down ? 1 : 0), "order")
       this.#limit(q, how)
       const out = []
       for (;;) {
@@ -359,10 +363,10 @@ export class Table {
         must(status, "group")
         const row = this.#get(names)
         if (per > 1n) for (const name of names) if (typeof row[name] === "bigint") row[name] -= (row[name] % per + per) % per
-        for (const [as, name, what] of all) {
+        for (const [as, name, what, less] of all) {
           if (name === null) { row[as] = Number(c.group_rows(q)); continue }
           const total = wanted.indexOf(name), kind = this.#kinds.get(name), v = BigInt(c.group_value(q, total, what))
-          row[as] = what === 3 ? Number(v) : what === 0 ? v : BigInt(c.group_value(q, total, 3)) === 0n ? null : kind === "i64" ? v : kind === "bool" ? v === 1n : Number(v)
+          row[as] = what === 3 ? Number(v) : what === 0 ? less === undefined ? v : v - BigInt(c.group_value(q, wanted.indexOf(less), 0)) : BigInt(c.group_value(q, total, 3)) === 0n ? null : kind === "i64" ? v : kind === "bool" ? v === 1n : Number(v)
         }
         out.push(row)
       }

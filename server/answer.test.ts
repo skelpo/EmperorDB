@@ -78,12 +78,19 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   const sample = selection(new Writer()).u16(2).u8(0).u8(2).bytes()
   for (let n = 0; n < sample.length; n++) is(ask(s, OP.find, w => w.raw(sample.subarray(0, n))).status, BAD, "truncated query")
   for (const invalid of [
-    (w: any) => filtered(w).u8(0), (w: any) => prefix(w, 3).u32(0),
+    (w: any) => filtered(w).u8(0), (w: any) => prefix(w, 4).u32(0), (w: any) => prefix(w, 3).u32(0),
     (w: any) => prefix(w, 1).u32(1).u32(0).u16(2).u8(7).value("i32", 4),
     (w: any) => prefix(w, 1).u32(1).u32(0).u16(3).u8(1).u8(1).u8(2),
     (w: any) => prefix(w, 2).u32(0).short("").i64(0).u16(1).u16(1).i64(0).i64(-1).u16(0),
     (w: any) => selection(w).u16(1).u8(5), (w: any) => selection(w).u16(2).u8(4).u8(4)
   ]) is(ask(s, OP.find, invalid).status, BAD, "invalid query")
+  { // groups chosen by their totals
+    const groups = (having: (w: any) => any, order: (w: any) => any): any => (w: any) => order(having(prefix(w, 3).u32(0).short("").i64(0).u16(1).u16(2))).i64(0).i64(-1).u16(0), none = (w: any): any => w.u16(0), sum = (op: number, v: bigint) => (w: any): any => w.u16(1).u32(0).u8(0).u32(4294967295).u8(op).i64(v), count = (build: any): number => { const { status, r } = ask(s, OP.find, build); return status === OK ? r.u32() : -status }
+    is([count(groups(none, none)), count(groups(sum(1, 4n), none)), count(groups(sum(1, 5n), none)), count(groups(none, w => w.u16(1).u32(0).u8(4).u32(4294967295).u8(1)))], [1, 1, 0, 1], "groups by their totals")
+    is([count(groups(sum(7, 4n), none)), count(groups(w => w.u16(1).u32(1).u8(0).u32(4294967295).u8(1).i64(4), none)), count(groups(none, w => w.u16(1).u32(0).u8(0).u32(4294967295).u8(2))), count(groups(none, w => w.u16(1).u32(0).u8(0).u32(1).u8(0)))], [-BAD, -BAD, -BAD, -BAD], "wrong ones")
+    const whole = groups(sum(1, 4n), w => w.u16(1).u32(0).u8(0).u32(4294967295).u8(0))(new Writer()).bytes()
+    is(ask(s, OP.find, w => w.raw(whole)).status, OK, "whole"); for (let n = 0; n < whole.length; n++) is(ask(s, OP.find, w => w.raw(whole.subarray(0, n))).status, BAD, "truncated groups")
+  }
   const packed = ask(s, OP.find, w => w.raw(sample)).r
   is([packed.u32(), packed.u8(), packed.packed("i64"), packed.packed("i32"), packed.left], [1, 0, 1n, 4, 0], "only projected fields")
   const seq = lastSeq(engineOf(db)); is([OP.insert, OP.update, OP.delete, OP.add, OP.put, OP.remove, OP.transaction, OP.backup, 0, 19, 255].map(x => ask(s, x, one).status), Array(11).fill(NO), "no change, and nothing unknown"); is([lastSeq(engineOf(db)), isReadOnly(engineOf(db)), rows()], [seq, false, 1n], "nothing has happened")

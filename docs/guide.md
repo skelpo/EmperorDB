@@ -195,7 +195,14 @@ orders.group("status", { orders: "count", revenue: "sum total", last: "max creat
 orders.group("createdAt", { revenue: "sum total" }, { per: 86400000, where: { status: "paid" } }) // one row for each day, in UTC
 ```
 
-There are `count`, `sum`, `min` and `max`. An average is `sum total` divided by `count total`. The groups come in the order of their fields.
+There are `count`, `sum`, `min` and `max`. An average is `sum total` divided by `count total`. A sum can be one field less another. The groups come in the order of their fields, or with `order` in that of their totals, and with `having` only those whose totals fit:
+
+```js
+lines.group("product", { sold: "sum quantity" }, { order: "sold desc", limit: 10 }) // the best sellers
+stock.group("product", { free: "sum onHand - reserved" }, { having: { free: { "<=": 5 } }, order: "free" }) // what runs out
+```
+
+`having` takes `=`, `!=`, `<`, `<=`, `>` and `>=` with a number.
 
 ### Which index is used
 

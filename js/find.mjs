@@ -134,14 +134,30 @@ export const waysOf = keys => keys.reduce((ways, group) => ways.flatMap(way => g
 /** One value for all that mean the same: 1 and 1n, and two arrays with the same bytes. */
 export const asKey = v => typeof v === "number" ? BigInt(v) : v instanceof Uint8Array ? "bytes " + v.join() : v
 const TOTALS = { sum: 0, min: 1, max: 2, count: 3 }
-/** { revenue: "sum total", orders: "count" } as [name, field or null, what]. */
+/** { revenue: "sum total", orders: "count", free: "sum stock - reserved" } as [name, field or null, what, field whose sum is taken off or undefined]. */
 export function totalsOf(kinds, totals) {
   return Object.entries(totals).map(([as, text]) => {
-    const [word, field, ...more] = String(text).trim().split(/\s+/)
-    if (!Object.hasOwn(TOTALS, word) || more.length > 0 || (field === undefined && word !== "count")) wrong(`${as}: "${text}" is not "count", or "sum", "min", "max" or "count" and a field`)
-    if (field !== undefined && !["bool", "i32", "i64"].includes(kinds.get(field))) wrong(`${as}: ${kinds.has(field) ? `${field} is ${kinds.get(field)}, and only numbers have totals` : `there is no field ${field}`}`)
-    return [as, field ?? null, TOTALS[word]]
+    const [word, field, sign, less, ...more] = String(text).trim().split(/\s+/)
+    if (!Object.hasOwn(TOTALS, word) || more.length > 0 || (field === undefined && word !== "count") || (sign !== undefined && (word !== "sum" || sign !== "-" || less === undefined))) wrong(`${as}: "${text}" is not "count", or "sum", "min", "max" or "count" and a field, or "sum one - another"`)
+    for (const name of [field, less]) if (name !== undefined && !["bool", "i32", "i64"].includes(kinds.get(name))) wrong(`${as}: ${kinds.has(name) ? `${name} is ${kinds.get(name)}, and only numbers have totals` : `there is no field ${name}`}`)
+    return [as, field ?? null, TOTALS[word], less]
   })
+}
+/** The fields that these totals need, each once. */
+export const summedOf = all => [...new Set(all.flatMap(([, field, , less]) => [field, less]).filter(name => name !== null && name !== undefined))]
+/** A total as the library wants it: its number, which value of it, and the total that is taken off, or -1. */
+export const valueOf = (wanted, [, name, what, less]) => name === null ? [0, 4, -1] : [wanted.indexOf(name), what, less === undefined ? -1 : wanted.indexOf(less)]
+/** What `order` and `having` of a group ask of its totals: [[total, whether it goes down], …] and [[total, operation, number], …]. */
+export function choiceOf(all, { order, having = {} }) {
+  const find = (word, name) => all.find(([as]) => as === name) ?? wrong(`${word}: there is no total ${name}, only ${all.map(a => a[0]).join(", ") || "none"}`)
+  const by = order === undefined ? [] : partsOf(String(order)).map(([name, down]) => [find("order", name), down])
+  if (isPlain(having)) for (const name of Object.keys(having)) find("having", name)
+  const must = groupsOf(new Map(all.map(([as]) => [as, "i64"])), having).map(group => {
+    if (group.length !== 1 || group[0].op > AT_LEAST) wrong("having: a total can be compared with one number")
+    return [find("having", group[0].name), group[0].op, group[0].v]
+  })
+  if (by.length > 8 || must.length > 8) wrong("a group takes at most 8 conditions and 8 parts of an order")
+  return { by, must }
 }
 export const knows = (how, ...names) => { if (!isPlain(how)) wrong("this is no question: it is an object, like { where: { name: \"Ana\" } }"); for (const name of Object.keys(how)) if (!names.includes(name)) wrong(`there is no \`${name}\` here, only ${names.join(", ")}`) }
 export const amount = (name, n) => typeof n === "bigint" ? amount(name, Number(n)) : Number.isSafeInteger(n) && n >= 0 ? BigInt(n) : wrong(`\`${name}\` is a whole number from 0 on`)

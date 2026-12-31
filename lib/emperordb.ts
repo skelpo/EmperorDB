@@ -12,7 +12,7 @@ import { Description, freeDescription, openDescribed, readDescription, takeParts
 import { diskClose, diskLock, diskSyncEnd, diskSyncIsDone, diskSyncStart, SyncJob } from "../src/disk.ts"
 import { addCondition, canAsk, type Filter, freeFilter, IS_NULL, newFilter, NOT_NULL, passes } from "../src/filter.ts"
 import { makeFolder, openFolder, whatIs } from "../src/folder.ts"
-import { addField, addRow, addToGroup, addTotal, type Found, freeFound, newFound, NUMBER, sortAll, totalOf } from "../src/found.ts"
+import { addBy, addField, addHaving, addRow, addToGroup, addTotal, chooseGroups, freeFound, newFound, NUMBER, ROWS, sortAll, SUM, totalOf, type Found } from "../src/found.ts"
 import { Engine, BAD_ARGUMENT, CHANGED, EXISTS, IN_USE, IO_ERROR, MORE, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { readValue, valueSize } from "../src/long.ts"
 import { beginOperation, fix } from "../src/pool.ts"
@@ -650,7 +650,7 @@ export function emperor_query_clear(q: emperor_query): void {
     q.found = null
   }
   q.grouped = false
-  if (q.status === NOT_FOUND) q.status = OK
+  if (q.status === NOT_FOUND || (q.status === TOO_LARGE && q.table!.status === OK)) q.status = OK // a sum was too large
 }
 /** Whether this part of the rows has none, before any was looked for: a value was longer than those of an index can be. */
 function isEmpty(q: emperor_query): boolean { return q.status === NOT_FOUND && !q.started }
@@ -870,6 +870,19 @@ export function emperor_group_total(q: emperor_query, field: u32): i32 {
   if (!q.grouped || q.started || field >= t.d!.count || t.d!.kinds![field] === TEXT) return -1
   return addTotal(q.found!, t.d!.place![field])
 }
+/** Whether a group has such a value: `less` is the total whose sum is taken off a sum, -1 for none. */
+function isValue(q: emperor_query, total: u32, what: u32, less: i32): boolean {
+  if (!q.grouped || q.started) return false
+  if (what === ROWS) return less === -1
+  const n: i32 = q.found!.wantedCount | 0
+  return (total | 0) >= 0 && (total | 0) < n && what < ROWS && less >= -1 && less < n && (less === -1 || what === SUM)
+}
+export function emperor_group_having(q: emperor_query, total: u32, what: u32, less: i32, op: u32, v: i64): i32 {
+  return isValue(q, total, what, less) && op >= 1 && op <= 6 && addHaving(q.found!, total, what, (less + 1) >>> 0, op, v) ? OK : BAD_ARGUMENT
+}
+export function emperor_group_order(q: emperor_query, total: u32, what: u32, less: i32, down: boolean): i32 {
+  return isValue(q, total, what, less) && addBy(q.found!, total, what, (less + 1) >>> 0, down) ? OK : BAD_ARGUMENT
+}
 export function emperor_group_rows(q: emperor_query): i64 {
   const x = q.found
   return !q.grouped || x === null || x!.rows === null || x!.next === 0 ? 0n : x!.rows![x!.order![x!.next - 1]]
@@ -897,7 +910,10 @@ function gather(q: emperor_query): i32 {
   if (status !== NOT_FOUND) return status
   q.status = OK
   sortAll(x)
-  return OK
+  if (!q.grouped) return OK
+  chooseGroups(x)
+  if (x.tooMuch) q.status = TOO_LARGE
+  return q.status
 }
 export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
   if (r.table !== q.table) return BAD_ARGUMENT

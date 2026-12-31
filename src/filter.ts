@@ -156,7 +156,7 @@ function one(e: Engine, t: Table, x: Filter, i: u32, id: i64, b: Uint8Array): bo
   while (j < both && text[j] === want[from + j]) j++
   return holdsFor(op, j < both ? (text[j] < want[from + j] ? -1 : 1) : n < size ? -1 : n > size ? 1 : 0)
 }
-function holdsFor(op: u32, order: i32): boolean {
+export function holdsFor(op: u32, order: i32): boolean {
   if (op === EQUAL) return order === 0
   if (op === OTHER) return order !== 0
   if (op === LESS) return order < 0

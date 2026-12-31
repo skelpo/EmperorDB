@@ -6,7 +6,7 @@ import { r16, r32, r64, w16, w32, w64 } from "../src/bytes.ts"
 import { BAD_ARGUMENT, CHANGED, EXISTS, MORE, NOT_FOUND, OK, OTHER_TABLE, READ_ONLY, TOO_LARGE } from "../src/engine.ts"
 import { MAX_KEY } from "../src/record.ts"
 import { BOOL, I32, I64, TEXT } from "../src/row.ts"
-import { emperor_get_row, emperor_group_by, emperor_group_rows, emperor_group_total, emperor_group_value, emperor_match_bool, emperor_match_i32, emperor_match_i64, emperor_match_null, emperor_match_text, emperor_query_count, emperor_query_limit, emperor_query_order, emperor_where_or, emperor_where_until } from "../lib/emperordb.ts"
+import { emperor_get_row, emperor_group_by, emperor_group_having, emperor_group_order, emperor_group_rows, emperor_group_total, emperor_group_value, emperor_match_bool, emperor_match_i32, emperor_match_i64, emperor_match_null, emperor_match_text, emperor_query_count, emperor_query_limit, emperor_query_order, emperor_where_or, emperor_where_until } from "../lib/emperordb.ts"
 import { emperor_begin, emperor_bucket, emperor_db, emperor_delete, emperor_delete_row, emperor_end, emperor_get, emperor_get_bool, emperor_get_i32, emperor_get_i64, emperor_get_text, emperor_insert, emperor_is_null, emperor_put, emperor_query, emperor_query_free, emperor_query_new, emperor_query_next, emperor_read, emperor_row, emperor_row_clear, emperor_row_free, emperor_row_id, emperor_row_new, emperor_scan_free, emperor_scan_key, emperor_scan_new, emperor_scan_next, emperor_scan_value, emperor_set_bool, emperor_set_i32, emperor_set_i64, emperor_set_null, emperor_set_text, emperor_status, emperor_table, emperor_table_close, emperor_table_mistake, emperor_table_open, emperor_table_rows, emperor_table_status, emperor_table_tidy, emperor_undo, emperor_update, emperor_where_bool, emperor_where_from, emperor_where_i32, emperor_where_i64, emperor_where_null, emperor_where_text } from "../lib/emperordb.ts"
 
 export const PING = 1, TABLE = 2, INSERT = 3, UPDATE = 4, DELETE = 5, GET = 6, QUERY = 7, COUNT = 8
@@ -451,6 +451,20 @@ function project(s: Service, r: emperor_row, fields: Uint8Array): i32 {
   return OK
 }
 
+/** What the totals of a group must be, and the order by them. */
+function chosen(s: Service, q: emperor_query): boolean {
+  const conditions = get16(s)
+  for (let i: u32 = 0; i < conditions; i++) {
+    const total = get32(s), what = get8(s), less: i32 = get32(s) | 0, op = get8(s), v = get64(s)
+    if (!s.ok || emperor_group_having(q, total, what, less, op, v) !== OK) return false
+  }
+  const parts = get16(s)
+  for (let i: u32 = 0; i < parts; i++) {
+    const total = get32(s), what = get8(s), less: i32 = get32(s) | 0, down = get8(s)
+    if (!s.ok || down > 1 || emperor_group_order(q, total, what, less, down === 1) !== OK) return false
+  }
+  return s.ok
+}
 function findRows(s: Service, q: emperor_query, r: emperor_row, mode: u32): i32 {
   if (q.status !== OK) return q.status
   let status = conditions(s, q)
@@ -466,13 +480,14 @@ function findRows(s: Service, q: emperor_query, r: emperor_row, mode: u32): i32 
   if (!s.ok) return BAD_ARGUMENT
   const order = s.b!.subarray(at, at + n)
   let totals: u32 = 0
-  if (mode === 2) {
+  if (mode >= 2) {
     status = emperor_group_by(q, order, get64(s))
     if (status !== OK) return status
     totals = get16(s)
     for (let i: u32 = 0; i < totals; i++) {
       if (emperor_group_total(q, get16(s)) !== (i | 0) || !s.ok) return BAD_ARGUMENT
     }
+    if (mode === 3 && !chosen(s, q)) return BAD_ARGUMENT
   } else if (n > 0) {
     status = emperor_query_order(q, order)
     if (status !== OK) return status
@@ -500,7 +515,7 @@ function findRows(s: Service, q: emperor_query, r: emperor_row, mode: u32): i32 
     if (status !== OK) return status
     status = project(s, r, fields)
     if (status !== OK) return status
-    if (mode === 2) {
+    if (mode >= 2) {
       put64(s, emperor_group_rows(q))
       for (let i: u32 = 0; i < totals; i++) {
         for (let j: u32 = 0; j < 4; j++) put64(s, emperor_group_value(q, i, j))
@@ -515,7 +530,7 @@ function findRows(s: Service, q: emperor_query, r: emperor_row, mode: u32): i32 
 
 function find(s: Service): i32 {
   const o = openOf(s, get32(s)), mode = get8(s), n = get16(s), index = skip(s, n)
-  if (!s.ok || mode > 2) return BAD_ARGUMENT
+  if (!s.ok || mode > 3) return BAD_ARGUMENT
   if (o === null) return OTHER_TABLE
   const q = emperor_query_new(o!.t!, s.b!.subarray(index, index + n))
   const status = findRows(s, q, o!.row!, mode)
