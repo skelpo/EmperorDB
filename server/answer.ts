@@ -281,7 +281,7 @@ function add(s: Service, r: emperor_row, id: i64): i32 {
   const n = get16(s)
   for (let i: u32 = 0; i < n && s.ok && status === OK; i++) {
     const f = get16(s), kind = get8(s)
-    if ((kind !== I32 && kind !== I64) || f === 0 || emperor_is_null(r, f) || f >= r.table!.d!.count || r.table!.d!.kinds![f] !== kind) return BAD_ARGUMENT
+    if ((kind !== I32 && kind !== I64) || f === 0 || emperor_is_null(r, f) || r.set![f] !== 0) return BAD_ARGUMENT // no field twice: what is read is the row before all this
     const more: i64 = kind === I32 ? BigInt(get32(s) | 0) : get64(s), was: i64 = kind === I32 ? BigInt(emperor_get_i32(r, f)) : emperor_get_i64(r, f)
     const sum: i64 = BigInt.asIntN(64, was + more)
     if ((more > 0n && sum < was) || (more < 0n && sum > was) || (kind === I32 && (sum > 2147483647n || sum < -2147483648n))) return TOO_LARGE

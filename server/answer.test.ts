@@ -110,6 +110,10 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   // Adding to numbers.
   const plus = (id: number, kind: string, f: number, v: unknown): number => ask(s, OP.add, w => w.u32(next.t).i64(id).u16(1).u16(f).value(kind, v)).status, views = (): number => { const { r } = ask(s, OP.get, row1); r.value("i64"); r.value("text"); r.value("i32"); return r.value("i32") }
   is([plus(1, "i32", 3, 5), plus(1, "i32", 3, -2), views()], [OK, OK, 80], "added"); is([plus(1, "i32", 3, 2147483600), plus(3, "i32", 3, 1), plus(1, "text", 1, "x"), plus(1, "i64", 3, 1n), plus(1, "i64", 0, 1n), plus(1, "i32", 9, 1), views()], [8, NOT_FOUND, BAD, BAD, BAD, BAD, 80], "what cannot be added")
+  const nums = open(s, "nums", "id i64, n i64, m i64 null, k i32 = 0").t, most = 9223372036854775807n; is(ask(s, OP.insert, w => w.u32(nums).u16(2).u16(0).value("i64", 1n).u16(1).value("i64", most - 1n)).status, OK, "a large number")
+  const more = (...fields: [number, string, unknown][]): number => ask(s, OP.add, w => { w.u32(nums).i64(1).u16(fields.length); for (const [f, kind, v] of fields) w.u16(f).value(kind, v) }).status, stored = (): unknown[] => { const { r } = ask(s, OP.get, w => w.u32(nums).i64(1)); return ["i64", "i64", "i64", "i32"].map(k => r.value(k)) }
+  is([more([1, "i64", 1n]), more([1, "i64", 1n]), more([2, "i64", 1n]), more([3, "i64", 1n]), more([1, "i32", 1]), more([3, "i32", 1], [3, "i32", 1]), stored()], [OK, 8, BAD, BAD, BAD, BAD, [1n, most, null, 0]], "the largest number, null, another kind, one field twice")
+  is([more([1, "i64", -most], [3, "i32", -4]), more([1, "i64", -most]), more([1, "i64", -2n]), stored()], [OK, OK, 8, [1n, -most, null, -4]], "the smallest number")
   // Keys and values.
   const bucket = ask(s, OP.bucket, w => w.short("b")).r.u32(), put = (k: string, v: string): number => ask(s, OP.put, w => w.u32(bucket).short(k).long(v)).status
   for (let i = 0; i < 25; i++) is(put("k" + String(i).padStart(2, "0"), "v" + i), OK, "put")
