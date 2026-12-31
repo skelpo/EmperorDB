@@ -2,7 +2,7 @@
 
 **[emperordb.dev](https://emperordb.dev)** · [Guide](docs/guide.md) · [Examples](examples) · [Benchmarks](BENCHMARKS.md)
 
-An embedded database: a library in your program and a folder on the disk, no server. It has tables with indexes, and buckets of keys and values. The engine is written in TypeScript and compiled to a small native library (about 135 KB) by [Perry](https://github.com/PerryTS/perry), so it can be used from every language that can call C.
+An embedded database: a library in your program and a folder on the disk. It needs no server, but [has one](docs/server.md) for when several programs share a database. It has tables with indexes, and buckets of keys and values. The engine is written in TypeScript and compiled to a small native library (about 135 KB) by [Perry](https://github.com/PerryTS/perry), so it can be used from every language that can call C.
 
 - **Safe.** When `commit` returns, the changes survive a crash and a power failure. [How that is tested](#tests).
 - **Fast.** Level with the same engine in Rust, and in most steps faster than SQLite and LMDB. [All measurements](BENCHMARKS.md), also those where others are ahead.
@@ -94,11 +94,11 @@ Queries walk an index: some first fields with given values, then the rows in its
 - Changes between `begin` and `end` (`transaction` in JavaScript) are one: after a crash all of them are there or none. One such group can have 512 KB of changes. A commit can cover any number of groups.
 - One process can have a database open for changes; a second gets `IN_USE`. Many can read one that nobody changes (`EMPEROR_ONLY_READ`).
 - One thread at a time may use a database. With several threads, put a lock around it.
-- `commit` blocks the thread for some milliseconds. A server that saves for many users at once can share commits: see `src/shared.ts`, for now only for TypeScript with Perry.
+- `commit` blocks the thread for some milliseconds. A server that saves for many users at once can share commits: the [EmperorDB server](docs/server.md) does.
 - Keys up to 1,024 bytes, values and texts up to 256 KB, 1,000 trees in one database: a bucket is one, and so is a table and each of its indexes.
 - Every page has a checksum. Damage is reported as `DAMAGED`, never given out as data or as "not found", and no new database is ever made over a damaged one. Files are not encrypted.
 - `emperor_backup` copies a database that is open, and checks every page. If several programs copy into one folder at once, one gets it and the others `IN_USE` or `EXISTS`. Do not copy the files of an open one yourself.
-- It does not have: SQL, joins, replication, access over a network, full-text search.
+- It does not have: SQL, joins, replication, full-text search.
 
 ## Tests
 

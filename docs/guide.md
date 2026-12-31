@@ -1,6 +1,6 @@
 # EmperorDB guide
 
-EmperorDB is a database that runs inside your program. There is no server to install or to start. You open a folder, and that folder is the database.
+EmperorDB is a database that runs inside your program. There is no server to install or to start. You open a folder, and that folder is the database. When several programs need the same data at the same time, use the [server](server.md).
 
 It stores data in two ways:
 
@@ -218,7 +218,7 @@ After 3, 4 or 6 the database takes no further calls. Close it and open it again:
 - Keys up to 1,024 bytes, texts and values up to 256 KB.
 - Up to 1,000 trees in one database. A bucket is one, and so is a table and each of its indexes.
 - Files are not encrypted.
-- No SQL, no joins, no replication, no access over a network, no full-text search.
+- No SQL, no joins, no replication, no full-text search.
 - Until version 1.0 the format of the files can change. Then you have to copy your data over.
 
 ## Build it yourself

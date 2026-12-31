@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- **A server.** `emperordb-server <folder>` lets several programs use one database: on the same machine without a password, and over the network with a key for each app, always encrypted. [How to use it](docs/server.md).
+- `emperordb/client` is its client for JavaScript, with the same calls as the embedded database, each with `await`.
+
 ## 0.1.1
 
 This version fixes ways to lose data in 0.1.0. Please update. The files are the same: a database of 0.1.0 opens as it is.
