@@ -469,7 +469,7 @@ function tick(s: Loop): void {
 }
 /** Tells whose answers have become safe. After an error nobody is told that something was saved. */
 function release(s: Loop, ok: boolean): void {
-  const durable = s.e!.durable
+  const durable = s.e!.durable, all = durable === s.e!.seq
   for (let i: u32 = 0; i < MOST && s.held > 0; i++) {
     const c = s.conns![i]
     if (c.phase !== IN || c.safe === c.end) continue
@@ -477,7 +477,7 @@ function release(s: Loop, ok: boolean): void {
       drop(s, i)
       continue
     }
-    if (c.need <= durable) c.safe = c.end
+    if (all || c.need <= durable) c.safe = c.end
     else if (c.covered > c.safe) c.safe = c.covered
     c.covered = 0
     if (c.safe === c.end) s.held--
@@ -512,45 +512,45 @@ function landed(s: Loop): void {
 export function run(s: Loop): i32 {
   const e = s.e!
   while (true) {
+    // Everyone in the queue has one turn. Then the others are looked at too, however much one of them sends.
     if (s.queueAt !== s.queueEnd) {
-      const i = s.queue![s.queueAt], c = s.conns![i]
-      s.queueAt = (s.queueAt + 1) % (2 * MOST)
-      c.again = false
-      turn(s, i)
-      if (c.phase === PROVING) return i >>> 0
-      continue
+      const end = s.queueEnd
+      while (s.queueAt !== end) {
+        const i = s.queue![s.queueAt], c = s.conns![i]
+        s.queueAt = (s.queueAt + 1) % (2 * MOST)
+        c.again = false
+        turn(s, i)
+        if (c.phase === PROVING) return i >>> 0
+      }
+      rest(s, 0n)
     }
     if (s.woken) {
       s.woken = false
       landed(s)
-      continue
     }
     if (s.ended || e.status !== OK) return -1
-    if (s.held > 0 && !s.flight && e.seq === e.durable) { // a checkpoint has made it safe
-      release(s, true)
-      continue
-    }
     if (s.backing) goOnWithBackup(s)
+    if (!s.flight && e.seq > e.durable) {
+      if (s.queueAt === s.queueEnd) {
+        // Those who have just been told often come back at once with their next change; the next sync waits a moment for them.
+        const left = s.held >= s.expected ? 0n : s.deadline - ticks(s.poll!)
+        if (left > 0n) {
+          rest(s, left)
+          continue
+        }
+        if (!s.looked) { // whoever has come in the meantime can still be part of it
+          s.looked = true
+          rest(s, 0n)
+          continue
+        }
+      }
+      s.looked = false
+      begin(s)
+    }
+    if (s.held > 0 && e.seq === e.durable) release(s, true) // a checkpoint has made it safe
     if (s.queueAt !== s.queueEnd) continue
-    const most: i64 = s.backing ? 1000n : SECOND / 4n
-    if (s.flight || e.seq === e.durable) {
-      rest(s, 0n) // building an index goes on only when nobody asks for anything
-      if (s.queueAt === s.queueEnd && !s.woken && !tidyService(s.service!, 50)) rest(s, most)
-      continue
-    }
-    // Those who have just been told often come back at once with their next change; the next sync waits a moment for them.
-    const left = s.held >= s.expected ? 0n : s.deadline - ticks(s.poll!)
-    if (left > 0n) {
-      rest(s, left)
-      continue
-    }
-    if (!s.looked) { // whoever has come in the meantime can still be part of it
-      s.looked = true
-      rest(s, 0n)
-      continue
-    }
-    s.looked = false
-    begin(s)
+    rest(s, 0n) // building an index goes on only when nobody asks for anything
+    if (s.queueAt === s.queueEnd && !s.woken && !s.ended && !tidyService(s.service!, 50)) rest(s, s.backing ? 1000n : SECOND / 4n)
   }
 }
 /** Saves everything, tells all who wait, and closes the connections. The database is still open after it. */

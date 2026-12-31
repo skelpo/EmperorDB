@@ -18,6 +18,7 @@ async function fails(work, want, what) {
 const sleep = ms => new Promise(done => setTimeout(done, ms))
 const port = await new Promise(done => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)) }) })
 let server = null, output = ""
+process.on("exit", () => server?.kill("SIGKILL")); process.on("SIGTERM", () => process.exit(1)); process.on("SIGALRM", () => process.exit(1))
 /** Starts the server and waits until it is ready; gives its exit code when it is not going to be. */
 function start(where, env = { EMPERORDB_PASSWORD: PASSWORD }, more = []) {
   output = ""
@@ -74,6 +75,10 @@ let posts = await db.table("posts", ABOUT)
   for (let n = 32730; n < 32775; n++) { await things.put("edge", big.subarray(0, n)); const got = await things.get("edge"); if (got.length !== n) same(got.length, n, "a value at the edge") }
   await things.put("big", big); const all = await Promise.all(Array.from({ length: 400 }, (_, i) => i % 2 ? things.get("big") : things.put("m" + i, "v" + i).then(() => null)))
   same(all.every((b, i) => i % 2 === 0 || (b.length === big.length && b.every(x => x === 9))), true, "large answers between changes")
+  // One who sends without a pause does not keep the others waiting, nor the end of the server.
+  const loud = await loggedIn(), pings = new Writer(); for (let k = 0; k < 3000; k++) pings.start(k, OP.ping).end(); const block = Buffer.from(pings.bytes()); let sending = true; loud.socket.on("data", () => {}); (function more() { if (sending) loud.socket.write(block, more) })()
+  let worst = 0; for (let i = 0; i < 60; i++) { const t = performance.now(); await things.put("s", "x"); await (await connect({ port, password: PASSWORD })).close(); worst = Math.max(worst, performance.now() - t) } sending = false; loud.socket.destroy()
+  same(worst < 1000, true, `changes and logins beside one who sends all the time: ${worst.toFixed(0)} ms at most`)
   // Whoever changes something all the time still gets answers all the time.
   const alone = []; for (let i = 0; i < 20; i++) { const t = performance.now(); await things.put("s", "x"); alone.push(performance.now() - t) }
   const middle = list => list.sort((a, b) => a - b)[list.length >> 1], one = middle(alone), wait = [], took = [], begun = performance.now(); let n = 0
