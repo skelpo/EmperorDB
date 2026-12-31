@@ -25,6 +25,10 @@ Then run your program like this:
 
 The package has the library for macOS on Apple chips and for Linux on x86-64.
 
+### Node.js plugins
+
+The [plugins and examples](https://github.com/skelpo/EmperorDB/tree/main/integrations) show how to open a native table from a TypeORM EntitySchema or Sequelize model, share a database across Express and Fastify requests, and use EmperorDB as a TypeORM query cache. The model adapters reuse field and index definitions. They use the table methods below for queries. The cache provider lets you keep SQL and your current TypeORM queries.
+
 ### All other languages
 
 Download the C library for your system from the [release page](https://github.com/skelpo/EmperorDB/releases) and unpack it:

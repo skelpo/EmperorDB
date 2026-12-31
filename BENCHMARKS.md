@@ -1,6 +1,6 @@
 # Benchmarks
 
-Measured on 30 December 2026. All but the part about Linux is from a quiet Apple M1 (Mac mini, 8 GB, macOS 26.5). Each number is the median of several rounds in which the programs take turns. Every commit is on the disk before it counts, for every database: with `F_FULLFSYNC` on macOS, which costs about 4 ms and is what makes a single save slow. Without it, commits look a hundred times faster and can be lost.
+Measured on 30 December 2026, except for the Node.js plugins. All but the parts about Linux and the plugins are from a quiet Apple M1 (Mac mini, 8 GB, macOS 26.5). Each number is the median of several rounds in which the programs take turns. Every commit is on the disk before it counts, for every database: with `F_FULLFSYNC` on macOS, which costs about 4 ms and is what makes a single save slow. Without it, commits look a hundred times faster and can be lost.
 
 Your data, your disk and your program will give other numbers. All of this can be run again; the commands are below each table.
 
@@ -32,6 +32,57 @@ Memory of the app's process at most, with 256 MB for the database: 378 MB with `
 Files after filling: EmperorDB 423 MB, MySQL 755, SQLite 338, Postgres 268.
 
     PERRY=perry DATA=<folder> DB=<folder with bin-mysql and bin-postgres> app/bench.sh 3000 2 10 3 lean emperor rust sqlite mysql postgres
+
+## Node.js plugins
+
+How much time does a Node.js app save when it reuses its model definitions and switches from ORM queries on SQLite to native EmperorDB tables? On 31 December 2026 we measured the [plugins](https://github.com/skelpo/EmperorDB/tree/main/integrations) on an Apple M1 Max with macOS 27.2.1 and Node.js 26.5.1.
+
+**Milliseconds for 1,000 reads**, median of nine rounds. Savings are relative to the ORM on SQLite. The HTTP rows include the round trip, routing, lookup by slug, JSON and reading the response body.
+
+| Workload | ORM + SQLite | Prepared SQLite | EmperorDB | ms saved | Time saved |
+|---|---|---|---|---|---|
+| TypeORM by slug | 87.19 | 7.43 | 6.11 | 81.07 | 93.0% |
+| TypeORM list 10 | 101.72 | 21.16 | 27.41 | 74.31 | 73.1% |
+| Express HTTP + TypeORM | 203.39 | 121.26 | 113.52 | 89.87 | 44.2% |
+| Sequelize by slug | 152.73 | 7.07 | 4.77 | 147.96 | 96.9% |
+| Sequelize list 10 | 177.76 | 20.86 | 27.23 | 150.53 | 84.7% |
+| Fastify HTTP + Sequelize | 289.32 | 109.34 | 97.43 | 191.89 | 66.3% |
+
+Most of the difference comes from changing the access path. TypeORM 0.3.31 and Sequelize 6.37.8 use the asynchronous sqlite3 6.0.1 driver (SQLite 3.52.0). The native adapters use the same models to open EmperorDB 0.1.0 tables and read them directly. The middle column uses synchronous prepared statements in node:sqlite (SQLite 3.53.3). **Prepared SQLite was faster for both ten-row lists.** The two native adapters use the same table operations, so small differences between those runs are noise.
+
+The files contain the same 10,000 posts with a unique slug and an index on author and slug. The list returns the first ten posts of an author in slug order. The program checks every answer against the seed data outside the timer. It warms each path with 200 reads and rotates the order each round. Express 5.3.0 and Fastify 5.12.10 each serve one loopback request at a time with the client in the same process. This measures warm reads. It excludes setup, writes, commits and concurrent traffic.
+
+### Keeping the TypeORM queries
+
+The same TypeORM repository query lists ten posts, cycling through 20 authors. The caches are filled before timing and every cached read is a hit. For 1,000 reads, the uncached query took **96.90 ms**, TypeORM's built-in SQLite cache took **83.49 ms** and the EmperorDB cache took **27.42 ms**. That saved **69.48 ms (71.7%)** versus uncached reads. A lower hit rate and frequent invalidations will change that result.
+
+    cd integrations
+    npm ci
+    npm run bench -- 9 1000
+
+## App server and database server
+
+The [server benchmark](https://github.com/skelpo/EmperorDB/tree/main/integrations/servers) puts the app and each database in separate processes. It keeps an embedded EmperorDB run alongside them to show the cost of the extra hop. The HTTP client also runs in its own process.
+
+The Node.js app sends one query per request over a pool of up to ten TCP connections. MySQL and PostgreSQL use prepared queries, TypeORM or Sequelize. The EmperorDB benchmark server accepts an index, a value and a row limit over TCP and returns rows as JSON. It supports the two reads used here. It has no writes, authentication or general query protocol. It is older than the [EmperorDB server](docs/server.md) and is not that server, whose own measurements against MySQL and PostgreSQL are on its page.
+
+**Loopback sample on a busy machine.** Here are the median milliseconds for 1,000 HTTP reads with ten concurrent clients. This run used an Apple M1 Max on 31 December 2026, MySQL 9.6.0, PostgreSQL 16.13 and EmperorDB 0.1.0.
+
+| HTTP workload | MySQL | PostgreSQL | EmperorDB TCP | Embedded |
+|---|---|---|---|---|
+| Express / Prepared | 235.98 | 161.97 | 174.77 | 120.55 |
+| Express / TypeORM | 391.48 | 402.91 | 259.18 | 232.01 |
+| Fastify / Sequelize | 257.50 | 313.35 | 152.50 | 180.64 |
+
+The app and databases shared a machine running other jobs. Load varied enough for the same EmperorDB TCP lookup to take nearly three times as long in one run as another. Treat these numbers as a check of the setup. [All 27 measurements](https://github.com/skelpo/EmperorDB/blob/main/integrations/servers/results.md) include throughput and p99 latency. The percentages there compare the three server paths.
+
+Run from the repository with MySQL and PostgreSQL installed. The arguments select four rounds, 1,000 operations per round and 1, 10 and 100 concurrent clients.
+
+    cd integrations
+    npm ci
+    npm run bench:servers -- 4 1000 1,10,100
+
+For separate machines, run `npm run bench:db` on the database host. It prints the SSH forwarding command and the `bench:app` command for the app host. Include the tunnel and network latency when interpreting those timings.
 
 ## The library against SQLite and LMDB
 

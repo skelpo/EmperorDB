@@ -41,6 +41,14 @@ db.close()
 
 Node.js needs version 26.1 or later and `--experimental-ffi`; Deno needs `--allow-ffi --allow-env`.
 
+## ORM and web framework plugins
+
+[Node.js plugins and examples](https://github.com/skelpo/EmperorDB/tree/main/integrations) are available from source. Open native tables from TypeORM EntitySchema or Sequelize models, share them across Express or Fastify requests, or keep SQL and use EmperorDB as TypeORM's query cache.
+
+In a local test of 1,000 HTTP reads, switching the data access code from TypeORM on SQLite to native EmperorDB tables saved **90 ms in Express**. Switching from Sequelize on SQLite saved **192 ms in Fastify**. [Measurements, including prepared SQLite](BENCHMARKS.md#nodejs-plugins).
+
+[Compare a separate app and database server](BENCHMARKS.md#app-server-and-database-server) with MySQL, PostgreSQL and a small read-only benchmark server for EmperorDB over TCP. The runner also measures embedded EmperorDB. For real use there is the [EmperorDB server](docs/server.md).
+
 ## Languages
 
 Each folder has a complete program: a bucket, a table, a transaction, a unique index, queries, updates. All print the same, and `examples/run.sh` checks that.
