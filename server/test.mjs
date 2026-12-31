@@ -7,7 +7,7 @@ import { OP, Writer } from "../js/wire.mjs"
 
 const [program, folder] = process.argv.slice(2), PASSWORD = "p\u00e4ss word"
 let checks = 0, failed = 0, last = "start"
-setTimeout(() => { console.log(`server: no end after "${last}", ${checks} checks`); server?.kill("SIGKILL"); process.exit(1) }, 80_000).unref()
+setTimeout(() => { console.log(`server: no end after "${last}", ${checks} checks`); server?.kill("SIGKILL"); process.exit(1) }, process.env.QUICK ? 30_000 : 80_000).unref()
 const show = v => JSON.stringify(v, (_, x) => typeof x === "bigint" ? x + "n" : x instanceof Uint8Array ? [...x] : x) ?? "undefined"
 function same(got, want, what) { checks++; last = what; const a = show(got), b = show(want); if (a !== b) { failed++; console.log(`FAILED ${what}: ${a.slice(0, 300)}, not ${b.slice(0, 300)}`) } }
 async function fails(work, want, what) {
@@ -22,7 +22,7 @@ let server = null, output = ""
 function start(where, env = { EMPERORDB_PASSWORD: PASSWORD }, more = []) {
   output = ""
   const { EMPERORDB_PASSWORD, ...rest } = process.env
-  const p = spawn(program, [where, "--port", String(port), "--memory", "32", ...more], { env: { ...rest, ...env } })
+  const p = spawn(program, [where, "--port", String(port), "--memory", "256", ...more], { env: { ...rest, ...env } })
   return new Promise(done => {
     const hear = b => { output += b; if (output.includes("ready on")) { server = p; done("ready") } }
     p.stdout.on("data", hear); p.stderr.on("data", hear); p.on("exit", code => done(code))
@@ -69,6 +69,15 @@ let posts = await db.table("posts", ABOUT)
   // Answers of many megabytes, more than anybody wants at a time: 300 values of 256 KB.
   await things.put("big", big); same((await Promise.all(Array.from({ length: 300 }, () => things.get("big")))).every(b => b.length === big.length && b[5] === 7), true, "75 MB of answers")
 }
+{ // sizes at the edge of the buffers, and answers to changes between large ones
+  const things = await db.bucket("things"), big = new Uint8Array(200000).fill(9)
+  for (let n = 32730; n < 32775; n++) { await things.put("edge", big.subarray(0, n)); const got = await things.get("edge"); if (got.length !== n) same(got.length, n, "a value at the edge") }
+  await things.put("big", big); const all = await Promise.all(Array.from({ length: 400 }, (_, i) => i % 2 ? things.get("big") : things.put("m" + i, "v" + i).then(() => null)))
+  same(all.every((b, i) => i % 2 === 0 || (b.length === big.length && b.every(x => x === 9))), true, "large answers between changes")
+  // Whoever changes something all the time still gets answers all the time.
+  let on = true, first = 0, n = 0; const begun = performance.now(), wait = []; while (on) { wait.push(things.put("s", String(n++)).then(() => { first ||= performance.now() - begun })); if (n % 2 === 0) await new Promise(done => setImmediate(done)); on = performance.now() - begun < 700 }
+  await Promise.all(wait); same(first < 350, true, `an answer during ${n} changes without a pause, not after ${first} ms`)
+}
 { // transactions
   const things = await db.bucket("things")
   same(await db.transaction(t => { t.expect(posts, 1, { slug: "a", big: 7n }); t.expectNone(posts, 5000); t.update(posts, 1, { views: 50 }); t.insert(posts, { slug: "t1" }); t.insert(posts, { slug: "t2" }); t.put(things, "t", "1") }), [3002n, 3003n], "the ids")
@@ -88,7 +97,7 @@ let posts = await db.table("posts", ABOUT)
   const t = performance.now(), wrong = await raw(Buffer.alloc(64)); same([wrong.length, wrong[60], performance.now() - t > 900], [61, 2, true], "a wrong proof is told so after a second")
   const early = new Writer().start(1, OP.ping).end().bytes(); same((await raw(Buffer.concat([Buffer.alloc(64), early]))).length, 61, "no request is answered before the login")
   same((await raw(Buffer.from("GET / HTTP/1.1\r\n\r\n"), 1500)).length, 60, "something else is no login")
-  same((await raw(null, 12500)).length, 60, "a login that never comes")
+  const from = performance.now(); same([(await raw(null, 14000)).length, performance.now() - from < 13000], [60, true], "a login that never comes is ended")
 }
 { // garbage behind a login, and clients that vanish
   for (const junk of [Buffer.from([1, 0, 0, 0, 9]), Buffer.from([255, 255, 255, 255, 1, 2, 3]), Buffer.alloc(40000)]) {
