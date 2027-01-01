@@ -137,7 +137,7 @@ posts.delete(id)                 // true when the row was there
 posts.rows                       // how many rows there are
 ```
 
-A new row gets the highest id there is, plus 1. You can also give the id yourself.
+A new row gets the highest id there is, plus 1. You can also give the id yourself. If you delete the newest row, the next one gets its id again. So do not delete it if something outside the table still remembers that id.
 
 ### Find rows
 

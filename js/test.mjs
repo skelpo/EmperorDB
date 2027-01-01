@@ -50,6 +50,7 @@ const full = { id: -9223372036854775808n, name: "", ok: false, small: -214748364
 same([t.insert(full), t.get(full.id)], [full.id, full], "the limits of every kind")
 fails(() => t.insert({ name: "a" }), 7, "a value of a unique index twice")
 fails(() => t.insert({ ok: true }), 2, "a field without a value")
+{ const n = db.table("numbers", "id i64, v i32"), a = n.insert({ v: 1 }), b = n.insert({ v: 2 }), c = n.insert({ v: 3 }); n.delete(b); const d = n.insert({ v: 4 }); n.delete(d); same([a, b, c, d, n.insert({ v: 5 })], [1n, 2n, 3n, 4n, 4n], "only the number of the newest row is used again") }
 fails(() => t.insert({ name: "x", nmae: 1 }), /no field nmae/, "a field that is not there")
 for (const [field, value] of [["ok", 1], ["small", 1.5], ["small", 2 ** 31], ["small", "1"], ["large", 2 ** 63], ["large", 2n ** 63n], ["large", 0.5], ["name", 5], ["raw", [1]], ["small", NaN]]) fails(() => t.insert({ name: "x", [field]: value }), new RegExp(field + " is "), `${field} = ${value}`)
 fails(() => t.insert({ name: null }), 2, "null where it may not be")
