@@ -1,0 +1,14 @@
+namespace emperor
+
+pub fn main() fails { Error } {
+    provide { Local } {
+        let settings = Bucket.new("data", "settings")
+        let title = std.bytes.of_str("Night skies")
+        try {
+            settings.put("cover", title)?
+        } catch {
+            e => { settings.close(); fail e }
+        }
+        settings.close()
+    }
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "emperor"
+    ffi: Ffi {
+        symbols: ["edb_open", "edb_call", "edb_close"]
+        common: Link { libs: ["edb_http", "emperordb"], lib_dirs: ["vendor/lib"] }
+    }
+}

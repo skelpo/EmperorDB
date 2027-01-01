@@ -26,6 +26,7 @@ const WORDS = {
   python: "and as assert break class continue def del elif else except False finally for from if import in is lambda None not or pass raise return True try while with yield",
   c: "bool break case char const continue default do double else enum extern false float for goto if int long return short signed sizeof static struct switch true typedef union unsigned void while NULL",
   rust: "as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct trait true type unsafe use where while",
+  blood: "namespace pub fn fails provide let try catch fail",
   go: "break case chan const continue default defer else fallthrough for func go goto if import interface map nil package range return select struct switch true false type var",
   java: "abstract boolean break byte case catch char class continue default do double else enum extends false final finally float for if implements import instanceof int interface long new null package private protected public return short static super switch this throw throws true try var void while",
   kotlin: "as break class continue do else false for fun if import in interface is null object package private return super this throw true try val var when while",
@@ -115,9 +116,29 @@ header .name{display:flex;align-items:center;gap:10px;margin-right:auto;color:#f
 .hero p{font-size:clamp(18px,1.8vw,20px);line-height:1.55;color:#c9c2b3;margin:0 0 30px;max-width:30em}.hero .meta{font-size:14px;color:var(--soft);margin:26px 0 0}
 .go{display:flex;flex-wrap:wrap;gap:12px}.go a{display:inline-flex;align-items:center;min-height:46px;padding:0 20px;border-radius:10px;font-weight:650;font-size:16px;text-decoration:none;background:var(--gold);color:#17150f}.go a:hover{background:#ffc94d}
 .go a+a{background:none;color:var(--ink);box-shadow:inset 0 0 0 1px #57503f}.go a+a:hover{background:#ffffff14}
-.window{border:1px solid var(--line);border-radius:14px;background:var(--code);box-shadow:0 30px 60px -20px #000c;overflow:hidden}
-.window b{display:block;padding:11px 18px;border-bottom:1px solid var(--line);font:500 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--soft)}
-.window pre+b{border-top:1px solid var(--line)}.window pre{border:0;border-radius:0;background:none;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.hero .text,.window{align-self:start}
+.window{container-type:inline-size;border:1px solid var(--line);border-radius:14px;background:var(--code);box-shadow:0 30px 60px -20px #000c;overflow:hidden}
+.window b{display:flex;align-items:center;justify-content:space-between;padding:11px 18px;border-bottom:1px solid var(--line);font:500 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--soft)}
+.languages{display:flex;flex-wrap:wrap;gap:0 2px;padding:0 8px;border-bottom:1px solid var(--line);background:#12110e}
+.languages a{flex:auto;text-align:center;padding:12px 6px;font-size:13px;font-weight:600;line-height:20px;text-decoration:none;color:var(--soft);border-bottom:2px solid transparent}
+.languages a:hover{color:var(--ink)}.languages a:focus-visible{outline-offset:-3px}
+.languages a[aria-selected=true],.window:not(:has(.sample:target)) .languages:not([role]) a:first-child{color:var(--gold);border-color:var(--gold);background:#ffb81c0d}
+.languages:not([role])+.samples .sample:not(:first-child):not(:target),.languages:not([role])+.samples:has(:target) .sample:first-child:not(:target){display:none}
+.samples+b{border-top:1px solid var(--line)}
+.window .code{margin:0}.window .code button{top:-37px;right:10px;opacity:1;min-height:29px;font-size:12px}
+.sample b a{margin-right:78px;font:500 13px/21px system-ui}
+.window .sample pre{tab-size:2;line-height:1.55;font-size:13px}
+.window pre{border:0;border-radius:0;background:none;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.window .sample code{font:inherit}
+@container(max-width:440px){
+.languages{display:grid;grid-template-columns:repeat(12,1fr);padding:0 3px}
+.languages a{grid-column:span 4;padding-inline:0}.languages a:nth-child(n+4){grid-column:span 3}
+.window b{padding-inline:10px;font-size:12px}
+.window .sample pre{font-size:12px;padding:14px 10px}
+}
+@container(max-width:310px){
+.window b{font-size:11px}.window .code button{padding-inline:7px}.sample b a{margin-right:68px}
+}
 h1,h2,h3{line-height:1.2;letter-spacing:-.02em;text-wrap:balance}h2{font-size:clamp(26px,3vw,34px);font-weight:700;margin:0 0 14px}h3{font-size:19px;letter-spacing:-.01em;margin:32px 0 8px}
 p,ul{max-width:44em}ul{padding-left:22px}li{margin-block:5px}a{color:var(--link);text-underline-offset:3px;text-decoration-thickness:1px}.lead{font-size:18px;color:var(--soft)}
 .small{color:var(--soft);font-size:15px}
@@ -181,6 +202,7 @@ header .in{padding-block:6px;column-gap:clamp(5px,calc(20vw - 60px),22px)}header
 .explore .two{grid-template-columns:1fr}.explore label{padding:8px;font-size:14px}
 }
 `
+const TABS = read("site/tabs.js")
 const COPY = `for(const b of document.querySelectorAll('.code button'))b.onclick=async()=>{try{await navigator.clipboard.writeText(b.nextSibling.textContent);b.textContent='Copied'}catch{b.textContent='Select it'}setTimeout(()=>b.textContent='Copy',1500)}`
 // The address of the style sheet changes with its content, so no browser shows a new page with an old style.
 const stamp = s => createHash("sha256").update(s).digest("hex").slice(0, 8), STYLE = `/style.css?${stamp(CSS)}`
@@ -196,7 +218,7 @@ function page(path, title, about, body, md) {
 <body><header><div class=in><a class=name href="/">${MARK}EmperorDB</a>${NAV.map(([u, n]) => `<a href="${u}"${path.startsWith(u) ? " aria-current=page" : ""}>${n}</a>`).join("")}</div></header>
 <main>${body}</main>
 <footer><div class=in><span>EmperorDB ${VERSION}, MIT licence, by <a href="https://skelpo.com">Skelpo GmbH</a></span><a href="${path}index.md">This page as text</a><a href="/llms.txt">For language models</a>@@LEGAL@@</div></footer>
-<script src="/copy.js?${stamp(COPY)}"></script></body></html>
+${path === "/" ? `<script src="/tabs.js?${stamp(TABS)}"></script>` : ""}<script src="/copy.js?${stamp(COPY)}"></script></body></html>
 `.replace("@@LEGAL@@", process.env.LEGAL ? `<a href="${process.env.LEGAL}">Imprint</a>` : ""))
 }
 // A page of text. With a list of links, the list stands at the side on a wide screen and above the text on a narrow one.
@@ -326,14 +348,20 @@ const SUBHEAD = "EmperorDB brings indexed tables, related records and key/value 
 const firstLook = read("README.md").split("\n## A first look\n")[1]?.split("\n## ")[0]
 const [SAMPLE, CLIENT] = [...(firstLook ?? "").matchAll(/```js\n([\s\S]*?)\n```/g)].map(m => m[1])
 if (!SAMPLE?.includes("db.commit()") || !CLIENT?.includes("await connect(")) throw new Error("Missing README examples for the embedded library or server")
-const TOP = `import { open } from "emperordb"
-
-const db = open("data")
-const settings = db.bucket("settings")
-
-settings.put("cover", "Night skies")
-db.commit()
-db.close()`
+const languages = [
+  ["ts", "TypeScript", "mts"], ["js", "JavaScript", "mjs"], ["rust", "Rust", "rs"],
+  ["go", "Go", "go"], ["blood", "Blood", "blood"], ["c", "C", "c"], ["cpp", "C++", "cpp"]
+].map(([id, name, ext]) => ({
+  id, name, source: read(`site/samples/cover.${ext}`).trimEnd(),
+  setup: `${REPO}/tree/main/site/samples#${id === "cpp" ? "c-with-raii" : name.toLowerCase()}`
+}))
+const TOP = `<div class=window>
+<div class=languages aria-label="Sample language">${languages.map(({id, name}) =>
+  `<a id="tab-${id}" href="#sample-${id}">${name}</a>`).join("")}</div>
+<div class=samples>${languages.map(({id, name, source, setup}) =>
+  `<div id="sample-${id}" class=sample><b>1 · Save in your app <a href="${setup}" aria-label="${name} setup">Setup</a></b>${code(source, id)}</div>`
+).join("")}</div>
+<b>2 · Serve the same folder</b>${pre("emperordb-server data", "sh")}</div>`
 const GROW = "From one process to many"
 const MODEL = "Two tables and a bucket, one transaction"
 const STORY = "A publishing app saves an author, two articles and a front page selection together. If the transaction rolls back, none of them change. Explore three ways the app reads that data."
@@ -402,6 +430,10 @@ ${HEADLINE} ${PROMISE}
 ${SUBHEAD}
 
 [Start in three steps](#start-in-three-steps) · [Compare nine frameworks](/benchmarks/frameworks/)
+
+## Save in your app
+
+${languages.map(({ id, name, source, setup }) => `### ${name}\n\n[Setup](${setup})\n\n\`\`\`${id}\n${source}\n\`\`\``).join("\n\n")}
 
 ## ${GROW}
 
@@ -499,7 +531,7 @@ ${YOU}
 
 const band = (body, id = "") => `<div class=band${id ? ` id="${id}"` : ""}><div class=in>${body}</div></div>`
 const lead = s => `<p class=lead>${s}</p>`
-page("/", "EmperorDB · Embedded database and standalone server", WHAT, `<div class="band hero"><div class=in><div class=text><h1>${HEADLINE} <span>${PROMISE}</span></h1><p>${SUBHEAD}</p><div class=go><a href="#start">Start in three steps</a><a href="#frameworks">Compare nine frameworks</a></div><p class=meta>${FACTS}</p></div><div class=window><b>1 · Save in your app</b>${pre(TOP, "js")}<b>2 · Serve the same folder</b>${pre("emperordb-server data", "sh")}</div></div></div>
+page("/", "EmperorDB · Embedded database and standalone server", WHAT, `<div class="band hero"><div class=in><div class=text><h1>${HEADLINE} <span>${PROMISE}</span></h1><p>${SUBHEAD}</p><div class=go><a href="#start">Start in three steps</a><a href="#frameworks">Compare nine frameworks</a></div><p class=meta>${FACTS}</p></div>${TOP}</div></div>
 ${band(`<h2>${GROW}</h2><div class="two compare"><div><h3>${LOCAL}</h3><p>${inline(LOCAL_NOTE)}</p>${code(OPEN_LOCAL, "js")}</div>
 <div><h3>${SERVER}</h3><p>${inline(SERVER_NOTE)}</p>${code(OPEN_SERVER, "js")}</div></div><p>${inline(LIMIT)}</p>`, "deployment")}
 ${band(`<h2>${MODEL}</h2>${lead(STORY)}${EXPLORE}<p>${inline(SCHEMA)}</p><p>${inline(TRY)}</p>`, "queries")}
@@ -523,7 +555,7 @@ ${band(`<h2>Limits to plan for</h2><ul class=no>${LIMITS.map(x => { const end = 
 ${band(`<h2>Start in three steps</h2><ol class=steps><li><b>Install it</b>${RUNTIME}${code(INSTALL, "")}</li><li><b>Save this as main.mjs</b>${code(SAMPLE, "js")}</li><li><b>Run it with Node.js</b>${code(RUN, "")}</li></ol><h3>Read it through the server</h3><p>${inline(NEXT)}</p>${code(CLIENT, "js")}<p>${inline(OTHER)} <a href="#languages">Choose a language</a>.</p>`, "start")}
 ${band(`<h2>Who makes it?</h2>${lead(inline(YOU))}`)}`, home)
 
-file("style.css", CSS); file("copy.js", COPY); file("icon.svg", ICON)
+file("tabs.js", TABS); file("style.css", CSS); file("copy.js", COPY); file("icon.svg", ICON)
 const order = ["/", "/docs/", "/server/", "/benchmarks/", "/benchmarks/frameworks/", "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
 file("llms.txt", `# EmperorDB\n\n> ${WHAT} For JavaScript, Python, C, Rust, Go, Java and more, on macOS and Linux. Version ${VERSION}, MIT licence.\n\nEverything on one page: ${SITE}/llms-full.txt\n\n## Pages\n\n${order.map(p => `- [${p.title}](${SITE}${p.path}index.md): ${p.about}`).join("\n")}\n\n## Source\n\n- [Repository](${REPO})\n`)
 file("llms-full.txt", order.map(p => `<!-- ${SITE}${p.path} -->\n\n${p.md.trimEnd()}\n`).join("\n\n"))
