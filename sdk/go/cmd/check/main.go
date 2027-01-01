@@ -1,0 +1,53 @@
+package main
+
+import (
+	"errors"
+	db "github.com/skelpo/EmperorDB/sdk/go"
+)
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+func assert(b bool) {
+	if !b {
+		panic("check failed")
+	}
+}
+func main() {
+	d, e := db.Open("data")
+	must(e)
+	defer d.Close()
+	b, e := d.Bucket("settings")
+	must(e)
+	v, e := b.Get("seed")
+	must(e)
+	assert(string(v) == "\xff\x00")
+	must(b.Put("cover", "Night skies"))
+	must(b.PutBytes("blob", []byte{0, 255}))
+	t, e := d.Table("posts", "id i64, slug text, views i32 = 0; unique slug")
+	must(e)
+	id, e := t.Insert(db.Fields{"slug": "night", "views": 7})
+	must(e)
+	must(d.Transaction(func() error { return t.Update(id, db.Fields{"views": 9}) }))
+	e = d.Transaction(func() error {
+		if err := b.Put("cover", "broken"); err != nil {
+			return err
+		}
+		_, err := t.Insert(db.Fields{"slug": "night"})
+		return err
+	})
+	assert(errors.Is(e, db.Exists))
+	rows, e := t.Find("slug", "night")
+	must(e)
+	assert(len(rows) == 1 && rows[0]["views"] == int32(9))
+	sum, e := t.Sum("views")
+	must(e)
+	assert(sum == 9)
+	must(d.Commit())
+	must(d.Backup("backup"))
+	must(d.Close())
+	_, e = b.Get("cover")
+	assert(errors.Is(e, db.ErrClosed))
+}

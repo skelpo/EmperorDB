@@ -1,0 +1,212 @@
+namespace emperor
+
+@derive(Copy)
+pub enum Error { Status(i32), Read }
+
+extern service Native {
+    fn db(dir: [u8], mode: u8) -> u64 = "edb_db"
+    fn status(handle: u64) -> i32 = "edb_status"
+    fn close(handle: u64) -> i32 = "edb_close"
+    fn commit(handle: u64) -> i32 = "edb_commit"
+    fn checkpoint(handle: u64) -> i32 = "edb_checkpoint"
+    fn begin(handle: u64) -> i32 = "edb_begin"
+    fn finish(handle: u64) -> i32 = "edb_end"
+    fn undo(handle: u64) -> i32 = "edb_undo"
+    fn backup(handle: u64, path: [u8]) -> i32 = "edb_backup"
+    fn put(handle: u64, name: [u8], key: [u8], value: [u8]) -> i32 = "edb_put"
+    fn get(handle: u64, name: [u8], key: [u8], mut out: [u8]) -> i32 = "edb_get"
+    fn delete(handle: u64, name: [u8], key: [u8]) -> i32 = "edb_delete"
+    fn table(handle: u64, name: [u8], schema: [u8]) -> i32 = "edb_table"
+    fn reset(handle: u64) -> i32 = "edb_reset"
+    fn set_text(handle: u64, key: [u8], value: [u8]) -> i32 = "edb_set_text"
+    fn set_int(handle: u64, key: [u8], value: i64, kind: u8) -> i32 = "edb_set_int"
+    fn text(handle: u64, key: [u8], mut out: [u8]) -> i32 = "edb_text"
+    fn number(handle: u64, key: [u8], kind: u8) -> i64 = "edb_number"
+    fn insert(handle: u64) -> i32 = "edb_insert"
+    fn id(handle: u64) -> i64 = "edb_id"
+    fn update(handle: u64, id: i64) -> i32 = "edb_update"
+    fn read(handle: u64, id: i64) -> i32 = "edb_read"
+    fn remove(handle: u64, id: i64) -> i32 = "edb_remove"
+    fn query(handle: u64, index: [u8]) -> i32 = "edb_query"
+    fn eq(handle: u64, value: [u8]) -> i32 = "edb_eq"
+    fn next(handle: u64) -> i32 = "edb_next"
+    fn sum(handle: u64, key: [u8]) -> i64 = "edb_sum"
+}
+
+pub linear struct Database { handle: u64 }
+
+priv fn check(code: i32) fails { Error } {
+    if code != 0 { fail Error.Status(code) }
+}
+
+priv fn found(code: i32) -> bool fails { Error } {
+    if code == 1 { return false }
+    check(code)?
+    true
+}
+
+pub fn Database.open(path: str) -> Database needs { Native } fails { Error } {
+    let h = Native.db(std.bytes.of_str(path), 1)
+    let code = Native.status(h)
+    if code != 0 {
+        let _ = Native.close(h)
+        fail Error.Status(code)
+    }
+    Database { handle: h }
+}
+
+pub fn Database.close(move db: Database) needs { Native } {
+    let Database { handle } = move db
+    let _ = Native.close(handle)
+}
+
+pub fn Database.commit(mut db: Database) needs { Native } fails { Error } {
+    check(Native.commit(db.handle))?
+}
+
+pub fn Database.checkpoint(mut db: Database) needs { Native } fails { Error } {
+    check(Native.checkpoint(db.handle))?
+}
+
+pub fn Database.begin(mut db: Database) needs { Native } fails { Error } {
+    check(Native.begin(db.handle))?
+}
+
+pub fn Database.finish(mut db: Database) needs { Native } fails { Error } {
+    check(Native.finish(db.handle))?
+}
+
+pub fn Database.undo(mut db: Database) needs { Native } fails { Error } {
+    check(Native.undo(db.handle))?
+}
+
+pub fn Database.backup(mut db: Database, path: str) needs { Native } fails { Error } {
+    check(Native.backup(db.handle, std.bytes.of_str(path)))?
+}
+
+pub fn Database.put(mut db: Database, name: str, key: str, value: [u8]) needs { Native } fails { Error } {
+    check(Native.put(db.handle, std.bytes.of_str(name), std.bytes.of_str(key), value))?
+}
+
+pub fn Database.delete(mut db: Database, name: str, key: str) -> bool needs { Native } fails { Error } {
+    found(Native.delete(db.handle, std.bytes.of_str(name), std.bytes.of_str(key)))?
+}
+
+pub fn Database.table(mut db: Database, name: str, schema: str) needs { Native } fails { Error } {
+    check(Native.table(db.handle, std.bytes.of_str(name), std.bytes.of_str(schema)))?
+}
+
+pub fn Database.reset(mut db: Database) needs { Native } fails { Error } {
+    check(Native.reset(db.handle))?
+}
+
+pub fn Database.set_text(mut db: Database, key: str, value: [u8]) needs { Native } fails { Error } {
+    check(Native.set_text(db.handle, std.bytes.of_str(key), value))?
+}
+
+pub fn Database.update(mut db: Database, id: i64) needs { Native } fails { Error } {
+    check(Native.update(db.handle, id))?
+}
+
+pub fn Database.read(mut db: Database, id: i64) -> bool needs { Native } fails { Error } {
+    found(Native.read(db.handle, id))?
+}
+
+pub fn Database.remove(mut db: Database, id: i64) -> bool needs { Native } fails { Error } {
+    found(Native.remove(db.handle, id))?
+}
+
+pub fn Database.query(mut db: Database, index: str) needs { Native } fails { Error } {
+    check(Native.query(db.handle, std.bytes.of_str(index)))?
+}
+
+pub fn Database.eq(mut db: Database, value: [u8]) needs { Native } fails { Error } {
+    check(Native.eq(db.handle, value))?
+}
+
+pub fn Database.next(mut db: Database) -> bool needs { Native } fails { Error } {
+    found(Native.next(db.handle))?
+}
+
+pub fn Database.get(mut db: Database, name: str, key: str) -> Option<Vec<u8>> needs { Native } fails { Error } {
+    let size: u64 = 256
+    let buf = std.bytes.Bytes.zeroed(size)
+    loop {
+        let n = Native.get(db.handle, std.bytes.of_str(name), std.bytes.of_str(key), mut buf.slice_mut(0, size))
+        if n == -1 { return .None }
+        if n < 0 { fail Error.Read }
+        if n.to_u64() <= size {
+            buf.truncate(n.to_u64())
+            return .Some(std.bytes.Bytes.into_vec(move buf))
+        }
+        size = n.to_u64()
+        buf.resize(size, 0)
+    }
+}
+
+pub fn Database.text(mut db: Database, key: str) -> Option<Vec<u8>> needs { Native } fails { Error } {
+    let size: u64 = 256
+    let buf = std.bytes.Bytes.zeroed(size)
+    loop {
+        let n = Native.text(db.handle, std.bytes.of_str(key), mut buf.slice_mut(0, size))
+        if n == -1 { return .None }
+        if n < 0 { fail Error.Read }
+        if n.to_u64() <= size {
+            buf.truncate(n.to_u64())
+            return .Some(std.bytes.Bytes.into_vec(move buf))
+        }
+        size = n.to_u64()
+        buf.resize(size, 0)
+    }
+}
+
+pub fn Database.set_null(mut db: Database, key: str) needs { Native } fails { Error } {
+    check(Native.set_int(db.handle, std.bytes.of_str(key), 0, 0))?
+}
+
+pub fn Database.is_null(mut db: Database, key: str) -> bool needs { Native } fails { Error } {
+    let value = Native.number(db.handle, std.bytes.of_str(key), 0)
+    check(Native.status(db.handle))?
+    value != 0
+}
+
+pub fn Database.set_bool(mut db: Database, key: str, value: bool) needs { Native } fails { Error } {
+    check(Native.set_int(db.handle, std.bytes.of_str(key), if value { 1 } else { 0 }, 1))?
+}
+
+pub fn Database.get_bool(mut db: Database, key: str) -> bool needs { Native } fails { Error } {
+    let value = Native.number(db.handle, std.bytes.of_str(key), 1)
+    check(Native.status(db.handle))?
+    value != 0
+}
+
+pub fn Database.set_i32(mut db: Database, key: str, value: i32) needs { Native } fails { Error } {
+    check(Native.set_int(db.handle, std.bytes.of_str(key), value.to_i64(), 2))?
+}
+
+pub fn Database.get_i32(mut db: Database, key: str) -> i32 needs { Native } fails { Error } {
+    let value = Native.number(db.handle, std.bytes.of_str(key), 2)
+    check(Native.status(db.handle))?
+    value.to_i32()
+}
+
+pub fn Database.set_i64(mut db: Database, key: str, value: i64) needs { Native } fails { Error } {
+    check(Native.set_int(db.handle, std.bytes.of_str(key), value, 3))?
+}
+
+pub fn Database.get_i64(mut db: Database, key: str) -> i64 needs { Native } fails { Error } {
+    let value = Native.number(db.handle, std.bytes.of_str(key), 3)
+    check(Native.status(db.handle))?
+    value
+}
+
+pub fn Database.insert(mut db: Database) -> i64 needs { Native } fails { Error } {
+    check(Native.insert(db.handle))?
+    Native.id(db.handle)
+}
+
+pub fn Database.sum(mut db: Database, key: str) -> i64 needs { Native } fails { Error } {
+    let value = Native.sum(db.handle, std.bytes.of_str(key))
+    check(Native.status(db.handle))?
+    value
+}

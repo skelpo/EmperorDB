@@ -1,0 +1,44 @@
+namespace emperor
+
+priv fn run(mut db: Database) needs { Native } fails { Error } {
+    let seed = db.get("settings", "seed")? ?? fail Error.Read
+    if seed.len() != 2 || seed[0] != 255 || seed[1] != 0 { fail Error.Read }
+    db.put("settings", "cover", std.bytes.of_str("Night skies"))?
+    db.put("settings", "blob", [0, 255])?
+    db.table("posts", "id i64, slug text, views i32 = 0; unique slug")?
+    db.set_text("slug", std.bytes.of_str("night"))?
+    db.set_i32("views", 7)?
+    let id = db.insert()?
+    db.begin()?
+    db.reset()?
+    db.set_i32("views", 9)?
+    db.update(id)?
+    db.finish()?
+    db.begin()?
+    db.put("settings", "cover", std.bytes.of_str("broken"))?
+    db.reset()?
+    db.set_text("slug", std.bytes.of_str("night"))?
+    try {
+        let _ = db.insert()?
+        fail Error.Read
+    } catch {
+        Error.Status(code) => { if code != 7 { fail Error.Status(code) } }
+        Error.Read => { fail Error.Read }
+    }
+    db.undo()?
+    db.query("slug")?
+    db.eq(std.bytes.of_str("night"))?
+    if !db.next()? { fail Error.Read }
+    if db.get_i32("views")? != 9 || db.sum("views")? != 9 { fail Error.Read }
+    db.commit()?
+    db.backup("backup")?
+}
+
+pub fn main() fails { Error } {
+    provide { Native } {
+        let db = Database.open("data")?
+        errdefer db.close()
+        run(mut db)?
+        db.close()
+    }
+}

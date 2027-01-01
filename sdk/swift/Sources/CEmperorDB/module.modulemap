@@ -1,0 +1,4 @@
+module CEmperorDB [system] {
+    header "shim.h"
+    export *
+}

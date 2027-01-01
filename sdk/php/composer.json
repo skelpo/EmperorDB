@@ -1,0 +1,14 @@
+{
+  "name": "skelpo/emperordb",
+  "description": "Embedded EmperorDB for PHP",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.2",
+    "ext-ffi": "*"
+  },
+  "autoload": {
+    "files": [
+      "src/Database.php"
+    ]
+  }
+}

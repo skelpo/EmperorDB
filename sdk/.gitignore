@@ -1,0 +1,9 @@
+**/__pycache__/
+python/*.egg-info/
+python/build/
+dotnet/*/bin/
+dotnet/*/obj/
+dart/.dart_tool/
+dart/pubspec.lock
+swift/.build/
+swift/.swiftpm/
