@@ -30,6 +30,7 @@ PERRY="$PERRY" lib/build.sh out/lib > out/lib-build.out 2>&1 && cc -Wall -Wextra
 cat out/rust.out; grep -q "ok$" out/rust.out && ! grep -qE "FAILED|error" out/rust.out || bad=1
 echo "== compiled in $((SECONDS - t)) s"
 a=()
+part rust-sdk env EMPERORDB_LIB_DIR="$E/out/lib" cargo test --release --manifest-path sdk/rust/Cargo.toml & a+=($!)
 part formats out/formats & a+=($!); part rows out/rows & a+=($!); part damage sim damage & a+=($!); part transactions sim transactions & a+=($!); part large sim large 1 & a+=($!); part find sim find 1 300 & a+=($!); part tables sim tables 1 30 & a+=($!); part shared sim shared & a+=($!); part errors sim errors & a+=($!); part catalog sim catalog 1 40 & a+=($!); part alter sim alter 1 40 & a+=($!); part lib sim lib-test 1 200 & a+=($!); part backup sim backup 1 60 & a+=($!); part steps1 sim steps 1 2 & a+=($!); part steps2 sim steps 3 2 & a+=($!); part steps3 sim steps 5 2 & a+=($!)
 part tree1 out/tree 1 8 6000 & a+=($!); part tree2 out/tree 9 8 6000 & a+=($!)
 part crash1 sim crash 1 40 & a+=($!); part crash2 sim crash 41 40 & a+=($!)

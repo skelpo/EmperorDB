@@ -6,8 +6,9 @@ license = "MIT"
 description = "Use EmperorDB server buckets from Axum handlers"
 
 [dependencies]
+emperordb = { path = "../../sdk/rust", optional = true }
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 
 [features]
-embedded = []
+embedded = ["dep:emperordb"]

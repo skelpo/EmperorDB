@@ -8,7 +8,7 @@ mkdir -p "$out"
 cc -std=c11 -O3 -Wall -Wextra -Werror -I"$lib" -c "$here/native/bucket.c" -o "$out/bucket.o"
 ar rcs "$out/libedb_http.a" "$out/bucket.o"
 (cd "$here/gin" && CGO_LDFLAGS="$out/libedb_http.a $lib/libemperordb.a" go build -mod=readonly -tags embedded -o "$out/gin-embedded" ./cmd/demo)
-(cd "$here/axum" && CARGO_TARGET_DIR="$out/embedded" RUSTFLAGS="-L native=$out -L native=$lib" cargo build --locked --release --example demo --features embedded)
+(cd "$here/axum" && CARGO_TARGET_DIR="$out/embedded" EMPERORDB_LIB_DIR="$lib" cargo build --locked --release --example demo --features embedded)
 cp "$out/embedded/release/examples/demo" "$out/axum-embedded"
 
 # Blood requires native archives to live within the package.

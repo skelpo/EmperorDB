@@ -1,6 +1,5 @@
 // See bench.c.
 #![allow(dead_code)]
-#[path = "../../examples/rust/emperordb.rs"]
 mod emperordb;
 use emperordb::*;
 use std::time::Instant;

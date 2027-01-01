@@ -15,6 +15,8 @@ Measured on 31 December 2026 on an Apple M1 Max, macOS 27.2.1. Applications and 
 | Axum, Gin, Blood | The app links the static library through a small C wrapper | Key/value buckets |
 | Django, WordPress | A SQLite virtual file system links the static library | SQLite pages in a bucket |
 
+The Axum measurements predate the switch to the [Rust SDK](https://github.com/skelpo/EmperorDB/tree/main/sdk/rust). Both versions link the same native library.
+
 The Node.js apps still run in Node.js. The Rust, Go and Blood demos all call the Perry build. SQLite executes SQL for Django and WordPress in both modes.
 
 **Choosing a mode.** Keep the embedded library open when one process owns the data. Use the server to share the database across workers or keep it open between short-lived requests. Only the Node.js adapters here exercised TLS. The other server integrations need a local Unix socket.

@@ -26,11 +26,10 @@ Use Node.js 26.1 or later.
 
 ## Rust
 
-The example uses the repository's Rust declarations for the C interface.
+Cargo builds the sample with the [Rust SDK](../../sdk/rust) and links the static library.
 
-    cp "$ROOT/site/samples/cover.rs" "$ROOT/examples/rust/emperordb.rs" .
-    rustc --edition 2021 cover.rs -C link-arg="$LIB/libemperordb.a" -o cover
-    ./cover
+    export EMPERORDB_LIB_DIR="$LIB"
+    cargo run --locked --release --manifest-path "$ROOT/examples/rust/Cargo.toml" --bin cover
 
 ## Go
 

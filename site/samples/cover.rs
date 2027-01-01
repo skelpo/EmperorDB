@@ -1,14 +1,9 @@
-mod emperordb;
-use emperordb::*;
+use emperordb::{Database, Result};
 
-fn main() {
-    unsafe {
-        let db = emperor_open("data".as_ptr(), 4, 0, CREATE);
-        must(emperor_status(db));
-        let settings = emperor_bucket(db, "settings".as_ptr(), 8);
-        must(emperor_put(db, settings,
-            "cover".as_ptr(), 5, "Night skies".as_ptr(), 11));
-        must(emperor_commit(db));
-        must(emperor_close(db));
-    }
+fn main() -> Result<()> {
+    let db = Database::open("data")?;
+    let settings = db.bucket("settings")?;
+
+    settings.put("cover", "Night skies")?;
+    db.commit()
 }

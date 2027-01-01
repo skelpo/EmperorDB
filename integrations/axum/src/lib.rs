@@ -89,7 +89,7 @@ impl Connection {
 
 struct Store {
     #[cfg(feature = "embedded")]
-    local: Option<std::sync::Mutex<embedded::Handle>>,
+    local: Option<std::sync::Mutex<emperordb::Database>>,
     path: PathBuf,
     name: String,
     slots: Vec<Mutex<Option<Connection>>>,

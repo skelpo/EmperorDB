@@ -1,0 +1,16 @@
+[package]
+name = "emperordb-examples"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+emperordb = { path = "../../sdk/rust" }
+
+[[bin]]
+name = "posts"
+path = "main.rs"
+
+[[bin]]
+name = "cover"
+path = "../../site/samples/cover.rs"

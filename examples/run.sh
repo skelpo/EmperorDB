@@ -6,9 +6,9 @@ set -u
 [ -d "${1:?the folder with the library}" ] || exit 2; lib=$(whole "$1"); shift; cd "$(dirname "$0")"; here=$PWD; so=$lib/$so
 W=$(whole "$(mktemp -d)"); trap 'rm -rf "${W:?}"' EXIT
 bad=0 ran=0 left="" rpath="-Wl,-rpath,$lib"
-link="-L'$lib' -lemperordb '$rpath'"; rust="-l emperordb -C link-arg='$rpath'"
+link="-L'$lib' -lemperordb '$rpath'"
 # Windows finds a DLL in PATH, and a program links its import library.
-if is_windows; then link="'$lib/emperordb.dll.lib'" rust="-l emperordb.dll"; export PATH="$(cygpath -u "$lib"):$PATH" PYTHONUTF8=1; fi
+if is_windows; then link="'$lib/emperordb.dll.lib'"; export PATH="$(cygpath -u "$lib"):$PATH" PYTHONUTF8=1; fi
 has() { command -v "$1" > /dev/null 2>&1; }
 # example <name> <what it needs> <command to build, or :> <command to run; the folder follows>
 example() {
@@ -23,7 +23,7 @@ example() {
 only="$*"; export EMPERORDB=$so
 example c cc "cc -Wall -Wextra -Werror c/main.c -I../include $link -o '$W/c$exe'" "'$W/c'"
 example cpp c++ "c++ -std=c++20 -Wall -Wextra -Werror cpp/main.cpp -I../include $link -o '$W/cpp$exe'" "'$W/cpp'"
-example rust rustc "rustc -O --edition 2021 rust/main.rs -L '$lib' $rust -o '$W/rust$exe'" "'$W/rust'"
+example rust cargo "EMPERORDB_LIB_DIR='$lib' cargo build --locked --release --manifest-path rust/Cargo.toml --target-dir '$W/cargo'" "'$W/cargo/release/posts$exe'"
 # -w: what an older Go makes does not start on a newer macOS without it
 example go go "cd go && GOFLAGS=-mod=mod GO111MODULE=off CGO_LDFLAGS=\"-L$lib $rpath\" go build -ldflags=-w -o '$W/go' main.go" "'$W/go'"
 example zig zig "cd zig && zig build-exe main.zig $([ "$(uname)" = Darwin ] && echo -target "$(uname -m | sed s/arm64/aarch64/)-macos.15.0") -lc -I../../include -L'$lib' -lemperordb -rpath '$lib' -femit-bin='$W/zig' --cache-dir '$W/zc'" "'$W/zig'"

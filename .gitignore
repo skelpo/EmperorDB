@@ -2,3 +2,7 @@ node_modules/
 rust/target/
 /out/
 rust-app/target/
+
+sdk/rust/target/
+sdk/rust/Cargo.lock
+examples/rust/target/

@@ -25,4 +25,4 @@ Run `cargo test` or `cargo run --release --example demo -- /srv/data notes 8081`
 
 ## Embedded mode
 
-The optional Cargo feature `embedded` provides `Bucket::embedded(directory, name)`. The adapter uses Tokio blocking workers for calls into the native library. See the [build and test instructions](../HTTP.md#embedded-builds).
+The optional Cargo feature `embedded` provides `Bucket::embedded(directory, name)`. The adapter calls the [safe Rust SDK](../../sdk/rust) on Tokio blocking workers. Set `EMPERORDB_LIB_DIR` to the extracted library directory when building with this feature. See the [build and test instructions](../HTTP.md#embedded-builds).

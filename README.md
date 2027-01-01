@@ -1,6 +1,6 @@
 # EmperorDB
 
-**[emperordb.dev](https://emperordb.dev)** · [Guide](docs/guide.md) · [Standalone server](docs/server.md) · [Frameworks](#orm-and-web-framework-plugins) · [Examples](examples) · [Benchmarks](BENCHMARKS.md)
+**[emperordb.dev](https://emperordb.dev)** · [Guide](docs/guide.md) · [Standalone server](docs/server.md) · [Frameworks](#orm-and-web-framework-plugins) · [Rust SDK](sdk/rust) · [Examples](examples) · [Benchmarks](BENCHMARKS.md)
 
 **Start with a folder. Share the same database from a server.** EmperorDB is a native database for applications that need indexed records, relationships and key/value storage together. You can start inside one process, then let several workers use the same files through `emperordb-server`. There is no export or data conversion step.
 
@@ -79,7 +79,7 @@ All nine [experimental integrations](integrations) support embedded and standalo
 |---|---|
 | [Express / TypeORM and Fastify / Sequelize](integrations) | Node.js loads the shared library from npm. The plugins use ORM models to define native tables. TypeORM can also keep its SQL queries and use the [cache provider](integrations#typeorm-query-cache). |
 | [Payload](integrations/payload) and [Statamic](integrations/statamic) | Node.js and PHP call the shared library through FFI. Documents and entries live in native tables. |
-| [Axum](integrations/axum), [Gin](integrations/gin) and [Blood HTTP](integrations/blood-http) | Rust, Go and Blood link the static library through a small C wrapper. The demos serve binary values from buckets. |
+| [Axum](integrations/axum), [Gin](integrations/gin) and [Blood HTTP](integrations/blood-http) | Axum uses the Rust SDK. Go and Blood link the same static library through a small C wrapper. The demos serve binary values from buckets. |
 | [Django](integrations/django) and [WordPress](integrations/wordpress) | The storage adapter links the static library and stores database pages in a bucket. SQLite executes SQL. The WordPress drop-in supports a fresh site and has no import tool for existing sites. |
 
 ## Performance in applications
@@ -135,7 +135,30 @@ Each folder has a complete program: a bucket, a table, a transaction, a unique i
 | [JavaScript](examples/javascript): Node.js, Bun, Deno | [TypeScript with Perry](examples/typescript) | [Dart](examples/dart) |
 | [Lua](examples/lua) (LuaJIT) | | |
 
-For JavaScript there is an interface of its own ([`js/`](js)). The others call the C library directly, with a few small helpers in the example that you can copy. The whole C interface is one commented file: [`include/emperordb.h`](include/emperordb.h).
+[JavaScript](js) and [Rust](sdk/rust) have their own APIs. The other examples show how to use the [C interface](include/emperordb.h) directly.
+
+### Rust SDK
+
+Download the [native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) for your target and point Cargo at the folder containing `libemperordb.a`. The SDK links the Perry-compiled engine into your binary.
+
+```sh
+export EMPERORDB_LIB_DIR=/absolute/path/to/extracted-library
+cargo add emperordb --git https://github.com/skelpo/EmperorDB
+```
+
+```rust
+use emperordb::{Database, Result};
+
+fn main() -> Result<()> {
+    let db = Database::open("data")?;
+    let settings = db.bucket("settings")?;
+
+    settings.put("cover", "Night skies")?;
+    db.commit()
+}
+```
+
+The [SDK guide](sdk/rust) covers typed fields, transactions, indexed queries and grouped totals. See the [complete Rust example](examples/rust/main.rs) and [Axum integration](integrations/axum).
 
 ## Building the library
 
@@ -205,6 +228,7 @@ Many run in Node.js too, without a compiler: `node test/tree.ts`, or `test/sim.s
 - `server/` contains the standalone server and [wire protocol](server/PROTOCOL.md).
 - `integrations/` contains the [framework adapters and benchmarks](integrations).
 - `tools/emperor.ts`: `emperor check <folder>` reads a whole database and says whether it is sound; `emperor backup <folder> <to>` copies one.
+- `sdk/rust/` contains the embedded Rust SDK for the native library.
 - `rust/`, `blood/`: the same engine in Rust and in [Blood](https://blood-lang.org/), only to compare speed and files.
 - `app/`, `rust-app/`: a small CMS over HTTP on several databases, to compare them by a whole app; see [`app/README.md`](app/README.md).
 - `bench/`: the other measurements.

@@ -37,7 +37,7 @@ From the repository root, extract the 0.3.0 C library archive for your platform.
     integrations/build-embedded.sh /path/to/extracted-library
     python3 integrations/test-http.py /path/to/emperordb-server --embedded --sql --bench out/paired-http.json
 
-Each embedded application owns its own folder and runs the same routes. The adapters serialize calls to the native library and commit before replying. The C wrapper in `native/bucket.c` presents the same slice interface to all three languages. The build outputs are `out/frameworks/axum-embedded`, `gin-embedded` and `blood-embedded`. Each expects a private directory, bucket and port. Use the server to share a directory across processes. These HTTP examples expose binary buckets and retain the 1 MiB request limit.
+Each embedded application owns its own folder and runs the same routes. The adapters serialize calls to the native library and commit before replying. Axum uses the [Rust SDK](../sdk/rust). Go and Blood use the C wrapper in `native/bucket.c`. The build outputs are `out/frameworks/axum-embedded`, `gin-embedded` and `blood-embedded`. Each expects a private directory, bucket and port. Use the server to share a directory across processes. These HTTP examples expose binary buckets and retain the 1 MiB request limit.
 
 ## Test and measure
 
