@@ -1,6 +1,6 @@
 # EmperorDB
 
-**[emperordb.dev](https://emperordb.dev)** · [Guide](docs/guide.md) · [Standalone server](docs/server.md) · [Frameworks](#orm-and-web-framework-plugins) · [Rust SDK](sdk/rust) · [Examples](examples) · [Benchmarks](BENCHMARKS.md)
+**[emperordb.dev](https://emperordb.dev)** · [Guide](docs/guide.md) · [Standalone server](docs/server.md) · [Frameworks](#orm-and-web-framework-plugins) · [Language SDKs](sdk) · [Examples](examples) · [Benchmarks](BENCHMARKS.md)
 
 **Start with a folder. Share the same database from a server.** EmperorDB is a native database for applications that need indexed records, relationships and key/value storage together. You can start inside one process, then let several workers use the same files through `emperordb-server`. There is no export or data conversion step.
 
@@ -15,7 +15,9 @@ For Node.js, Bun, Deno and programs compiled by Perry, install the JavaScript pa
 
     npm install emperordb
 
-For other languages or a shared database, download the [native library or standalone server](https://github.com/skelpo/EmperorDB/releases). The 0.3.0 binaries support macOS 15+ on Apple silicon and Linux x86-64 with glibc 2.34+ for the library and 2.35+ for the server. The library for Windows 10+ on x86-64 is available [from source](#building-the-library). **Before version 1.0 the file format may change.**
+For Rust, run `cargo add emperordb` and set `EMPERORDB_LIB_DIR` to the unpacked native library directory. The [crate](https://crates.io/crates/emperordb) links the static archive. [Choose a language](https://emperordb.dev/languages/) for the other packages.
+
+For native SDKs or a shared database, download the [native library or standalone server](https://github.com/skelpo/EmperorDB/releases). The 0.3.0 binaries support macOS 15+ on Apple silicon and Linux x86-64 with glibc 2.34+ for the library and 2.35+ for the server. The library for Windows 10+ on x86-64 is available [from source](#building-the-library). **Before version 1.0 the file format may change.**
 
 ## A first look
 
@@ -124,18 +126,26 @@ These tests ran on one busy Apple M1 Max on 31 December 2026. A separate process
 
 ## Languages
 
-Each folder has a complete program: a bucket, a table, a transaction, a unique index, queries, updates. All print the same, and `examples/run.sh` checks that.
+[17 language guides](https://emperordb.dev/languages/) show the same durable write. Each uses the Perry-compiled engine. The file format is shared across languages for a given engine version.
 
-| | | |
+| Language | Package | Start here |
 |---|---|---|
-| [C](examples/c) | [C++](examples/cpp) | [Rust](examples/rust) |
-| [Go](examples/go) | [Zig](examples/zig) | [Swift](examples/swift) |
-| [Python](examples/python) | [Ruby](examples/ruby) | [PHP](examples/php) |
-| [Java](examples/java) | [Kotlin](examples/kotlin) | [C#](examples/csharp) |
-| [JavaScript](examples/javascript): Node.js, Bun, Deno | [TypeScript with Perry](examples/typescript) | [Dart](examples/dart) |
-| [Lua](examples/lua) (LuaJIT) | | |
+| JavaScript and TypeScript | [npm](https://www.npmjs.com/package/emperordb) | [JavaScript](https://emperordb.dev/languages/javascript/) · [TypeScript](https://emperordb.dev/languages/typescript/) |
+| Rust | [crates.io](https://crates.io/crates/emperordb) | [Cargo](sdk/rust) |
+| Go | [Go module](sdk/go) | [cgo setup](https://emperordb.dev/languages/go/) |
+| Python | [Local pip package](sdk/python) | [Context managers](https://emperordb.dev/languages/python/) |
+| C and C++ | [C header](include/emperordb.h) · [C++20](sdk/cpp) | [C](https://emperordb.dev/languages/c/) · [C++ with RAII](https://emperordb.dev/languages/cpp/) |
+| Blood | [Blood package](sdk/blood) | [Linear handles](https://emperordb.dev/languages/blood/) |
+| C# | [.NET project](sdk/dotnet) | [Dispose and commit](https://emperordb.dev/languages/csharp/) |
+| Java and Kotlin | [Shared JVM JAR](sdk/jvm) | [Java](https://emperordb.dev/languages/java/) · [Kotlin](https://emperordb.dev/languages/kotlin/) |
+| Swift | [SwiftPM](sdk/swift) | [macOS](https://emperordb.dev/languages/swift/) |
+| PHP | [Composer path package](sdk/php) | [PHP workers](https://emperordb.dev/languages/php/) |
+| Dart | [Local package](sdk/dart) | [Desktop applications](https://emperordb.dev/languages/dart/) |
+| Ruby | [Local gem](sdk/ruby) | [Ruby blocks](https://emperordb.dev/languages/ruby/) |
+| Zig | [Zig module](sdk/zig) | [Allocators](https://emperordb.dev/languages/zig/) |
+| LuaJIT | [Lua module](sdk/lua) | [Binary strings](https://emperordb.dev/languages/lua/) |
 
-[JavaScript](js) and [Rust](sdk/rust) have their own APIs. The other examples show how to use the [C interface](include/emperordb.h) directly.
+The new source packages are experimental embedded APIs. The [SDK directory](sdk) links to a record example and tests for each one. The [lower-level examples](examples) also show how to call the C interface directly. For several processes, see [server clients](docs/server.md#other-languages).
 
 ### Rust SDK
 
@@ -208,6 +218,8 @@ Queries walk an index: some first fields with given values, then the rows in its
 
 ## Tests
 
+Run `sdk/test.sh out/lib` for the SDKs or append individual names such as `python go cpp`. Each new binding reads a binary value from Python, rolls back a failed write and creates a backup. Python reopens both copies to check the stored record and aggregate. Run `node site/check-samples.mjs out/lib` for the executable language guides. [Toolchains and setup](sdk)
+
 `PERRY=perry DATA=<empty folder> test/all.sh` runs everything as compiled programs in a few minutes, and `test/all.sh long` the long version. It passes on macOS (M1), Linux (x86-64) and Windows 11 (x86-64).
 
 - **Real kills:** a process that writes is killed again and again, 30,000 times in the long version; every confirmed change must be there.
@@ -228,7 +240,7 @@ Many run in Node.js too, without a compiler: `node test/tree.ts`, or `test/sim.s
 - `server/` contains the standalone server and [wire protocol](server/PROTOCOL.md).
 - `integrations/` contains the [framework adapters and benchmarks](integrations).
 - `tools/emperor.ts`: `emperor check <folder>` reads a whole database and says whether it is sound; `emperor backup <folder> <to>` copies one.
-- `sdk/rust/` contains the embedded Rust SDK for the native library.
+- `sdk/` contains the native SDKs, their installation guides and the cross-language test runner.
 - `rust/`, `blood/`: the same engine in Rust and in [Blood](https://blood-lang.org/), only to compare speed and files.
 - `app/`, `rust-app/`: a small CMS over HTTP on several databases, to compare them by a whole app; see [`app/README.md`](app/README.md).
 - `bench/`: the other measurements.

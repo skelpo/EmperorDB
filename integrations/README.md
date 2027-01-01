@@ -2,6 +2,10 @@
 
 [Embedded and server measurements](RESULTS.md) cover the Node.js adapters below, [Statamic and Payload](CMS.md), [Axum, Gin and Blood](HTTP.md), [Django](django) and [WordPress](wordpress). The latter two keep SQLite for SQL execution. Each extension is available from source in this directory.
 
+## Native application code
+
+The [language SDKs](../sdk) let applications open the Perry-built engine directly. The embedded Axum adapter uses the [Rust crate](../sdk/rust). Gin and Blood HTTP have separate bucket wrappers and server clients. Their benchmarks measure those adapters. See the [language guides](https://emperordb.dev/languages/) for standalone programs and the [benchmark notes](RESULTS.md) for what each integration measures.
+
 ## Node.js
 
 Use a TypeORM or Sequelize model to open a native EmperorDB table. In Express and Fastify, open the tables once and use them from any route. For an existing TypeORM app that keeps its SQL database, there is also a query cache provider.

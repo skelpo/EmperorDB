@@ -1,14 +1,12 @@
 namespace emperor
 
 pub fn main() fails { Error } {
-    provide { Local } {
-        let settings = Bucket.new("data", "settings")
+    provide { Native } {
+        let db = Database.open("data")?
+        errdefer db.close()
         let title = std.bytes.of_str("Night skies")
-        try {
-            settings.put("cover", title)?
-        } catch {
-            e => { settings.close(); fail e }
-        }
-        settings.close()
+        db.put("settings", "cover", title)?
+        db.commit()?
+        db.close()
     }
 }

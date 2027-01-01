@@ -146,6 +146,8 @@ A million keys of 16 bytes in no order, with values of 100. Microseconds for eac
 
 ## Languages
 
+These measurements use the programs in [bench/languages](https://github.com/skelpo/EmperorDB/tree/main/bench/languages). They predate the new [language SDKs](https://emperordb.dev/languages/). The Rust program here uses direct native calls. The separate Rust and Blood implementations below are comparison engines. The SDKs use the Perry build.
+
 What the way into the library costs: the same work in every language, 200,000 rows in groups of 1,000, then 300,000 rows by id, then all rows in the order of an index. From each row the program takes a text, as a string of the language, and a number. Nanoseconds per row:
 
 | | Insert | Read by id | Walk an index | Most memory |

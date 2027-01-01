@@ -194,4 +194,8 @@ Requests per second with 100 clients, beside MySQL 8.4.10 and Postgres 18.7. Mea
 
 ## Other languages
 
+The [native SDKs](https://emperordb.dev/languages/) open a folder in one process. To serve an existing database, close that process’s database handle first and start `emperordb-server` with the same folder. The server becomes the writer. Use a server client for subsequent requests.
+
+The [framework integrations](https://github.com/skelpo/EmperorDB/tree/main/integrations) include separate server clients for Axum, Gin and Blood HTTP buckets. The JavaScript package includes the client for tables and buckets. The embedded Rust crate, Go module and other local SDKs do not implement this network protocol.
+
 [PROTOCOL.md](https://github.com/skelpo/EmperorDB/blob/main/server/PROTOCOL.md) describes every byte between client and server. The client for JavaScript has about 400 lines.

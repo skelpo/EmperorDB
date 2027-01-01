@@ -7,7 +7,7 @@ It stores data in two ways:
 - **Tables** have rows with named fields and indexes, like a table in SQL.
 - **Buckets** have keys and values, like a map that is saved on the disk.
 
-The examples in this guide are JavaScript. In other languages you call the C library, and the names are nearly the same: `db.commit()` is `emperor_commit(db)`. There is a complete program for [each language](../examples).
+The examples in this guide use JavaScript. The [language guides](https://emperordb.dev/languages/) show the same database from 17 languages. For a lower-level example, compare `db.commit()` with the C function `emperor_commit(db)`. See the [complete programs](../examples) for table operations.
 
 ## Install
 
@@ -29,7 +29,13 @@ The package has the library for macOS on Apple chips and for Linux on x86-64.
 
 The [plugins and examples](https://github.com/skelpo/EmperorDB/tree/main/integrations) show how to open a native table from a TypeORM EntitySchema or Sequelize model, share a database across Express and Fastify requests, and use EmperorDB as a TypeORM query cache. The model adapters reuse field and index definitions. They use the table methods below for queries. The cache provider lets you keep SQL and your current TypeORM queries.
 
-### All other languages
+### Native SDKs
+
+Rust applications can install the [published crate](https://crates.io/crates/emperordb) with `cargo add emperordb`. Set `EMPERORDB_LIB_DIR` to the directory containing `libemperordb.a` before building. The [SDK directory](https://github.com/skelpo/EmperorDB/tree/main/sdk) also contains source packages for Go, Python, C++, Blood, C#, Java, Kotlin, Swift, PHP, Dart, Ruby, Zig and LuaJIT.
+
+The SDKs handle the C interface for you. The language guides show which archive to link or how to point `EMPERORDB` at a shared library. One process owns the writable folder. Keep the handle open across requests and serialize access to it and its tables. For a database shared across workers, see the [standalone server](https://github.com/skelpo/EmperorDB/blob/main/docs/server.md).
+
+### Native library downloads
 
 Download the C library for your system from the [release page](https://github.com/skelpo/EmperorDB/releases) and unpack it:
 
