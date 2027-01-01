@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { buildGuides, chips, styles, url } from "./language-pages.mjs"
 import { languages as guides } from "./languages.mjs"
 import { createHash } from "node:crypto"
+import { LANGS, translator } from "./i18n.mjs"
 
 const out = process.argv[2] ?? "out/site", root = join(import.meta.dirname, ".."), read = f => readFileSync(join(root, f), "utf8")
 const SITE = "https://emperordb.dev", REPO = "https://github.com/skelpo/EmperorDB", VERSION = "0.3.0"
@@ -111,7 +112,7 @@ header{position:sticky;top:0;z-index:5;background:#12110ef2;backdrop-filter:blur
 header .in{display:flex;flex-wrap:wrap;gap:0 28px;align-items:center;min-height:60px}
 header a{color:var(--soft);text-decoration:none;font-size:15px;font-weight:500;padding:8px 0;white-space:nowrap}
 header a:hover{color:#fff}header a[aria-current]{color:#fff;box-shadow:inset 0 -2px var(--gold)}
-header .name{display:flex;align-items:center;gap:10px;margin-right:auto;color:#fff;font-weight:700;font-size:18px;letter-spacing:-.01em}header .name svg{width:28px;height:28px}
+header .name{display:flex;align-items:center;gap:10px;margin-inline-end:auto;color:#fff;font-weight:700;font-size:18px;letter-spacing:-.01em}header .name svg{width:28px;height:28px}
 .band{padding-block:clamp(48px,7vw,84px)}.band+.band{border-top:1px solid var(--line)}
 .hero{padding-block:0;background:radial-gradient(60% 90% at 88% 0%,#ffb81c24,transparent 70%),var(--bg)}
 .hero .in{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:56px;align-items:center;padding-block:clamp(48px,8vw,104px)}
@@ -128,8 +129,8 @@ header .name{display:flex;align-items:center;gap:10px;margin-right:auto;color:#f
 .languages a[aria-selected=true],.window:not(:has(.sample:target)) .languages:not([role]) a:first-child{color:var(--gold);border-color:var(--gold);background:#ffb81c0d}
 .languages:not([role])+.samples .sample:not(:first-child):not(:target),.languages:not([role])+.samples:has(:target) .sample:first-child:not(:target){display:none}
 .samples+b{border-top:1px solid var(--line)}
-.window .code{margin:0}.window .code button{top:-37px;right:10px;opacity:1;min-height:29px;font-size:12px}
-.sample b a{margin-right:78px;font:500 13px/21px system-ui}
+.window .code{margin:0}.window .code button{top:-37px;inset-inline-end:10px;opacity:1;min-height:29px;font-size:12px}
+.sample b a{margin-inline-end:78px;font:500 13px/21px system-ui}
 .window .sample pre{tab-size:2;line-height:1.55;font-size:13px}
 .window pre{border:0;border-radius:0;background:none;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere}
 .window .sample code{font:inherit}
@@ -140,57 +141,57 @@ header .name{display:flex;align-items:center;gap:10px;margin-right:auto;color:#f
 .window .sample pre{font-size:12px;padding:14px 10px}
 }
 @container(max-width:310px){
-.window b{font-size:11px}.window .code button{padding-inline:7px}.sample b a{margin-right:68px}
+.window b{font-size:11px}.window .code button{padding-inline:7px}.sample b a{margin-inline-end:68px}
 }
 h1,h2,h3{line-height:1.2;letter-spacing:-.02em;text-wrap:balance}h2{font-size:clamp(26px,3vw,34px);font-weight:700;margin:0 0 14px}h3{font-size:19px;letter-spacing:-.01em;margin:32px 0 8px}
-p,ul{max-width:44em}ul{padding-left:22px}li{margin-block:5px}a{color:var(--link);text-underline-offset:3px;text-decoration-thickness:1px}.lead{font-size:18px;color:var(--soft)}
+p,ul{max-width:44em}ul{padding-inline-start:22px}li{margin-block:5px}a{color:var(--link);text-underline-offset:3px;text-decoration-thickness:1px}.lead{font-size:18px;color:var(--soft)}
 .small{color:var(--soft);font-size:15px}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 40px}.two h3{margin-top:0}
 .page{padding-block:clamp(32px,5vw,56px) 80px}.cols{display:grid;grid-template-columns:210px minmax(0,1fr);gap:64px;align-items:start}article{max-width:780px}
 .page h1{font-size:clamp(32px,4.4vw,44px);letter-spacing:-.03em;margin:0 0 18px}.page h2{font-size:clamp(23px,2.6vw,28px);margin-top:56px;padding-top:28px;border-top:1px solid var(--line)}.page h3{margin-top:36px}
 .side{position:sticky;top:92px;max-height:calc(100vh - 110px);overflow-y:auto;font-size:14.5px}.side b{display:block;font-size:12.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);margin-bottom:10px}
-.side ul{list-style:none;margin:0;padding:0;border-left:1px solid var(--line)}.side li{margin:0}
-.side a{display:block;padding:5px 0 5px 14px;margin-left:-1px;border-left:1px solid transparent;color:var(--soft);text-decoration:none;line-height:1.4}.side a:hover{color:var(--ink)}.side a[aria-current]{color:var(--ink);font-weight:600;border-left-color:var(--gold)}
+.side ul{list-style:none;margin:0;padding:0;border-inline-start:1px solid var(--line)}.side li{margin:0}
+.side a{display:block;padding-block:5px;padding-inline:14px 0;margin-inline-start:-1px;border-inline-start:1px solid transparent;color:var(--soft);text-decoration:none;line-height:1.4}.side a:hover{color:var(--ink)}.side a[aria-current]{color:var(--ink);font-weight:600;border-inline-start-color:var(--gold)}
 code,pre{font:14px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}:not(pre)>code{font-size:.87em;background:var(--code);border:1px solid var(--line);padding:1px 5px;border-radius:6px;overflow-wrap:anywhere}
 .code{position:relative;margin-block:16px}pre{margin:0;background:var(--code);border:1px solid var(--line);border-radius:12px;padding:16px 18px;overflow-x:auto;tab-size:2}
-.code button{position:absolute;top:9px;right:9px;min-height:32px;padding:0 11px;font:600 12.5px system-ui,sans-serif;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--soft);cursor:pointer}.code button:hover{color:var(--ink)}
+.code button{position:absolute;top:9px;inset-inline-end:9px;min-height:32px;padding:0 11px;font:600 12.5px system-ui,sans-serif;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--soft);cursor:pointer}.code button:hover{color:var(--ink)}
 @media(hover:hover){.code button{opacity:0;transition:opacity .12s}.code:hover button,.code button:focus-visible{opacity:1}}
 pre .c{color:var(--c1);font-style:italic}pre .s{color:var(--c2)}pre .n{color:var(--c3)}pre .k{color:var(--c4)}pre .f{color:var(--c5)}
 :focus-visible{outline:3px solid light-dark(#8a4b00,#ffc64a);outline-offset:2px}
 .scroll{overflow-x:auto;margin-block:18px;width:fit-content;max-width:100%;border:1px solid var(--line);border-radius:12px}table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:15px}
-th,td{text-align:left;vertical-align:top;padding:10px 16px;border-bottom:1px solid var(--line)}tbody tr:last-child>*{border-bottom:0}tbody th{font-weight:500}thead th{color:var(--soft);font-weight:600;font-size:13.5px;background:var(--code);white-space:nowrap}
+th,td{text-align:start;vertical-align:top;padding:10px 16px;border-bottom:1px solid var(--line)}tbody tr:last-child>*{border-bottom:0}tbody th{font-weight:500}thead th{color:var(--soft);font-weight:600;font-size:13.5px;background:var(--code);white-space:nowrap}
 .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-block:28px 24px}.card{border:1px solid var(--line);border-radius:14px;padding:22px 24px}.card h3{margin:0 0 18px;font-size:17px}
 .bars{display:grid;gap:16px}.bars div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 12px;align-items:baseline;font-size:15px}.bars i{grid-column:1/-1;grid-row:2;display:block;height:10px;min-width:3px;border-radius:5px;background:var(--bar)}
 .bars .us i{background:var(--gold)}.bars .us span{font-weight:650}.bars span:last-child{font-variant-numeric:tabular-nums}
 .clients .card p{margin:18px 0 0}.clients{padding:0;margin:20px 0 0;border:none}.clients legend{font-weight:600;margin-bottom:8px}
-.clients input{accent-color:var(--link)}.clients label{padding:8px 14px 8px 5px;cursor:pointer}
+.clients input{accent-color:var(--link)}.clients label{padding-block:8px;padding-inline:5px 14px;cursor:pointer}
 #prepared:checked~.orm,#orm:checked~.prepared,#one:checked~.many,#ten:checked~.single,#reads:checked~.writes,#writes:checked~.reads{display:none}
-.results table,.results .scroll{width:100%}.results tr>:nth-child(n+2){text-align:right}
+.results table,.results .scroll{width:100%}.results tr>:nth-child(n+2){text-align:end}
 .results th small{display:block;color:var(--soft);font-size:14px;font-weight:400}.results th a{font-weight:650}
 .results td{vertical-align:middle}.results td:last-child{font-weight:650}.results .scroll{margin-bottom:20px}
 @media(max-width:600px){
 .results th,.results td{font-size:13px;padding:10px 4px}.results th small{font-size:12px}
-.results thead th{white-space:normal}.results tr>:first-child{padding-left:8px}.results tr>:last-child{padding-right:8px}
+.results thead th{white-space:normal}.results tr>:first-child{padding-inline-start:8px}.results tr>:last-child{padding-inline-end:8px}
 }
 .no{list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-block:20px 0}.no li{margin:0;border:1px solid var(--line);border-radius:14px;padding:18px 20px;color:var(--soft)}.no b{display:block;color:var(--ink);margin-bottom:4px}
-.stats{list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-block:32px 0}.stats li{margin:0;border-left:2px solid var(--gold);padding-left:16px;color:var(--soft);font-size:15px;line-height:1.45}
+.stats{list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-block:32px 0}.stats li{margin:0;border-inline-start:2px solid var(--gold);padding-inline-start:16px;color:var(--soft);font-size:15px;line-height:1.45}
 .stats b{display:block;color:var(--ink);font-size:clamp(28px,3.4vw,40px);line-height:1.1;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin-bottom:6px}
-.steps{list-style:none;padding:0;margin:32px 0 0;max-width:800px;counter-reset:s}.steps li{counter-increment:s;position:relative;margin:0;padding:0 0 26px 52px}
-.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--gold);color:#17150f;font-weight:700;font-size:15px}
-.steps li:not(:last-child)::after{content:"";position:absolute;left:15.5px;top:40px;bottom:8px;width:1px;background:var(--line)}.steps b{display:block;font-size:19px;line-height:32px;margin-bottom:2px}
+.steps{list-style:none;padding:0;margin:32px 0 0;max-width:800px;counter-reset:s}.steps li{counter-increment:s;position:relative;margin:0;padding-block:0 26px;padding-inline:52px 0}
+.steps li::before{content:counter(s);position:absolute;inset-inline-start:0;top:0;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--gold);color:#17150f;font-weight:700;font-size:15px}
+.steps li:not(:last-child)::after{content:"";position:absolute;inset-inline-start:15.5px;top:40px;bottom:8px;width:1px;background:var(--line)}.steps b{display:block;font-size:19px;line-height:32px;margin-bottom:2px}
 .list{display:flex;flex-wrap:wrap;gap:8px;padding:0;list-style:none;max-width:none}.list li{margin:0}.list a{display:block;padding:7px 14px;border:1px solid var(--line);border-radius:9px;color:var(--ink);text-decoration:none;font-weight:500;font-size:15px}.list a:hover,.list a[aria-current]{background:var(--gold);color:#17150f;border-color:var(--gold)}
-footer{border-top:1px solid var(--line);color:var(--soft);font-size:14.5px;padding-block:32px}footer .in{display:flex;flex-wrap:wrap;gap:8px 28px}footer span{margin-right:auto}footer a{color:inherit}
+footer{border-top:1px solid var(--line);color:var(--soft);font-size:14.5px;padding-block:32px}footer .in{display:flex;flex-wrap:wrap;gap:8px 28px}footer span{margin-inline-end:auto}footer a{color:inherit}
 .compare{margin-top:24px}.compare pre,#start pre,.explore pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .explore{border:0;padding:0;margin:26px 0 0}
 .explore input{position:absolute;opacity:0;width:1px;height:1px}
-.explore label{display:inline-block;border-radius:8px;cursor:pointer;font-size:15px;font-weight:600;padding:8px 14px;margin:0 6px 6px 0;border:1px solid var(--line)}
+.explore label{display:inline-block;border-radius:8px;cursor:pointer;font-size:15px;font-weight:600;padding:8px 14px;margin-block:0 6px;margin-inline:0 6px;border:1px solid var(--line)}
 .explore input:checked+label{background:var(--gold);border-color:var(--gold);color:#17150f}
 .explore input:focus-visible+label{outline:3px solid var(--link);outline-offset:2px}
 .explore section{display:none;margin-top:18px}
 #related:checked~.related,#totals:checked~.totals,#bucket:checked~.bucket{display:block}
 .explore .two{gap:16px;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
 .explore .code,.explore pre{height:100%;margin:0}
-.explore .answer pre{border-left:4px solid var(--gold);background:var(--tint)}
+.explore .answer pre{border-inline-start:4px solid var(--gold);background:var(--tint)}
 .explore h3{margin:0 0 10px;font-size:15px;color:var(--soft)}
 .explore .pane{display:grid;grid-template-rows:auto 1fr}
 @media(max-width:900px){
@@ -207,25 +208,46 @@ header .in{padding-block:6px;column-gap:clamp(5px,calc(20vw - 60px),22px)}header
 .engine-figure{display:block;width:100%;margin:26px 0}.engine-figure img{display:block;width:100%;height:auto}
 @media(max-width:700px){.engine-figure{max-width:440px;margin-inline:auto}}
 ${styles}
+header .tongue{appearance:none;max-width:9.5em;min-height:34px;padding-block:4px;padding-inline:11px 28px;border:1px solid var(--line);border-radius:9px;color:var(--ink);font:500 14px/1.4 system-ui,sans-serif;text-overflow:ellipsis;cursor:pointer;background:no-repeat right 10px center/10px #1b1915 url(/select.svg)}
+header .tongue:hover{border-color:#57503f}[dir=rtl] header .tongue{background-position:left 10px center}
+.tongues{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:14px;padding-top:18px;border-top:1px solid var(--line);font-size:14px}.tongues a{text-decoration:none}.tongues a:hover{text-decoration:underline}.tongues a[aria-current]{color:var(--ink);font-weight:600}
+[dir=rtl] :is(pre,code,.languages){direction:ltr;unicode-bidi:isolate}[dir=rtl] pre{text-align:left}[dir=rtl] .code button{inset-inline:9px auto}[dir=rtl] .window .code button{inset-inline:auto 10px}
+[dir=rtl] .guides b:after{content:"←"}
+:is(:lang(ar),:lang(he),:lang(hi),:lang(th)) :is(h1,h2,h3,b,.name){letter-spacing:0}:is(:lang(hi),:lang(th)) :is(h1,h2,h3){line-height:1.4}
+:is(:lang(ja),:lang(zh),:lang(th)) :is(h1,h2,h3){word-break:auto-phrase;text-wrap:pretty}:lang(ko){word-break:keep-all}
+@media(max-width:700px){header .name{width:auto}header .in{justify-content:flex-start}header .tongue{order:1}header .name{order:0;flex:1}header .in>a:not(.name){order:2}header .in>a:nth-child(2){margin-inline-start:0}header .in::after{content:"";order:1;flex-basis:100%}}
 `
 const TABS = read("site/tabs.js")
-const COPY = `for(const b of document.querySelectorAll('.code button'))b.onclick=async()=>{try{await navigator.clipboard.writeText(b.nextSibling.textContent);b.textContent='Copied'}catch{b.textContent='Select it'}setTimeout(()=>b.textContent='Copy',1500)}`
+const COPY = `const words=document.currentScript.dataset;for(const b of document.querySelectorAll('.code button'))b.onclick=async()=>{const label=b.dataset.label??=b.textContent;try{await navigator.clipboard.writeText(b.nextSibling.textContent);b.textContent=words.copied}catch{b.textContent=words.failed}setTimeout(()=>b.textContent=label,1500)}
+const tongue=document.querySelector('.tongue');tongue.onchange=()=>location.href=tongue.value+location.hash;addEventListener('pageshow',()=>{for(const o of tongue.options)o.selected=o.defaultSelected})`
 // The address of the style sheet changes with its content, so no browser shows a new page with an old style.
 const stamp = s => createHash("sha256").update(s).digest("hex").slice(0, 8), STYLE = `/style.css?${stamp(CSS)}`
+// Every sentence that can be translated, in the order of the pages, for site/i18n.mjs.
+const sentences = new Set(), translators = new Map(LANGS.slice(1).map((l, i) => [l, translator(l, i ? undefined : s => sentences.add(s))]))
 const MARK = ICON.replace("<svg ", "<svg aria-hidden=true ")
 const NAV = [["/docs/", "Docs"], ["/server/", "Server"], ["/languages/", "SDKs"], ["/examples/", "Examples"], ["/benchmarks/", "Benchmarks"], [REPO, "GitHub"]], pages = []
 
+// The same page in every language: for search engines, in the header's menu, and as links in the footer.
+const alternates = path => LANGS.map(l => `<link rel=alternate hreflang="${l.hreflang}" href="${SITE}${l.base}${path}">`).join("") + `<link rel=alternate hreflang=x-default href="${SITE}${path}">`
+const menu = (path, now) => `<select class=tongue aria-label="Website language" autocomplete=off>${LANGS.map(l => `<option lang="${l.hreflang}" value="${l.base}${path}"${l === now ? " selected" : ""}>${l.name}</option>`).join("")}</select>`
+const tongues = (path, now) => `<nav class=tongues>${LANGS.map(l => `<a lang="${l.hreflang}" hreflang="${l.hreflang}" href="${l.base}${path}"${l === now ? " aria-current=page" : ""}>${l.name}</a>`).join("")}</nav>`
+
 function page(path, title, about, body, md) {
   pages.push({ path, title, about, md })
-  file(`${path.slice(1)}index.md`, md)
-  file(`${path.slice(1)}index.html`, `<!doctype html>
-<html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name=description content="${esc(about)}">
-<link rel=canonical href="${SITE}${path}"><link rel=alternate type="text/markdown" href="${path}index.md"><link rel=icon href="/icon.svg" type="image/svg+xml"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(about)}"><meta property="og:url" content="${SITE}${path}"><meta property="og:type" content=website><link rel=stylesheet href="${STYLE}"></head>
-<body><header><div class=in><a class=name href="/">${MARK}EmperorDB</a>${NAV.map(([u, n]) => `<a href="${u}"${path.startsWith(u) ? " aria-current=page" : ""}>${n}</a>`).join("")}</div></header>
+  const english = `<title>${esc(title)}</title><meta name=description content="${esc(about)}"><x-links><link rel=icon href="/icon.svg" type="image/svg+xml"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(about)}"><x-url><meta property="og:type" content=website><link rel=stylesheet href="${STYLE}"></head>
+<body><header><div class=in><a class=name href="/">${MARK}EmperorDB</a>${NAV.map(([u, n]) => `<a href="${u}"${path.startsWith(u) ? " aria-current=page" : ""}>${n}</a>`).join("")}<x-menu></div></header>
 <main>${body}</main>
-<footer><div class=in><span>EmperorDB ${VERSION}, MIT licence, by <a href="https://skelpo.com">Skelpo GmbH</a></span><a href="${path}index.md">This page as text</a><a href="/status/">SDK status</a><a href="/recovery/">Recovery</a><a href="/llms.txt">For language models</a>@@LEGAL@@</div></footer>
-${path === "/" ? `<script src="/tabs.js?${stamp(TABS)}"></script>` : ""}<script src="/copy.js?${stamp(COPY)}"></script></body></html>
-`.replace("@@LEGAL@@", process.env.LEGAL ? `<a href="${process.env.LEGAL}">Imprint</a>` : ""))
+<footer><div class=in><span>EmperorDB ${VERSION}, MIT licence, by <a href="https://skelpo.com">Skelpo GmbH</a></span><a href="${path}index.md">This page as text</a><a href="/status/">SDK status</a><a href="/recovery/">Recovery</a><a href="/llms.txt">For language models</a>${process.env.LEGAL ? `<a href="${process.env.LEGAL}">Imprint</a>` : ""}<x-tongues></div></footer>
+${path === "/" ? `<script src="/tabs.js?${stamp(TABS)}"></script>` : ""}<script src="/copy.js?${stamp(COPY)}" data-copied="Copied" data-failed="Select it"></script></body></html>
+`
+  for (const l of LANGS) {
+    const at = l.base + path, t = l.base && translators.get(l)
+    file(`${at.slice(1)}index.md`, t ? t.markdown(md) : md)
+    file(`${at.slice(1)}index.html`, `<!doctype html>
+<html lang=${l.hreflang}${l.rtl ? " dir=rtl" : ""}><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">` + (t ? t.html(english.replace("<x-menu>", menu(path, l))) : english.replace("<x-menu>", menu(path, l)))
+      .replace("<x-links>", () => `\n<link rel=canonical href="${SITE}${at}"><link rel=alternate type="text/markdown" href="${at}index.md">${alternates(path)}`)
+      .replace("<x-url>", () => `<meta property="og:url" content="${SITE}${at}">`).replace("<x-tongues>", () => tongues(path, l)))
+  }
 }
 // A page of text. With a list of links, the list stands at the side on a wide screen and above the text on a narrow one.
 const doc = (body, side) => `<div class="band page"><div class="in${side ? " cols" : ""}">${side ? `<nav class=side aria-label="${side[0]}"><b>${side[0]}</b>${side[1]}</nav>` : ""}<article>${body}</article></div></div>`
@@ -402,6 +424,7 @@ for (const name of Object.keys(figures)) {
   for (const suffix of ["", "-mobile"]) {
     const fileName = name + suffix + ".svg"
     file("graphics/" + fileName, read("docs/graphics/" + fileName))
+    for (const [l, t] of translators) file(`${l.base.slice(1)}/graphics/${fileName}`, t.svg(read("docs/graphics/" + fileName)))
   }
 }
 const diagram = name => `<picture class=engine-figure><source media="(max-width: 700px)" srcset="/graphics/${name}-mobile.svg"><img src="/graphics/${name}.svg" loading="lazy" alt="${esc(figures[name])}"></picture>`
@@ -616,14 +639,16 @@ ${band(`<h2>Who makes it?</h2>${lead(inline(YOU))}`)}`, home)
 
 buildGuides({page,code,read,esc,inline,band,site:SITE,version:VERSION})
 file("tabs.js", TABS); file("style.css", CSS); file("copy.js", COPY); file("icon.svg", ICON)
+// A file, because the web server allows no data: pictures.
+file("select.svg", `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 6" width="10" height="6"><path d="m1 1 4 4 4-4" fill="none" stroke="#aea798" stroke-width="1.6"/></svg>`)
 const order = ["/", "/docs/", "/server/", "/status/", "/recovery/", "/benchmarks/", "/benchmarks/frameworks/", "/languages/", ...guides.map(l => url(l.id)), "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
 file("llms.txt", `# EmperorDB\n\n> ${WHAT} For JavaScript, Python, C, Rust, Go, Java and more, on macOS and Linux. Version ${VERSION}, MIT licence.\n\nEverything on one page: ${SITE}/llms-full.txt\n\n## Pages\n\n${order.map(p => `- [${p.title}](${SITE}${p.path}index.md): ${p.about}`).join("\n")}\n\n## Source\n\n- [Repository](${REPO})\n`)
 file("llms-full.txt", order.map(p => `<!-- ${SITE}${p.path} -->\n\n${p.md.trimEnd()}\n`).join("\n\n"))
 file("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`)
-file("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${order.map(p => `<url><loc>${SITE}${p.path}</loc></url>`).join("")}</urlset>\n`)
+file("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${LANGS.flatMap(l => order.map(p => `<url><loc>${SITE}${l.base}${p.path}</loc></url>`)).join("")}</urlset>\n`)
 file("404.html", `<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Not found</title><link rel=stylesheet href="${STYLE}"><div class="band page"><div class=in><h1>This page does not exist</h1><p><a href="/">Go to the start page</a></p></div></div></html>\n`)
 // Every link inside the site must lead somewhere.
-const rendered = new Map(order.map(({ path }) => [path, readFileSync(join(out, path, "index.html"), "utf8")]))
+const rendered = new Map(LANGS.flatMap(l => order.map(p => l.base + p.path)).map(path => [path, readFileSync(join(out, path, "index.html"), "utf8")]))
 const anchors = new Map([...rendered].map(([path, body]) => [path, new Set([...body.matchAll(/ id="?([^">\s]+)/g)].map(m => m[1]))]))
 let bad = 0
 for (const [path, body] of rendered) {
@@ -633,4 +658,6 @@ for (const [path, body] of rendered) {
     if (!ids || (hash && !ids.has(hash))) { console.log(`${path}: ${url} leads nowhere`); bad = 1 }
   }
 }
-console.log(`${order.length} pages in ${out}`); process.exit(bad)
+mkdirSync(join(root, "out"), { recursive: true }); writeFileSync(join(root, "out/sentences.json"), JSON.stringify([...sentences]))
+for (const [l, t] of translators) if (t.missing.size) console.log(`${l.id}: ${t.missing.size} sentences are still English (node site/i18n.mjs todo ${l.id})`)
+console.log(`${order.length} pages in ${LANGS.length} languages in ${out}`); process.exit(bad)

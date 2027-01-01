@@ -7,11 +7,11 @@ export const styles = `
 .guides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;margin-block:36px 20px;list-style:none;padding:0;max-width:none}
 .guides li{margin:0}.guides a{display:block;height:100%;text-decoration:none;padding:22px;border-radius:14px;border:1px solid var(--line);color:var(--ink)}
 .guides a:hover{border-color:var(--link);background:var(--code)}
-.guides b{font-size:23px;display:block;letter-spacing:-.03em}.guides b:after{content:"→";color:var(--link);float:right}
+.guides b{font-size:23px;display:block;letter-spacing:-.03em}.guides b:after{content:"→";color:var(--link);float:inline-end}
 .guides small,.sdk .crumb{color:var(--link);font-size:14px;font-weight:600}.guides span{display:block;line-height:1.45;margin-top:12px;color:var(--soft)}
 .sdk .crumb{display:inline-block;margin-bottom:24px;text-decoration:none}
 .sdk .crumb:hover{text-decoration:underline}
-.sdk .window b{padding-right:86px}.sdk .window pre{font-size:13px;tab-size:2}
+.sdk .window b{padding-inline-end:86px}.sdk .window pre{font-size:13px;tab-size:2}
 .sdk .in{padding-block:clamp(40px,6vw,80px)}
 .sdk h1{overflow-wrap:anywhere}
 .setup{display:grid;grid-template-columns: minmax(0, .8fr) minmax(0,1.3fr);gap:clamp(24px,5vw,68px)}

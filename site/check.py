@@ -1,6 +1,7 @@
 """Check the generated site including local links and Markdown mirrors."""
 from html.parser import HTMLParser
 from pathlib import Path
+import re
 import sys
 from urllib.parse import urljoin, urlsplit, unquote
 from xml.etree import ElementTree
@@ -13,6 +14,8 @@ pages = {urlsplit(url).path for url in locations}
 assert pages == {"/" + p.parent.relative_to(root).as_posix().strip(".") + ("/" if p.parent != root else "")
                  for p in root.rglob("index.html")}
 assert {"/status/", "/docs/", "/server/", "/recovery/"} <= pages
+folders = [l for l in re.findall(r'\["[\w-]+", "/([\w-]+)", ', Path("site/i18n.mjs").read_text())]
+assert len(folders) == 28
 ids = {}
 links = set()
 
@@ -34,7 +37,13 @@ for path in pages:
     parser.feed((folder / "index.html").read_text())
     parser.close()
     assert (folder / "index.md").read_text().startswith("# "), path
-    assert origin + path + "index.md" in (root / "llms.txt").read_text(), path
+    # llms.txt lists the English pages; the other languages have the same pages in their folder.
+    if path.split("/")[1] not in folders:
+        assert origin + path + "index.md" in (root / "llms.txt").read_text(), path
+        assert all(f"/{f}{path}" in pages for f in folders), path
+    html = (folder / "index.html").read_text()
+    assert "<x-" not in html, path
+    assert html.count("rel=alternate hreflang=") == len(folders) + 2 and html.count(" selected>") == 1, path
 
 for src, url in sorted(links):
     link = urlsplit(url)

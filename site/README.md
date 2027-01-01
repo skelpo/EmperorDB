@@ -19,6 +19,21 @@ Set `LEGAL` to the imprint URL for a public build. Publish the contents of the o
 - `site/languages.mjs` and `site/samples/` drive both the website and generated SDK guides. Check commands with `node site/check-samples.mjs "$LIB"`. Run `sdk/test.sh "$LIB"` separately for record programs and migrations.
 - The homepage reads the two JavaScript examples in the README's “A first look” section. Its comparison uses `BENCHMARKS.md` and `integrations/servers/results.md`. Keep measured controls separate from planned workloads.
 
+## Languages
+
+English is at the root, 28 other languages are in their folders (`/de/`, `/ja/`, ...). `site/i18n.mjs` has the list. All pages are built from the same English sources: each sentence is looked up in `site/i18n/<id>.json`. Code, file contents and the C header stay in English.
+
+A new or changed sentence appears in English on all pages until it is translated. The build says how many are missing. To add them:
+
+```sh
+LEGAL=https://example.com/imprint node site/build.mjs out/site
+node site/i18n.mjs todo de > de.todo     # number, tab, English
+node site/i18n.mjs add de de.done        # number, tab, translation
+node site/i18n.mjs prune                 # drop translations of sentences that are gone
+```
+
+`add` refuses a line whose code, links, numbers or bold marks differ from the English. Build again after changing an English source, because the numbers of the sentences come from the last build.
+
 ## When a version ships
 
 Update the version in the site builder, guide generator, status page and installer. Verify both release digests against the published archives, update the header comparison in the SDK workflow and review version-specific assertions in `site/check.py`. Rebuild, run the site checks and try a fresh install on each supported platform. Use `python3 test/package-docs.py out/release` to check links in the packed READMEs. The installer cache is per version.
