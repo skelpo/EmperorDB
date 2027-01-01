@@ -203,6 +203,8 @@ header .in{padding-block:6px;column-gap:clamp(5px,calc(20vw - 60px),22px)}header
 .two,.cards,.no,.stats{grid-template-columns:minmax(0,1fr)}table{font-size:14px}th,td{padding:9px 12px}
 .explore .two{grid-template-columns:1fr}.explore label{padding:8px;font-size:14px}
 }
+.engine-figure{display:block;width:100%;margin:26px 0}.engine-figure img{display:block;width:100%;height:auto}
+@media(max-width:700px){.engine-figure{max-width:440px;margin-inline:auto}}
 ${styles}
 `
 const TABS = read("site/tabs.js")
@@ -365,6 +367,19 @@ const TOP = `<div class=window>
   `<div id="sample-${id}" class=sample><b>1 · Save in your app <a href="${setup}" aria-label="${name} setup">Setup</a></b>${code(source, id)}</div>`
 ).join("")}</div>
 <b>2 · Serve the same folder</b>${pre("emperordb-server data", "sh")}</div>`
+const figures = {
+  deployment: "One application can embed the engine. With multiple clients, the standalone server owns the same folder.",
+  records: "Ada wrote Night skies and Moonrise. Their views add up to 60. The cover key in settings selects Night skies.",
+  commit: "A transaction groups changes. Commit waits for the storage sync before the application can confirm the write."
+}
+for (const name of Object.keys(figures)) {
+  for (const suffix of ["", "-mobile"]) {
+    const fileName = name + suffix + ".svg"
+    file("graphics/" + fileName, read("docs/graphics/" + fileName))
+  }
+}
+const diagram = name => `<picture class=engine-figure><source media="(max-width: 700px)" srcset="/graphics/${name}-mobile.svg"><img src="/graphics/${name}.svg" loading="lazy" alt="${esc(figures[name])}"></picture>`
+const diagramText = name => `![${figures[name]}](/graphics/${name}.svg)`
 const GROW = "From one process to many"
 const MODEL = "Two tables and a bucket, one transaction"
 const STORY = "A publishing app saves an author, two articles and a front page selection together. If the transaction rolls back, none of them change. Explore three ways the app reads that data."
@@ -440,6 +455,8 @@ ${languages.map(({ id, name, source, setup }) => `### ${name}\n\n[Setup](${setup
 
 ## ${GROW}
 
+${diagramText("deployment")}
+
 ### ${LOCAL}
 
 ${LOCAL_NOTE}
@@ -456,6 +473,8 @@ ${LIMIT}
 
 ## ${MODEL}
 
+${diagramText("records")}
+
 ${STORY}
 
 ${QUERIES.map(q => `### ${q.label}\n\n${js(q.query)}\n\nResult\n\n${js(q.result)}\n\n${q.explanation}`).join("\n\n")}
@@ -467,6 +486,8 @@ ${SCHEMA}
 ${PORTABLE}
 
 ## Crash recovery
+
+${diagramText("commit")}
 
 ${SAFE}
 
@@ -535,11 +556,11 @@ ${YOU}
 const band = (body, id = "") => `<div class=band${id ? ` id="${id}"` : ""}><div class=in>${body}</div></div>`
 const lead = s => `<p class=lead>${s}</p>`
 page("/", "EmperorDB · Embedded database and standalone server", WHAT, `<div class="band hero"><div class=in><div class=text><h1>${HEADLINE} <span>${PROMISE}</span></h1><p>${SUBHEAD}</p><div class=go><a href="#start">Start in three steps</a><a href="#frameworks">Compare nine frameworks</a></div><p class=meta>${FACTS}</p></div>${TOP}</div></div>
-${band(`<h2>${GROW}</h2><div class="two compare"><div><h3>${LOCAL}</h3><p>${inline(LOCAL_NOTE)}</p>${code(OPEN_LOCAL, "js")}</div>
+${band(`<h2>${GROW}</h2>${diagram("deployment")}<div class="two compare"><div><h3>${LOCAL}</h3><p>${inline(LOCAL_NOTE)}</p>${code(OPEN_LOCAL, "js")}</div>
 <div><h3>${SERVER}</h3><p>${inline(SERVER_NOTE)}</p>${code(OPEN_SERVER, "js")}</div></div><p>${inline(LIMIT)}</p>`, "deployment")}
-${band(`<h2>${MODEL}</h2>${lead(STORY)}${EXPLORE}<p>${inline(SCHEMA)}</p><p>${inline(TRY)}</p>`, "queries")}
+${band(`<h2>${MODEL}</h2>${lead(STORY)}${diagram("records")}${EXPLORE}<p>${inline(SCHEMA)}</p><p>${inline(TRY)}</p>`, "queries")}
 ${band(`<h2>${BUILT}</h2>${lead(inline(PORTABLE))}${chips()}`, "languages")}
-${band(`<h2>Crash recovery</h2>${lead(inline(SAFE))}<ul class=stats>${PROOF.map(([n, what]) => `<li><b>${n}</b>${what}</li>`).join("")}</ul>`, "recovery")}
+${band(`<h2>Crash recovery</h2>${lead(inline(SAFE))}${diagram("commit")}<p>On restart, EmperorDB recovers from the checkpoint and complete log groups. <a href="${REPO}/blob/main/FORMATS.md">Read the recovery sequence</a>.</p><ul class=stats>${PROOF.map(([n, what]) => `<li><b>${n}</b>${what}</li>`).join("")}</ul>`, "recovery")}
 ${band(`<h2>${APPS}</h2>${lead(REQUESTS)}
 <fieldset class=clients><legend>Concurrent clients</legend>
 <input type=radio name=clients id=one><label for=one>1 client</label>

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="268" viewBox="0 0 1000 268" role="img" aria-labelledby="title description">
+<title id="title">Two ways to run EmperorDB</title>
+<desc id="description">An application can own the database folder directly. Close that handle before letting the standalone server own it for multiple clients.</desc>
+<defs>
+<pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="0.9" fill="#35332a"/>
+</pattern>
+</defs>
+<rect width="100%" height="100%" rx="18" fill="#171611"/>
+<rect width="100%" height="100%" rx="18" fill="url(#grid)"/>
+<g transform="translate(38 26)">
+<text x="0" y="16" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#ffbc36" text-anchor="start">01   ONE PROCESS</text>
+<text x="0" y="48" font-family="system-ui,Arial,sans-serif" font-size="21" font-weight="650" fill="#fff8e9" text-anchor="start">Embedded library</text>
+<rect x="0" y="76" width="290" height="130" rx="14" fill="#2b251a" stroke="#916926"/>
+<text x="16" y="101" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#ffbc36" text-anchor="start">APPLICATION PROCESS</text>
+<rect x="15" y="120" width="112" height="65" rx="8" fill="#1b1914" stroke="#514b3f"/>
+<text x="71" y="147" font-family="system-ui,Arial,sans-serif" font-size="16" font-weight="600" fill="#fff8e9" text-anchor="middle">Your app</text>
+<text x="71" y="168" font-family="system-ui,Arial,sans-serif" font-size="14" font-weight="450" fill="#c3bbac" text-anchor="middle">SDK call</text>
+<path d="M135 153h23m-6 -6l6 6 -6 6" stroke="#ffbc36" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="166" y="120" width="108" height="65" rx="8" fill="#46351b" stroke="#7c5e28"/>
+<g transform="translate(203 128)">
+<rect x="0" y="0" width="34" height="32" rx="7" fill="#ffbc36" stroke="#ffbc36"/>
+<path d="M9 10H25M9 16H21M9 22H25" stroke="#231900" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="220" y="178" font-family="system-ui,Arial,sans-serif" font-size="14" font-weight="600" fill="#ffbc36" text-anchor="middle">Engine</text>
+<path d="M299 141h42m-6 -6l6 6 -6 6" stroke="#ffbc36" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<g transform="translate(354 115)">
+<path d="M1 30V6Q1 3 4 3H17L23 10H45Q48 10 48 13V34H1Z" stroke="#ffbc36" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M1 34L6 15H54L49 35H1Z" fill="#ffbc36"/>
+<text x="27" y="61" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="16" font-weight="600" fill="#fff8e9" text-anchor="middle">data/</text>
+</g>
+</g>
+<path d="M500 26V242" stroke="#4c473b" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<g transform="translate(545 26)">
+<text x="0" y="16" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#8de0bd" text-anchor="start">02   MULTIPLE CLIENTS</text>
+<text x="0" y="48" font-family="system-ui,Arial,sans-serif" font-size="21" font-weight="650" fill="#fff8e9" text-anchor="start">Standalone server</text>
+<rect x="0" y="76" width="104" height="35" rx="7" fill="#232721" stroke="#425545"/>
+<text x="52" y="99" font-family="system-ui,Arial,sans-serif" font-size="15" font-weight="550" fill="#fff8e9" text-anchor="middle">Client 1</text>
+<rect x="0" y="124" width="104" height="35" rx="7" fill="#232721" stroke="#425545"/>
+<text x="52" y="147" font-family="system-ui,Arial,sans-serif" font-size="15" font-weight="550" fill="#fff8e9" text-anchor="middle">Client 2</text>
+<rect x="0" y="172" width="104" height="35" rx="7" fill="#232721" stroke="#425545"/>
+<text x="52" y="195" font-family="system-ui,Arial,sans-serif" font-size="15" font-weight="550" fill="#fff8e9" text-anchor="middle">Client 3</text>
+<path d="M104 93H122V189H104M104 141H122" stroke="#8de0bd" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M122 141h24m-6 -6l6 6 -6 6" stroke="#8de0bd" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="154" y="76" width="136" height="130" rx="14" fill="#1b2b25" stroke="#467a65"/>
+<text x="171" y="101" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#8de0bd" text-anchor="start">DB SERVER</text>
+<g transform="translate(205 116)">
+<rect x="0" y="0" width="34" height="32" rx="7" fill="#ffbc36" stroke="#ffbc36"/>
+<path d="M9 10H25M9 16H21M9 22H25" stroke="#231900" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="222" y="171" font-family="system-ui,Arial,sans-serif" font-size="16" font-weight="600" fill="#fff8e9" text-anchor="middle">Engine</text>
+<text x="222" y="191" font-family="system-ui,Arial,sans-serif" font-size="13" font-weight="500" fill="#c3bbac" text-anchor="middle">one writer</text>
+<path d="M299 141h42m-6 -6l6 6 -6 6" stroke="#8de0bd" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<g transform="translate(354 115)">
+<path d="M1 30V6Q1 3 4 3H17L23 10H45Q48 10 48 13V34H1Z" stroke="#ffbc36" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M1 34L6 15H54L49 35H1Z" fill="#ffbc36"/>
+<text x="27" y="61" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="16" font-weight="600" fill="#fff8e9" text-anchor="middle">data/</text>
+</g>
+</g>
+</svg>

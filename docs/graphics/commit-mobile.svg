@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="582" viewBox="0 0 320 582" role="img" aria-labelledby="title description">
+<title id="title">How a durable write is confirmed</title>
+<desc id="description">A transaction makes related changes atomic. Commit waits for the storage sync. On success the application can confirm the write.</desc>
+<defs>
+<pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="0.9" fill="#35332a"/>
+</pattern>
+</defs>
+<rect width="100%" height="100%" rx="18" fill="#171611"/>
+<rect width="100%" height="100%" rx="18" fill="url(#grid)"/>
+<g transform="translate(22 20)">
+<rect x="0" y="0" width="276" height="150" rx="13" fill="#25241f" stroke="#514b3f"/>
+<text x="20" y="30" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#9ac8fc" text-anchor="start">01</text>
+<g transform="translate(213 18)">
+<path d="M8 11H28V30H8ZM13 6H33V24M17 1H38V19" stroke="#9ac8fc" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="20" y="67" font-family="system-ui,Arial,sans-serif" font-size="21" font-weight="650" fill="#fff8e9" text-anchor="start">Transaction</text>
+<text x="20" y="103" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="500" fill="#c3bbac" text-anchor="start">Apply related writes</text>
+<text x="20" y="127" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="500" fill="#c3bbac" text-anchor="start">as one change.</text>
+</g>
+<path d="M160 181v24m-6 -6l6 6 6 -6" stroke="#ffbc36" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<g transform="translate(22 216)">
+<rect x="0" y="0" width="276" height="150" rx="13" fill="#25241f" stroke="#514b3f"/>
+<text x="20" y="30" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#ffbc36" text-anchor="start">02</text>
+<g transform="translate(213 18)">
+<path d="M4 5H36V29H4ZM10 12H30M10 18H26M10 24H19" stroke="#ffbc36" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="20" y="67" font-family="system-ui,Arial,sans-serif" font-size="21" font-weight="650" fill="#fff8e9" text-anchor="start">Commit</text>
+<text x="20" y="103" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="500" fill="#c3bbac" text-anchor="start">Wait for the log</text>
+<text x="20" y="127" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="500" fill="#c3bbac" text-anchor="start">to reach disk.</text>
+</g>
+<path d="M160 377v24m-6 -6l6 6 6 -6" stroke="#ffbc36" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<g transform="translate(22 412)">
+<rect x="0" y="0" width="276" height="150" rx="13" fill="#25241f" stroke="#514b3f"/>
+<text x="20" y="30" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#8de0bd" text-anchor="start">03</text>
+<g transform="translate(213 18)">
+<path d="M3 16L15 28L37 4" stroke="#8de0bd" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="20" y="67" font-family="system-ui,Arial,sans-serif" font-size="21" font-weight="650" fill="#fff8e9" text-anchor="start">Confirmation</text>
+<text x="20" y="103" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="500" fill="#c3bbac" text-anchor="start">The app can report</text>
+<text x="20" y="127" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="500" fill="#c3bbac" text-anchor="start">a durable write.</text>
+</g>
+</svg>

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="428" height="602" viewBox="0 0 428 602" role="img" aria-labelledby="title description">
+<title id="title">One transaction across two tables and a bucket</title>
+<desc id="description">Ada is the author of Night skies and Moonrise. Their 42 and 18 views total 60. The cover key in settings stores Night skies.</desc>
+<defs>
+<pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="0.9" fill="#35332a"/>
+</pattern>
+</defs>
+<rect width="100%" height="100%" rx="18" fill="#171611"/>
+<rect width="100%" height="100%" rx="18" fill="url(#grid)"/>
+<g transform="translate(20 20)">
+<rect x="0" y="0" width="204" height="130" rx="10" fill="#25241f" stroke="#514b3f"/>
+<text x="16" y="26" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#9ac8fc" text-anchor="start">TABLE</text>
+<text x="16" y="57" font-family="system-ui,Arial,sans-serif" font-size="21" font-weight="650" fill="#fff8e9" text-anchor="start">authors</text>
+<path d="M0 72H204" stroke="#514b3f" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="16" y="106" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="15" font-weight="600" fill="#9ac8fc" text-anchor="start">id  1</text>
+<text x="116" y="106" font-family="system-ui,Arial,sans-serif" font-size="18" font-weight="500" fill="#fff8e9" text-anchor="start">Ada</text>
+</g>
+<path d="M224 121H246V169H48V193" stroke="#9ac8fc" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<g transform="translate(20 193)">
+<rect x="0" y="0" width="388" height="210" rx="10" fill="#25241f" stroke="#514b3f"/>
+<text x="18" y="26" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#ffbc36" text-anchor="start">TABLE</text>
+<text x="18" y="56" font-family="system-ui,Arial,sans-serif" font-size="21" font-weight="650" fill="#fff8e9" text-anchor="start">posts</text>
+<path d="M0 72H388M0 110H388M0 160H388" stroke="#514b3f" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="18" y="97" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#c3bbac" text-anchor="start">author</text>
+<text x="92" y="97" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#c3bbac" text-anchor="start">title</text>
+<text x="226" y="97" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#c3bbac" text-anchor="start">topic</text>
+<text x="314" y="97" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#c3bbac" text-anchor="start">views</text>
+<text x="18" y="142" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="650" fill="#9ac8fc" text-anchor="start">1</text>
+<text x="92" y="142" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="600" fill="#ffbc36" text-anchor="start">Night skies</text>
+<text x="226" y="142" font-family="system-ui,Arial,sans-serif" font-size="16" font-weight="500" fill="#fff8e9" text-anchor="start">Space</text>
+<text x="354" y="142" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="18" font-weight="600" fill="#fff8e9" text-anchor="end">42</text>
+<text x="18" y="192" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="650" fill="#9ac8fc" text-anchor="start">1</text>
+<text x="92" y="192" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="600" fill="#fff8e9" text-anchor="start">Moonrise</text>
+<text x="226" y="192" font-family="system-ui,Arial,sans-serif" font-size="16" font-weight="500" fill="#fff8e9" text-anchor="start">Space</text>
+<text x="354" y="192" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="18" font-weight="600" fill="#fff8e9" text-anchor="end">18</text>
+</g>
+<g transform="translate(20 439)">
+<rect x="0" y="0" width="234" height="130" rx="10" fill="#25241f" stroke="#514b3f"/>
+<text x="16" y="26" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#8de0bd" text-anchor="start">BUCKET</text>
+<text x="16" y="57" font-family="system-ui,Arial,sans-serif" font-size="21" font-weight="650" fill="#fff8e9" text-anchor="start">settings</text>
+<path d="M0 72H234" stroke="#514b3f" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="16" y="106" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="16" font-weight="600" fill="#8de0bd" text-anchor="start">cover</text>
+<path d="M74 101h21m-6 -6l6 6 -6 6" stroke="#8de0bd" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="110" y="106" font-family="system-ui,Arial,sans-serif" font-size="17" font-weight="600" fill="#ffbc36" text-anchor="start">Night skies</text>
+</g>
+<g transform="translate(270 439)">
+<rect x="0" y="0" width="138" height="130" rx="10" fill="#192e26" stroke="#40634e"/>
+<text x="16" y="26" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" font-weight="650" fill="#8de0bd" text-anchor="start">TOTAL</text>
+<text x="16" y="59" font-family="system-ui,Arial,sans-serif" font-size="21" font-weight="650" fill="#fff8e9" text-anchor="start">Space</text>
+<text x="16" y="105" font-family="system-ui,Arial,sans-serif" font-size="18" font-weight="600" fill="#8de0bd" text-anchor="start">60 views</text>
+</g>
+</svg>

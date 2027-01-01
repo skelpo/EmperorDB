@@ -9,6 +9,12 @@
 - **Change the schema in code.** Add a field with a default, rename a field or build a new index on an existing table. [Table definitions](#tables)
 - **Use the engine from your language.** [Perry](https://github.com/PerryTS/perry) compiles the TypeScript source into a native library with a [C interface](include/emperordb.h) and a standalone server. The release includes the compiled binaries. [Language examples](#languages) · [Nine framework integrations](#orm-and-web-framework-plugins)
 
+## How EmperorDB works
+
+![In embedded mode a single application links the engine. With multiple clients a standalone EmperorDB server owns the same data folder.](docs/graphics/deployment.svg)
+
+One process owns the writable folder. Embed the library to run reads and writes in that process. When more clients need the same data, close the embedded handle and start the server on the folder. The server handles local socket or authenticated TLS connections.
+
 ## Install
 
 For Node.js, Bun, Deno and programs compiled by Perry, install the JavaScript package.
@@ -20,6 +26,8 @@ For Rust, run `cargo add emperordb` and set `EMPERORDB_LIB_DIR` to the unpacked 
 For native SDKs or a shared database, download the [native library or standalone server](https://github.com/skelpo/EmperorDB/releases). The 0.3.0 binaries support macOS 15+ on Apple silicon and Linux x86-64 with glibc 2.34+ for the library and 2.35+ for the server. The library for Windows 10+ on x86-64 is available [from source](#building-the-library). **Before version 1.0 the file format may change.**
 
 ## A first look
+
+![Ada wrote Night skies and Moonrise. The articles have 42 and 18 views. The settings bucket selects Night skies for the cover.](docs/graphics/records.svg)
 
 A publishing app keeps authors and articles in tables and the front page selection in a bucket. Save this as `main.mjs` in a fresh project. Run it with `node --experimental-ffi main.mjs` on Node.js 26.1 or later, `bun main.mjs` or `deno run --allow-ffi --allow-env main.mjs`.
 
@@ -205,6 +213,10 @@ To change a table, change its description:
 Queries walk an index: some first fields with given values, then the rows in its order, from and up to a value if you like. The engine checks more conditions on the way, sorts, counts and adds up. There is no SQL. In JavaScript `find`, `count`, `sum` and `group` take the index with the most fields that you gave a value, and `with` brings the rows of other tables along; in C you name the index.
 
 ## Safety and limits
+
+![One transaction groups the changes. Commit waits for the log to reach disk. Once it succeeds the app can confirm the write.](docs/graphics/commit.svg)
+
+After a crash, the engine recovers from the checkpoint and complete log groups. A checksum on each page helps detect damage. See [the file format and recovery sequence](FORMATS.md).
 
 - `commit` waits for the disk itself (`F_FULLFSYNC` on macOS, `fdatasync` on Linux, `FlushFileBuffers` on Windows). Many changes for one commit are much faster than a commit for each.
 - Changes between `begin` and `end` (`transaction` in JavaScript) are one: after a crash all of them are there or none. One such group can change about half of the memory that the database may use (32 MB, unless you give it more). With more than 512 KB of changes it is saved at its end already, without waiting for `commit`. A commit can cover any number of groups.
