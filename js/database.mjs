@@ -56,7 +56,7 @@ export class Database {
   transaction(work) {
     const db = this.#change, no = "EmperorDB: a transaction cannot wait: its function must not be async"
     if (/^.object (Async|Generator)/.test(Object.prototype.toString.call(work))) throw new TypeError(no)
-    must(c.begin(db), "begin")
+    must(c.begin(db), "a transaction in another is not possible")
     let result
     try {
       result = work()

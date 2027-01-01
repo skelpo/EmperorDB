@@ -271,7 +271,7 @@ db.transaction(() => {
 db.commit()
 ```
 
-After a crash either both changes are there or none. If your function throws an error, all its changes are taken back. It must not be `async`: such a function is refused before it starts. If it returns a promise in another way, it is taken back too, and the database takes no changes until that promise has ended. One transaction can change about half of the memory that the database may use: 32 MB, or more with a larger `memory` in `open`. If it has more than 512 KB of changes or a value over 256 KB, it is saved at its end already, without waiting for `commit`. A commit can cover any number of transactions.
+After a crash either both changes are there or none. If your function throws an error, all its changes are taken back. A transaction cannot start inside another one. The function must not be `async`: such a function is refused before it starts. If it returns a promise in another way, it is taken back too, and the database takes no changes until that promise has ended. One transaction can change about half of the memory that the database may use: 32 MB, or more with a larger `memory` in `open`. If it has more than 512 KB of changes or a value over 256 KB, it is saved at its end already, without waiting for `commit`. A commit can cover any number of transactions.
 
 ### Saving without waiting
 

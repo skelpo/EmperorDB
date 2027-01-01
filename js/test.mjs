@@ -78,6 +78,7 @@ same([t.first("name", ["gone"]), db.transaction(() => t.insert({ name: "stays" }
 fails(() => db.transaction(async () => { t.insert({ name: "early" }) }), /must not be async/, "a function that waits")
 same(t.first("name", ["early"]), null, "nothing of that either")
 fails(() => db.transaction(() => db.transaction(() => {})), 2, "one in another")
+fails(() => db.transaction(() => db.transaction(() => {})), /a transaction in another/, "and why")
 fails(() => db.transaction(() => { for (let i = 0; i < 900; i++) b.put("k" + i, big.slice(0, 100000)) }), 8, "a transaction too large for the memory")
 same([b.get("k0"), t.first("name", ["stays"]).name], [null, "stays"], "nothing of it")
 db.transaction(() => { for (let i = 0; i < 100; i++) b.put("k" + i, big.slice(0, 100000 + i)) })
