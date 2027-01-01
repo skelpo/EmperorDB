@@ -1,17 +1,20 @@
 # EmperorDB for Zig
 
-Run the commands from the root of an EmperorDB checkout. For native builds download the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and replace `/absolute/path/to/extracted-library` with its unpacked directory. The programs use a fresh working directory and write `settings["cover"] = "Night skies"` to a database named `data`.
+[SDK status and checks](https://emperordb.dev/status/) · [Native releases](https://github.com/skelpo/EmperorDB/releases)
+
+The npm and Cargo demos work outside a checkout. For Rust, extract the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and substitute its absolute path. For the other native demos, run from the root of a pinned EmperorDB checkout with Python 3 and curl. The installer verifies the release SHA-256 before extraction and sets up a local environment under `out/native`. Run `. ./out/native/env.sh` in each new shell before building or running your app. Keep the extracted library available at runtime for dynamic bindings.
 
 ## Control allocation for embedded data in Zig
 
 Compile EmperorDB with Zig and a native archive. Choose the allocator for reads, use error unions and defer cleanup of queries and rows.
 
-You need Zig 0.15.2 and the native static archive.
+You need Zig 0.15.2 and the native static archive. Copy sdk/zig/emperordb.zig alongside your Zig source. Pass the library and header paths to the compiler.
+
+This SDK is experimental and embedded. Run `python3 sdk/install.py && . ./out/native/env.sh` before using it. For offline installation pass `--archive /path/to/release.tar.gz` to the installer.
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 cp "$ROOT/sdk/zig/emperordb.zig" "$ROOT/site/samples/cover.zig" .
 if [ "$(uname)" = Darwin ]; then

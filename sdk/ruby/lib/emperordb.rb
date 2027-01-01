@@ -171,18 +171,18 @@ module EmperorDB
 
     def update(id, values)
       row do |r|
-        check Native.emperor_set_i64(r, 0, id)
+        check Native.emperor_set_i64(r, 0, integer(id))
         set(r, values, true)
         check Native.emperor_update(r)
       end
     end
 
     def get(id)
-      row { |r| snapshot(r) if found(Native.emperor_read(r, id)) }
+      row { |r| snapshot(r) if found(Native.emperor_read(r, integer(id))) }
     end
 
     def delete(id)
-      found Native.emperor_delete_row(@table.call, id)
+      found Native.emperor_delete_row(@table.call, integer(id))
     end
 
     def find(index = "", *equals)
@@ -196,6 +196,13 @@ module EmperorDB
           rows << snapshot(r) while found(Native.emperor_query_next(q, r))
           rows
         end
+      end
+    end
+
+    def build_indexes
+      loop do
+        code = Native.emperor_table_tidy(@table.call, 1000)
+        return check(code) unless code == 11
       end
     end
 
@@ -223,6 +230,13 @@ module EmperorDB
       Native.emperor_row_free(r) if r
     end
 
+    def integer(value, bits = 64)
+      raise TypeError unless value.is_a?(Integer)
+      bound = 1 << (bits - 1)
+      raise RangeError unless (-bound...bound).cover?(value)
+      value
+    end
+
     def apply(op, args, kind, value)
       if value.nil?
         kind = "null"
@@ -233,8 +247,7 @@ module EmperorDB
         raise TypeError unless [true, false].include?(value)
         args << (value ? 1 : 0)
       else
-        raise TypeError unless value.is_a?(Integer)
-        args << value
+        args << integer(value, kind == "i32" ? 32 : 64)
       end
       check Native.public_send("emperor_#{op}_#{kind}", *args)
     end

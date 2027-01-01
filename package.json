@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "golden": "python3 test/golden.py test/golden",
-    "test": "node test/formats.ts",
-    "check": "tsc --noEmit && bash test/sim.sh out/sim && tsc --noEmit -p out/sim"
+    "test": "npm run build:native && node --import ./test/node-platform.mjs test/formats.ts && node --test test/client.test.mjs",
+    "check": "npm run build:native && tsc --noEmit && bash test/sim.sh out/sim && tsc --noEmit -p out/sim",
+    "build:native": "tsc -p vendor/perry-native/tsconfig.build.json",
+    "test:tree": "npm run build:native && node --import ./test/node-platform.mjs test/tree.ts"
   },
   "devDependencies": {
     "@perryts/mysql": "^0.1.8",

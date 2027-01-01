@@ -5,10 +5,11 @@ using namespace std::string_view_literals;
 int main() {
   emperor::Database db("data");
   auto b = db.bucket("settings");
-  assert(b.get("seed") == "\xff\0"sv);
   b.put("cover", "Night skies");
   b.put("blob", "\0\xff"sv);
+  assert(b.get("blob") == "\0\xff"sv);
   auto t = db.table("posts", "id i64, slug text, views i32 = 0; unique slug");
+  t.build_indexes();
   auto id = t.insert({{"slug", "night"}, {"views", 7}});
   db.transaction([&] { t.update(id, {{"views", 9}}); });
   try {

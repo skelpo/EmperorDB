@@ -23,9 +23,13 @@ fi
 check() (
  mkdir "$work/$sdk"
  cd "$work/$sdk"
- python3 "$root/sdk/tests/python.py" seed
  "$@"
  python3 "$root/sdk/tests/verify.py"
+ mkdir migration
+ cd migration
+ python3 "$root/sdk/tests/seed.py"
+ "$@"
+ python3 "$root/sdk/tests/verify.py" migrated
 )
 for sdk in "$@"; do
  echo "Testing $sdk"

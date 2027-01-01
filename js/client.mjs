@@ -36,25 +36,34 @@ class Connection {
   #need = GREETING
   #hello = null // who waits for the greeting
   #number = 0
+  #requestTimeoutMs
 
   /** When very many connect at once, the queue of the system for one socket is full for a moment. Nothing was sent then, so it tries again. */
   static async open(where) {
+    const until = where.connectTimeoutMs ? performance.now() + where.connectTimeoutMs : Infinity
     for (let wait = 5; ; wait *= 2) {
-      try { return await Connection.#once(where) } catch (error) {
+      const remaining = until - performance.now()
+      if (remaining <= 0) throw new ConnectionError("connection timed out")
+      try { return await Connection.#once(where, remaining) } catch (error) {
         if (wait > 400 || !(error instanceof ConnectionError)) throw error
         const local = where.path !== undefined && (error.early || ["ECONNREFUSED", "ECONNRESET", "EAGAIN"].includes(error.cause?.code))
         const reset = error.cause?.syscall === "connect" && error.cause.code === "ECONNRESET"
         if (!local && !reset) throw error
       }
-      await new Promise(done => setTimeout(done, wait + Math.random() * wait))
+      await new Promise(done => setTimeout(done, Math.min(until - performance.now(), wait + Math.random() * wait)))
     }
   }
-  static #once(where) {
+  static #once(where, remaining) {
     const c = new Connection()
+    c.#requestTimeoutMs = where.requestTimeoutMs
     return new Promise((done, failed) => {
-      c.#hello = { done: () => done(c), failed }
       const { path, host, port, tls, server } = where, name = path ?? `${host}:${port}`
       const socket = c.#socket = path !== undefined ? dial(path) : dialTls({ host, port, key: tls.key, cert: tls.cert, minVersion: "TLSv1.3", rejectUnauthorized: false })
+      const timer = Number.isFinite(remaining) ? setTimeout(() => c.end(new ConnectionError("connection timed out")), Math.ceil(remaining)) : null
+      c.#hello = {
+        done() { clearTimeout(timer); done(c) },
+        failed(error) { clearTimeout(timer); failed(error) }
+      }
       // The certificate counts for nothing, only the key in it: it must be the one that stands in the address.
       let known = path !== undefined
       if (!known) {
@@ -76,7 +85,7 @@ class Connection {
     this.broken = error
     this.#socket.destroy()
     this.#hello?.failed(error)
-    for (const w of this.waiting.slice(this.first)) w.failed(error)
+    for (const w of this.waiting.slice(this.first)) { clearTimeout(w.timer); w.failed(error) }
     this.waiting = []
     this.first = 0
   }
@@ -94,7 +103,13 @@ class Connection {
       out.end()
     } catch (error) { out.n = from; return Promise.reject(error) }
     if (!this.#planned) { this.#planned = true; queueMicrotask(() => this.#send()) }
-    return new Promise((done, failed) => { this.waiting.push({ number, done, failed }); if (this.load === 1) this.#hold() })
+    return new Promise((done, failed) => {
+      // Replies are ordered. Retiring this connection also rejects other pending
+      // requests, whose writes could already have reached the server.
+      const timer = this.#requestTimeoutMs ? setTimeout(() => this.end(new ConnectionError("request timed out")), this.#requestTimeoutMs) : null
+      this.waiting.push({ number, done, failed, timer })
+      if (this.load === 1) this.#hold()
+    })
   }
   #send() {
     this.#planned = false
@@ -123,8 +138,10 @@ class Connection {
       const n = v.getUint32(at, true)
       if (n < 5) throw new ConnectionError("the server sent something that is no answer")
       if (all.length - at < n + 4) { this.#need = n + 4; break }
-      const w = this.waiting[this.first++]
+      const w = this.waiting[this.first]
       if (w === undefined || w.number !== v.getUint32(at + 4, true)) throw new ConnectionError("the server sent an answer to nothing")
+      this.first++
+      clearTimeout(w.timer)
       w.done({ status: all[at + 8], r: new Reader(all.subarray(at + 9, at + 4 + n)) })
       at += n + 4
     }
@@ -145,8 +162,11 @@ function placeOf(where) {
   return { host: m[3].replace(/^\[|\]$/g, ""), port: Number(m[4]), tls: identity(secret), server }
 }
 /** Connects to a server. More `connections` than one only help when single answers are very large. */
-export async function connect(where, { connections = 1 } = {}) {
-  const place = placeOf(where)
+export async function connect(where, { connections = 1, connectTimeoutMs = 0, requestTimeoutMs = 0 } = {}) {
+  for (const [option, value] of Object.entries({ connectTimeoutMs, requestTimeoutMs })) {
+    if (!Number.isInteger(value) || value < 0 || value > 2147483647) throw new RangeError("EmperorDB: invalid " + option)
+  }
+  const place = { ...placeOf(where), connectTimeoutMs, requestTimeoutMs }
   if (!Number.isInteger(connections) || connections < 1) throw new RangeError("EmperorDB: connections is a number from 1 on")
   const db = new Client(() => Connection.open(place), connections)
   await db.ping()
@@ -216,7 +236,7 @@ export class Client {
   }
   async bucket(name) {
     const bucket = new Bucket(this, name)
-    this.#number(await this.#connection(), bucket)
+    await this.#number(await this.#connection(), bucket)
     return bucket
   }
   /**

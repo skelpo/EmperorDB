@@ -249,6 +249,14 @@ final class Table {
           return rows;
         });
       });
+  void buildIndexes() {
+    int code;
+    do {
+      code = c.table_tidy(_table, 1000);
+    } while (code == 11);
+    _check(code);
+  }
+
   int sum(String field) => _query('', (q) {
         _check(c.group_by(q, nullptr, 0, 1));
         final n = c.group_total(q, _fields[field]!.$1);

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 
 const out = process.argv[2] ?? "out/site", root = join(import.meta.dirname, ".."), read = f => readFileSync(join(root, f), "utf8")
 const SITE = "https://emperordb.dev", REPO = "https://github.com/skelpo/EmperorDB", VERSION = "0.3.0"
+const released = file => read(`docs/releases/${VERSION}/${file}`)
 const INSTALL = "npm install emperordb"
 const WHAT = "A native database for indexed records, relationships and key/value storage. Embed it in your app or serve the same folder to several workers."
 
@@ -96,7 +97,7 @@ function html(md) {
 }
 const contents = md => { let fenced = false; return md.split("\n").filter(l => { if (l.startsWith("```")) fenced = !fenced; return !fenced && l.startsWith("## ") }).map(l => l.slice(3)) }
 // Links in the files of the repository, as they are on the site.
-const links = md => md.replaceAll(SITE+"/languages/", "/languages/").replace(/\]\((?:\.\.\/)?(examples|BENCHMARKS\.md|(?:docs\/)?guide\.md|https:\/\/github\.com\/skelpo\/EmperorDB\/blob\/main\/docs\/server\.md)\)/g, (_, f) => `](${{ examples: "/examples/", "BENCHMARKS.md": "/benchmarks/", "docs/guide.md": "/docs/", "guide.md": "/docs/" }[f] ?? "/server/"})`)
+const links = md => md.replaceAll("]("+SITE+"/", "](/").replace(/\]\((?:\.\.\/)?(examples|BENCHMARKS\.md|(?:docs\/)?guide\.md|https:\/\/github\.com\/skelpo\/EmperorDB\/blob\/main\/docs\/server\.md)\)/g, (_, f) => `](${{ examples: "/examples/", "BENCHMARKS.md": "/benchmarks/", "docs/guide.md": "/docs/", "guide.md": "/docs/" }[f] ?? "/server/"})`)
 
 // ---- The pages ----
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ffb81c"/><path d="M32 8c13 0 20 9 20 22 0 16-7 28-20 28S12 46 12 30C12 17 19 8 32 8Z" fill="#14120f"/><path d="M32 34c9 0 13 6 13 13 0 6-5 11-13 11s-13-5-13-11c0-7 4-13 13-13Z" fill="#fff"/><path d="M26 25h12l-6 9Z" fill="#ff7a4d"/></svg>`
@@ -163,7 +164,7 @@ th,td{text-align:left;vertical-align:top;padding:10px 16px;border-bottom:1px sol
 .bars .us i{background:var(--gold)}.bars .us span{font-weight:650}.bars span:last-child{font-variant-numeric:tabular-nums}
 .clients .card p{margin:18px 0 0}.clients{padding:0;margin:20px 0 0;border:none}.clients legend{font-weight:600;margin-bottom:8px}
 .clients input{accent-color:var(--link)}.clients label{padding:8px 14px 8px 5px;cursor:pointer}
-#one:checked~.many,#ten:checked~.single,#reads:checked~.writes,#writes:checked~.reads{display:none}
+#prepared:checked~.orm,#orm:checked~.prepared,#one:checked~.many,#ten:checked~.single,#reads:checked~.writes,#writes:checked~.reads{display:none}
 .results table,.results .scroll{width:100%}.results tr>:nth-child(n+2){text-align:right}
 .results th small{display:block;color:var(--soft);font-size:14px;font-weight:400}.results th a{font-weight:650}
 .results td{vertical-align:middle}.results td:last-child{font-weight:650}.results .scroll{margin-bottom:20px}
@@ -222,7 +223,7 @@ function page(path, title, about, body, md) {
 <link rel=canonical href="${SITE}${path}"><link rel=alternate type="text/markdown" href="${path}index.md"><link rel=icon href="/icon.svg" type="image/svg+xml"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(about)}"><meta property="og:url" content="${SITE}${path}"><meta property="og:type" content=website><link rel=stylesheet href="${STYLE}"></head>
 <body><header><div class=in><a class=name href="/">${MARK}EmperorDB</a>${NAV.map(([u, n]) => `<a href="${u}"${path.startsWith(u) ? " aria-current=page" : ""}>${n}</a>`).join("")}</div></header>
 <main>${body}</main>
-<footer><div class=in><span>EmperorDB ${VERSION}, MIT licence, by <a href="https://skelpo.com">Skelpo GmbH</a></span><a href="${path}index.md">This page as text</a><a href="/llms.txt">For language models</a>@@LEGAL@@</div></footer>
+<footer><div class=in><span>EmperorDB ${VERSION}, MIT licence, by <a href="https://skelpo.com">Skelpo GmbH</a></span><a href="${path}index.md">This page as text</a><a href="/status/">SDK status</a><a href="/recovery/">Recovery</a><a href="/llms.txt">For language models</a>@@LEGAL@@</div></footer>
 ${path === "/" ? `<script src="/tabs.js?${stamp(TABS)}"></script>` : ""}<script src="/copy.js?${stamp(COPY)}"></script></body></html>
 `.replace("@@LEGAL@@", process.env.LEGAL ? `<a href="${process.env.LEGAL}">Imprint</a>` : ""))
 }
@@ -270,15 +271,22 @@ for (const [d, name, files, [needs, run]] of EXAMPLES) {
   page("/examples/", "EmperorDB examples", about, doc(`<h1>Examples</h1><p>${about} Each one is tested: all of them print exactly the same.</p>${others("")}<h2>What they print</h2>${code(printed)}`), md)
 }
 {
-  const guide = links(read("docs/guide.md")), header = read("include/emperordb.h").trimEnd()
+  const guide = links(released("guide.md")), header = released("emperordb.h").trimEnd()
   const md = `${guide.trimEnd()}\n\n## The C interface\n\nThe [language SDKs](/languages/) wrap these native functions. Here is the full C header.\n\n\`\`\`c\n${header}\n\`\`\`\n`
   page("/docs/", "EmperorDB docs", "How to use EmperorDB, step by step: install, open, save, tables, queries, transactions, backup, errors, limits.",
     doc(html(md), ["On this page", sections(md)]), md)
 }
 {
-  const md = links(read("docs/server.md"))
+  const md = links(released("server.md"))
   page("/server/", "The EmperorDB server", "How to run EmperorDB as a server for several programs: start it, give each app a key, use it from JavaScript, transactions, errors, backups, speed, limits.",
     doc(html(md), ["On this page", sections(md)]), md)
+}
+for (const [id,title,about] of [
+  ["status","EmperorDB SDK and installation status","Published packages, source SDKs, tested platforms and remaining release work."],
+  ["recovery","EmperorDB backup, restore and upgrade","Build the verification utility, rehearse a restore and check a database before switching versions."]
+]) {
+  const md = links(read(`docs/${id}.md`))
+  page(`/${id}/`, title, about, doc(html(md), ["On this page", sections(md)]), md)
 }
 const frameworks = read("integrations/RESULTS.md").replace(/\]\((?!https?:|#)([^)]+)\)/g,
   (_, file) => `](${REPO}/${file.endsWith(".md") ? "blob" : "tree"}/main/integrations/${file})`)
@@ -299,17 +307,35 @@ function bars({ label, values, names, max, note }) {
 const http = bench.split("\n\n").find(t => t.startsWith("| Workload | Clients | Standalone TLS | Embedded | MySQL | PostgreSQL |"))
 if (!http) throw new Error("Missing HTTP comparison in BENCHMARKS.md")
 const httpRows = http.split("\n").slice(2).map(row => row.split("|").slice(1, -1).map(c => c.trim()))
-const httpMax = Math.max(...httpRows.flatMap(row => row.slice(2, 6)))
-const charts = clients => ["Express / TypeORM", "Fastify / Sequelize"].map(label => {
-  const row = httpRows.find(r => r[0] === label && r[1] === clients)
-  if (!row || row.length !== 7 || !row.slice(2, 6).every(v => Number.isFinite(+v) && +v > 0)) throw new Error(`Missing HTTP times for ${label}, ${clients} clients`)
-  const [, , server, embedded, mysql, postgres, saved] = row
-  if (!/^[+-]\d+\.\d%$/.test(saved) || Math.abs(parseFloat(saved) - 100 * (1 - embedded / server)) > 0.1) throw new Error(`Check the savings for ${label}, ${clients} clients`)
-  const note = `Embedding took <b>${saved.slice(1)} ${saved.startsWith("-") ? "more" : "less"} time</b> than the EmperorDB server.`
-  return bars({ label, values: [embedded, server, mysql, postgres], names: ["EmperorDB embedded", "EmperorDB server", "MySQL", "PostgreSQL"], max: httpMax, note })
+// The server report also records the prepared Express control and request p99.
+const report = read("integrations/servers/results.md").split("\n")
+  .filter(line => /^\| (Express|Fastify) \/ /.test(line))
+  .map(line => line.split("|").slice(1,-1).map(cell => cell.trim()))
+const measures = report.map(([label,clients,mysql,postgres,server,embedded]) => {
+  const values = [embedded,server,mysql,postgres].map(cell => cell.split(" / "))
+  if (values.some(v => v.length !== 3 || v.some(n => !Number.isFinite(+n) || +n <= 0))) throw Error("Invalid HTTP results for "+label)
+  return {label,clients,elapsed:values.map(v=>v[0]),p99:values.map(v=>v[2])}
+})
+const httpMax = Math.max(...measures.flatMap(r=>r.elapsed))
+const prepared = "Express / Prepared"
+const databases = ["EmperorDB embedded", "EmperorDB server", "MySQL", "PostgreSQL"]
+const charts = (clients, control = false) => (control ? [prepared] : ["Express / TypeORM", "Fastify / Sequelize"]).map(label => {
+  const row = measures.find(r => r.label === label && r.clients === clients)
+  if (!row) throw Error("Missing HTTP results for "+label)
+  const [embedded,server,mysql,postgres] = row.elapsed
+  const saved = 100 * (1 - embedded / server)
+  if (!control) {
+    const summary = httpRows.find(r => r[0] === label && r[1] === clients)
+    if (!summary || summary.slice(2,6).join() !== [server,embedded,mysql,postgres].join() ||
+        Math.abs(parseFloat(summary[6])-saved) > 0.1) throw Error("HTTP benchmark summary drift for "+label)
+  }
+  const note = `Embedding took <b>${Math.abs(saved).toFixed(1)}% ${saved < 0 ? "more" : "less"} time</b> than the EmperorDB server.` +
+    `<br>Median p99 per request<br>${row.p99.map((v,i)=>databases[i]+" "+v+" ms").join("<br>")}`
+  return bars({ label, values: row.elapsed, names: databases, max: httpMax, note })
 }).join("")
+const preparedRows = report.filter(r=>r[0]===prepared).map(r=>"| "+r.slice(0,6).join(" | ")+" |").join("\n")
 const APPS = "Express and Fastify under load"
-const REQUESTS = "With EmperorDB 0.3.0 we timed 1,000 HTTP reads after warm-up. Express used a TypeORM model and Fastify used a Sequelize model. Each request looked up one post by slug in a table of 10,000 rows. SQL used the ORM query API. Both EmperorDB paths used native tables."
+const REQUESTS = "With EmperorDB 0.3.0 we timed 1,000 HTTP reads after warm-up. Express used a TypeORM model and Fastify used a Sequelize model. Each request looked up one post by slug in a table of 10,000 rows. Choose ORM queries or the Express control with prepared SQL. Only Express has prepared HTTP results. Both EmperorDB paths used native tables."
 const SETUP = "Median milliseconds over four rounds on one busy Apple M1 Max, 31 December 2026. Lower is faster. The EmperorDB server used TLS and the SQL servers used plain TCP on loopback."
 const SQL_RESULTS = "With ten clients, the EmperorDB server took 13.7% less time than PostgreSQL in Express and 34.6% less in Fastify. With one client, PostgreSQL finished slightly ahead of the server in Fastify. Prepared SQL beat the server in Express at both client counts."
 const DETAILS = `[Try the Node.js plugins](${REPO}/tree/main/integrations) · [See the prepared queries and p99 latency](${REPO}/blob/main/integrations/servers/results.md) · [Run the tests](/benchmarks/#app-server-and-database-server) · [ORM and cache results](/benchmarks/#node-js-plugins)`
@@ -497,6 +523,12 @@ ${REQUESTS}
 
 ${http}
 
+Prepared control with elapsed ms per 1,000 reads, reads per second and p99 request ms in each cell.
+
+| Workload | Clients | MySQL | PostgreSQL | EmperorDB TLS | Embedded |
+|---|---|---|---|---|---|
+${preparedRows}
+
 ${SETUP}
 
 ${SQL_RESULTS}
@@ -555,7 +587,7 @@ ${YOU}
 
 const band = (body, id = "") => `<div class=band${id ? ` id="${id}"` : ""}><div class=in>${body}</div></div>`
 const lead = s => `<p class=lead>${s}</p>`
-page("/", "EmperorDB · Embedded database and standalone server", WHAT, `<div class="band hero"><div class=in><div class=text><h1>${HEADLINE} <span>${PROMISE}</span></h1><p>${SUBHEAD}</p><div class=go><a href="#start">Start in three steps</a><a href="#frameworks">Compare nine frameworks</a></div><p class=meta>${FACTS}</p></div>${TOP}</div></div>
+page("/", "EmperorDB · Embedded database and standalone server", WHAT, `<div class="band hero"><div class=in><div class=text><h1>${HEADLINE} <span>${PROMISE}</span></h1><p>${SUBHEAD}</p><div class=go><a href="#start">Start in three steps</a><a href="#frameworks">Compare nine frameworks</a></div><p class=meta>${FACTS} · <a href="/status/">SDK status</a></p></div>${TOP}</div></div>
 ${band(`<h2>${GROW}</h2>${diagram("deployment")}<div class="two compare"><div><h3>${LOCAL}</h3><p>${inline(LOCAL_NOTE)}</p>${code(OPEN_LOCAL, "js")}</div>
 <div><h3>${SERVER}</h3><p>${inline(SERVER_NOTE)}</p>${code(OPEN_SERVER, "js")}</div></div><p>${inline(LIMIT)}</p>`, "deployment")}
 ${band(`<h2>${MODEL}</h2>${lead(STORY)}${diagram("records")}${EXPLORE}<p>${inline(SCHEMA)}</p><p>${inline(TRY)}</p>`, "queries")}
@@ -565,7 +597,10 @@ ${band(`<h2>${APPS}</h2>${lead(REQUESTS)}
 <fieldset class=clients><legend>Concurrent clients</legend>
 <input type=radio name=clients id=one><label for=one>1 client</label>
 <input type=radio name=clients id=ten checked><label for=ten>10 clients</label>
-<div class="cards single">${charts("1")}</div><div class="cards many">${charts("10")}</div></fieldset>
+<br><input type=radio name=sql id=orm checked><label for=orm>ORM</label>
+<input type=radio name=sql id=prepared><label for=prepared>Prepared SQL</label>
+<div class="cards single orm">${charts("1")}</div><div class="cards many orm">${charts("10")}</div>
+<div class="cards single prepared">${charts("1",true)}</div><div class="cards many prepared">${charts("10",true)}</div></fieldset>
 <p class=small>${SETUP}</p><p>${SQL_RESULTS}</p><p>${inline(DETAILS)}</p>`, "frameworks")}
 ${band(`<h2>${COMPARE}</h2>${lead(MODES)}
 <fieldset class="clients results"><legend>Compare operations</legend>
@@ -581,7 +616,7 @@ ${band(`<h2>Who makes it?</h2>${lead(inline(YOU))}`)}`, home)
 
 buildGuides({page,code,read,esc,inline,band,site:SITE,version:VERSION})
 file("tabs.js", TABS); file("style.css", CSS); file("copy.js", COPY); file("icon.svg", ICON)
-const order = ["/", "/docs/", "/server/", "/benchmarks/", "/benchmarks/frameworks/", "/languages/", ...guides.map(l => url(l.id)), "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
+const order = ["/", "/docs/", "/server/", "/status/", "/recovery/", "/benchmarks/", "/benchmarks/frameworks/", "/languages/", ...guides.map(l => url(l.id)), "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
 file("llms.txt", `# EmperorDB\n\n> ${WHAT} For JavaScript, Python, C, Rust, Go, Java and more, on macOS and Linux. Version ${VERSION}, MIT licence.\n\nEverything on one page: ${SITE}/llms-full.txt\n\n## Pages\n\n${order.map(p => `- [${p.title}](${SITE}${p.path}index.md): ${p.about}`).join("\n")}\n\n## Source\n\n- [Repository](${REPO})\n`)
 file("llms-full.txt", order.map(p => `<!-- ${SITE}${p.path} -->\n\n${p.md.trimEnd()}\n`).join("\n\n"))
 file("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`)

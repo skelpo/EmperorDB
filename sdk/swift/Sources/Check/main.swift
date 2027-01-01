@@ -3,10 +3,11 @@ import Foundation
 
 let db = try Database("data")
 let b = try db.bucket("settings")
-guard try b.get("seed") == Data([255, 0]) else { fatalError() }
 try b.put("cover", "Night skies")
 try b.put("blob", Data([0, 255]))
+guard try b.get("blob") == Data([0, 255]) else { fatalError() }
 let t = try db.table("posts", "id i64, slug text, views i32 = 0; unique slug")
+try t.buildIndexes()
 let id = try t.insert(["slug": .text("night"), "views": .i32(7)])
 try db.transaction { try t.update(id, ["views": .i32(9)]) }
 do {

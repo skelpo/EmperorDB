@@ -4,12 +4,13 @@ public class Check {
   public static void main(String[] args) {
     try (var db = new Database("data")) {
       var b = db.bucket("settings");
-      if (!Arrays.equals(b.get("seed"), new byte[] {-1, 0}))
-        throw new AssertionError();
       b.put("cover", "Night skies");
       b.put("blob", new byte[] {0, -1});
+      if (!Arrays.equals(b.get("blob"), new byte[] {0, -1}))
+        throw new AssertionError();
       var t =
           db.table("posts", "id i64, slug text, views i32 = 0; unique slug");
+      t.buildIndexes();
       long id = t.insert(Map.of("slug", "night", "views", 7));
       db.transaction(() -> {
         t.update(id, Map.of("views", 9));

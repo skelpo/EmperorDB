@@ -234,6 +234,14 @@ public final class Table {
       return results
     }
   }
+  public func buildIndexes() throws {
+    var code: Int32
+    repeat {
+      code = emperor_table_tidy(try table(), 1000)
+    } while code == 11
+    try check(code)
+  }
+
   public func sum(_ key: String) throws -> Int64 {
     let q = try emperor_query_new(table(), nil, 0)!
     defer { emperor_query_free(q) }

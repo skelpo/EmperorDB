@@ -201,6 +201,13 @@ pub const Table = struct {
         });
         return .{ .table = self, .h = q };
     }
+    pub fn buildIndexes(self: Table) !void {
+        while (true) {
+            const code = c.emperor_table_tidy(try self.live(), 1000);
+            if (code != c.EMPEROR_MORE) return check(code);
+        }
+    }
+
     pub fn sum(self: Table, name: []const u8) !i64 {
         var query = try self.find("", &.{});
         defer query.deinit();

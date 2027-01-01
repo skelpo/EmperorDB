@@ -1,5 +1,7 @@
 # EmperorDB guide
 
+**Development branch.** See the [released guide](https://emperordb.dev/docs/), [SDK status](status.md) and [restore procedure](recovery.md).
+
 EmperorDB is a database that runs inside your program. There is no server to install or to start. You open a folder, and that folder is the database. When several programs need the same data at the same time, use the [server](https://github.com/skelpo/EmperorDB/blob/main/docs/server.md).
 
 It stores data in two ways:
@@ -195,6 +197,8 @@ If your ids are texts, say which field has them with `key`: `customers.by("custo
 
 ### Totals
 
+**Unreleased options.** Ordering and filtering groups by totals and summing field differences require a matching development build. The 0.3.0 examples stop before those options.
+
 ```js
 orders.group("status", { orders: "count", revenue: "sum total", last: "max createdAt" })
 // [{ status: "open", orders: 12, revenue: 48000n, last: 1767139200000n }, …]
@@ -328,6 +332,7 @@ After 3, 4 or 6 the database takes no further calls. Close it and open it again:
 You only need this to change EmperorDB, or for a system without a ready library. It takes [Perry](https://github.com/PerryTS/perry), the compiler for TypeScript, as a nightly build of 29 December 2026 or later: get it from the [releases of Perry](https://github.com/PerryTS/perry/releases). Version 0.5.1665 is too old.
 
     git clone https://github.com/skelpo/EmperorDB && cd EmperorDB
-    (cd vendor/perry-native && npm install && npm run build) && npm install
+    npm ci --ignore-scripts
+    npm run build:native
     PERRY=/path/to/perry lib/build.sh out/lib
     PERRY=/path/to/perry examples/run.sh out/lib

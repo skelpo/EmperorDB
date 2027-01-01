@@ -1,6 +1,8 @@
 # EmperorDB
 
-**[emperordb.dev](https://emperordb.dev)** · [Guide](docs/guide.md) · [Standalone server](docs/server.md) · [Frameworks](#orm-and-web-framework-plugins) · [Language SDKs](sdk) · [Examples](examples) · [Benchmarks](BENCHMARKS.md)
+[SDK and installation status](docs/status.md) · [![SDK checks](https://github.com/skelpo/EmperorDB/actions/workflows/sdk.yml/badge.svg?branch=main)](https://github.com/skelpo/EmperorDB/actions/workflows/sdk.yml)
+
+**[emperordb.dev](https://emperordb.dev)** · [Guide](https://emperordb.dev/docs/) · [Standalone server](https://emperordb.dev/server/) · [Recovery](docs/recovery.md) · [Frameworks](#orm-and-web-framework-plugins) · [Language SDKs](sdk) · [Examples](examples) · [Benchmarks](BENCHMARKS.md)
 
 **Start with a folder. Share the same database from a server.** EmperorDB is a native database for applications that need indexed records, relationships and key/value storage together. You can start inside one process, then let several workers use the same files through `emperordb-server`. There is no export or data conversion step.
 
@@ -20,6 +22,28 @@ One process owns the writable folder. Embed the library to run reads and writes 
 For Node.js, Bun, Deno and programs compiled by Perry, install the JavaScript package.
 
     npm install emperordb
+
+On Node.js 26.1 or later, save this as `quick.mjs` and run `node --experimental-ffi quick.mjs`. Keep one writer per folder and make a backup before upgrading. File formats can change before 1.0.
+
+```js
+import { open } from "emperordb"
+
+const db = open("data")
+try {
+  const settings = db.bucket("settings")
+  settings.put("cover", "Night skies")
+  db.commit()
+  console.log(settings.getText("cover"))
+} finally {
+  db.close()
+}
+```
+
+From an EmperorDB checkout, install the native library locally with Python 3 and curl. The installer checks the 0.3.0 SHA-256 before extraction. It can also use a downloaded archive with `--archive FILE`.
+
+    python3 sdk/install.py && . ./out/native/env.sh
+
+Source the environment file again in each new shell. Run `unset EMPERORDB` before switching back to npm so it loads its bundled library. [SDK installation and platform support](sdk) · [Development API](docs/guide.md)
 
 For Rust, run `cargo add emperordb` and set `EMPERORDB_LIB_DIR` to the unpacked native library directory. The [crate](https://crates.io/crates/emperordb) links the static archive. [Choose a language](https://emperordb.dev/languages/) for the other packages.
 
@@ -182,7 +206,8 @@ The [SDK guide](sdk/rust) covers typed fields, transactions, indexed queries and
 
 This needs [Perry](https://github.com/PerryTS/perry), for now as a [nightly build](https://github.com/PerryTS/perry/releases) of 29 December 2026 or later: version 0.5.1665 cannot compile the engine yet. A program that only uses the library does not need Perry.
 
-    (cd vendor/perry-native && npm install && npm run build) && npm install
+    npm ci --ignore-scripts
+    npm run build:native
     PERRY=perry lib/build.sh out/lib      # libemperordb.dylib or .so, libemperordb.a, emperordb.h
     PERRY=perry examples/run.sh out/lib   # the examples, in all languages this computer has
 
@@ -230,7 +255,7 @@ After a crash, the engine recovers from the checkpoint and complete log groups. 
 
 ## Tests
 
-Run `sdk/test.sh out/lib` for the SDKs or append individual names such as `python go cpp`. Each new binding reads a binary value from Python, rolls back a failed write and creates a backup. Python reopens both copies to check the stored record and aggregate. Run `node site/check-samples.mjs out/lib` for the executable language guides. [Toolchains and setup](sdk)
+Run `sdk/test.sh out/lib` for the SDKs or append individual names such as `python go cpp`. Each experimental binding runs on both an empty folder and 1,001 existing records, builds the index, rolls back a failed write and creates a backup. Python reopens both copies to check the stored record and aggregate. Run `node site/check-samples.mjs out/lib` for the executable language guides. [Toolchains and setup](sdk)
 
 `PERRY=perry DATA=<empty folder> test/all.sh` runs everything as compiled programs in a few minutes, and `test/all.sh long` the long version. It passes on macOS (M1), Linux (x86-64) and Windows 11 (x86-64).
 
@@ -242,7 +267,7 @@ Run `sdk/test.sh out/lib` for the SDKs or append individual names such as `pytho
 - **Twins:** the engines in TypeScript, Rust and Blood must write the same files, byte for byte.
 - **Planted mistakes:** `node test/plant.ts <test>` puts some hundred mistakes into the engine, one at a time; the tests must catch each.
 
-Many run in Node.js too, without a compiler: `node test/tree.ts`, or `test/sim.sh out/sim && (cd out/sim && node test/crash.ts)`.
+For a clean checkout use Node.js 26 and run `npm ci --ignore-scripts`, `npm test`, `npm run test:tree` and `npm run check`. These build the vendored bindings automatically. Run the disk simulator with `test/sim.sh out/sim && (cd out/sim && node test/crash.ts)`.
 
 ## What is where
 

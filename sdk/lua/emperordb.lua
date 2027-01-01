@@ -110,6 +110,14 @@ local function row(t, fn)
   live(t.db)
   return using(c.emperor_row_new(t.h), c.emperor_row_free, fn)
 end
+local function integer(value, kind)
+  if kind == "i64" and ffi.istype("int64_t", value) then return value end
+  local low, high = -9007199254740991, 9007199254740991
+  if kind == "i32" then low, high = -2147483648, 2147483647 end
+  assert(type(value) == "number" and value >= low and value <= high and value % 1 == 0,
+    "expected an exact " .. kind .. " integer")
+  return value
+end
 local function apply(op, args, kind, value)
   if value == M.null then kind = "null"
   elseif kind == "text" or kind == "bytes" then
@@ -118,7 +126,7 @@ local function apply(op, args, kind, value)
     args[#args+1] = value
     args[#args+1] = #value
   else
-    assert(kind == "i64" or kind == "i32" or kind == "bool")
+    if kind ~= "bool" then integer(value, kind) end
     args[#args+1] = value
   end
   check(c["emperor_"..op.."_"..kind](unpack(args)))
@@ -149,19 +157,19 @@ function Table:insert(fields)
 end
 function Table:update(id, fields)
   row(self, function(r)
-    check(c.emperor_set_i64(r,0,id))
+    check(c.emperor_set_i64(r,0,integer(id,"i64")))
     set(self,r,fields,true)
     check(c.emperor_update(r))
   end)
 end
 function Table:get(id)
   return row(self, function(r)
-    if found(c.emperor_read(r,id)) then return snapshot(self,r) end
+    if found(c.emperor_read(r,integer(id,"i64"))) then return snapshot(self,r) end
   end)
 end
 function Table:delete(id)
   live(self.db)
-  return found(c.emperor_delete_row(self.h,id))
+  return found(c.emperor_delete_row(self.h,integer(id,"i64")))
 end
 local function query(t, index, fn)
   live(t.db)
@@ -183,6 +191,13 @@ function Table:find(index, ...)
     end)
   end)
 end
+function Table:build_indexes()
+  live(self.db)
+  local code
+  repeat code = c.emperor_table_tidy(self.h, 1000) until code ~= 11
+  check(code)
+end
+
 function Table:sum(field)
   return query(self,"",function(q)
     check(c.emperor_group_by(q,"",0,1))

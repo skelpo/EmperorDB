@@ -1,21 +1,20 @@
 # EmperorDB for C#
 
-Run the commands from the root of an EmperorDB checkout. For native builds download the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and replace `/absolute/path/to/extracted-library` with its unpacked directory. The programs use a fresh working directory and write `settings["cover"] = "Night skies"` to a database named `data`.
+[SDK status and checks](https://emperordb.dev/status/) · [Native releases](https://github.com/skelpo/EmperorDB/releases)
+
+The npm and Cargo demos work outside a checkout. For Rust, extract the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and substitute its absolute path. For the other native demos, run from the root of a pinned EmperorDB checkout with Python 3 and curl. The installer verifies the release SHA-256 before extraction and sets up a local environment under `out/native`. Run `. ./out/native/env.sh` in each new shell before building or running your app. Keep the extracted library available at runtime for dynamic bindings.
 
 ## Store local .NET data with a disposable database
 
 Add the EmperorDB C# project to a .NET 10 app. Use disposable handles, byte arrays, dictionary records and transactions from managed code.
 
-You need .NET 10 SDK and the shared native library.
+You need .NET 10 SDK and the shared native library. Run `dotnet add reference /path/to/EmperorDB/sdk/dotnet/EmperorDB/EmperorDB.csproj` in your project.
+
+This SDK is experimental and embedded. Run `python3 sdk/install.py && . ./out/native/env.sh` before using it. For offline installation pass `--archive /path/to/release.tar.gz` to the installer.
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 dotnet new console -n Cover -f net10.0
 cd Cover

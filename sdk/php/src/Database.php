@@ -230,6 +230,14 @@ final class Table
         } finally { $this->c->emperor_query_free($q); }
     }
 
+    public function buildIndexes(): void
+    {
+        do {
+            $code = $this->c->emperor_table_tidy(($this->table)(), 1000);
+        } while ($code === 11);
+        self::check($code);
+    }
+
     public function sum(string $field): int
     {
         $q = $this->c->emperor_query_new(($this->table)(), '', 0);

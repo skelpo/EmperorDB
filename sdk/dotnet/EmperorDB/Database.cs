@@ -220,6 +220,13 @@ public sealed class Database : IDisposable
             }
             finally { query_free(q); }
         }
+        public void BuildIndexes()
+        {
+            int code;
+            do { code = table_tidy(Handle, 1000); } while (code == 11);
+            Check(code);
+        }
+
         public long Sum(string field)
         {
             var q = query_new(Handle, [], 0);

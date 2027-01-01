@@ -1,0 +1,40 @@
+name: SDK and documentation checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "26" }
+      - run: npm ci --ignore-scripts
+      - run: npm test && npm run check
+      - name: Check generated bindings, guides, stable API and links
+        run: |
+          python3 sdk/generate.py
+          node site/sdk-docs.mjs
+          git diff --exit-code -- sdk site/samples
+          node site/build.mjs out/site
+          python3 site/check.py out/site
+      - name: Install, verify and exercise the published native library
+        run: |
+          python3 sdk/install.py
+          python3 sdk/install.py
+          . ./out/native/env.sh
+          cmp "$LIB/emperordb.h" docs/releases/0.3.0/emperordb.h
+          if python3 sdk/install.py --archive README.md; then exit 1; fi
+          sdk/test.sh "$LIB" python go cpp rust
+          node site/check-samples.mjs "$LIB" typescript javascript rust go cpp c python

@@ -2,10 +2,11 @@
 require __DIR__.'/../php/src/Database.php';
 $db = new EmperorDB\Database('data');
 $b = $db->bucket('settings');
-if ($b->get('seed') !== "\xff\0") throw new Exception();
 $b->put('cover', 'Night skies');
 $b->put('blob', "\0\xff");
+if ($b->get('blob') !== "\0\xff") throw new Exception();
 $t = $db->table('posts', 'id i64, slug text, views i32 = 0; unique slug');
+$t->buildIndexes();
 $id = $t->insert(['slug'=>'night', 'views'=>7]);
 $db->transaction(fn() => $t->update($id, ['views'=>9]));
 try {

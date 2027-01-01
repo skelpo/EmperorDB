@@ -5,13 +5,14 @@ pub fn main() !void {
     defer d.deinit();
     const a = std.heap.page_allocator;
     const b = try d.bucket("settings");
-    const seed = (try b.get(a, "seed")).?;
-    defer a.free(seed);
-    try std.testing.expectEqualStrings("\xff\x00", seed);
     try b.put("cover", "Night skies");
     try b.put("blob", "\x00\xff");
+    const blob = (try b.get(a, "blob")).?;
+    defer a.free(blob);
+    try std.testing.expectEqualStrings("\x00\xff", blob);
     var t = try d.table("posts", "id i64, slug text, views i32 = 0; unique slug");
     defer t.deinit();
+    try t.buildIndexes();
     const id = try t.insert(.{ .slug = "night", .views = 7 });
     {
         var tx = try d.begin();

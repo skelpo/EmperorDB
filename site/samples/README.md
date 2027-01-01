@@ -1,16 +1,27 @@
 # EmperorDB language samples
 
-Run the commands from the root of an EmperorDB checkout. For native builds download the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and replace `/absolute/path/to/extracted-library` with its unpacked directory. The programs use a fresh working directory and write `settings["cover"] = "Night skies"` to a database named `data`. After the program exits, run `emperordb-server data` from the directory in which it ran to share the result.
+[SDK status and checks](https://emperordb.dev/status/) · [Native releases](https://github.com/skelpo/EmperorDB/releases)
+
+The npm and Cargo demos work outside a checkout. For Rust, extract the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and substitute its absolute path. For the other native demos, run from the root of a pinned EmperorDB checkout with Python 3 and curl. The installer verifies the release SHA-256 before extraction and sets up a local environment under `out/native`. Run `. ./out/native/env.sh` in each new shell before building or running your app. Keep the extracted library available at runtime for dynamic bindings. After the program exits, run `emperordb-server data` from the directory in which it ran to share the result.
 
 ## TypeScript
 
 [Language guide](https://emperordb.dev/languages/typescript/) · [Source](cover.mts)
 
 ```sh
-export ROOT="$PWD"
 cd "$(mktemp -d)"
+unset EMPERORDB
 npm install emperordb
-cp "$ROOT/site/samples/cover.mts" .
+cat > cover.mts <<'SOURCE'
+import { open, type Bucket } from "emperordb"
+
+const db = open("data")
+const settings: Bucket = db.bucket("settings")
+
+settings.put("cover", "Night skies")
+db.commit()
+db.close()
+SOURCE
 node --experimental-ffi cover.mts
 ```
 
@@ -19,10 +30,19 @@ node --experimental-ffi cover.mts
 [Language guide](https://emperordb.dev/languages/javascript/) · [Source](cover.mjs)
 
 ```sh
-export ROOT="$PWD"
 cd "$(mktemp -d)"
+unset EMPERORDB
 npm install emperordb
-cp "$ROOT/site/samples/cover.mjs" .
+cat > cover.mjs <<'SOURCE'
+import { open } from "emperordb"
+
+const db = open("data")
+const settings = db.bucket("settings")
+
+settings.put("cover", "Night skies")
+db.commit()
+db.close()
+SOURCE
 node --experimental-ffi cover.mjs
 ```
 
@@ -31,14 +51,22 @@ node --experimental-ffi cover.mjs
 [Language guide](https://emperordb.dev/languages/rust/) · [Source](cover.rs)
 
 ```sh
-export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
+export EMPERORDB_LIB_DIR=/absolute/path/to/extracted-library
 cd "$(mktemp -d)"
 cargo new --bin cover
 cd cover
 cargo add emperordb
-cp "$ROOT/site/samples/cover.rs" src/main.rs
+cat > src/main.rs <<'SOURCE'
+use emperordb::{Database, Result};
+
+fn main() -> Result<()> {
+    let db = Database::open("data")?;
+    let settings = db.bucket("settings")?;
+
+    settings.put("cover", "Night skies")?;
+    db.commit()
+}
+SOURCE
 cargo run --release
 ```
 
@@ -48,12 +76,7 @@ cargo run --release
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 go mod init example.com/cover
 go mod edit -replace github.com/skelpo/EmperorDB/sdk/go="$ROOT/sdk/go"
@@ -70,12 +93,7 @@ go build -ldflags="-w -extldflags=-Wl,-rpath,$LIB" -o cover .
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 python3 -m venv .venv
 .venv/bin/python -m pip install "$ROOT/sdk/python"
@@ -88,8 +106,7 @@ python3 -m venv .venv
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 c++ -std=c++20 -I"$LIB" -I"$ROOT/sdk/cpp/include" \
   "$ROOT/site/samples/cover.cpp" "$LIB/libemperordb.a" -pthread -o cover
@@ -102,8 +119,7 @@ c++ -std=c++20 -I"$LIB" -I"$ROOT/sdk/cpp/include" \
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 "$ROOT/sdk/blood/build.sh" emperor
 cp "$ROOT/site/samples/cover.blood" emperor/
@@ -118,8 +134,7 @@ blood build emperor.main --opt 3 -o "$PWD/cover"
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 cc -I"$LIB" "$ROOT/site/samples/cover.c" "$LIB/libemperordb.a" -pthread -o cover
 ./cover
@@ -131,12 +146,7 @@ cc -I"$LIB" "$ROOT/site/samples/cover.c" "$LIB/libemperordb.a" -pthread -o cover
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 dotnet new console -n Cover -f net10.0
 cd Cover
@@ -151,12 +161,7 @@ dotnet run
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 javac --release 22 -d classes "$ROOT"/sdk/jvm/src/main/java/dev/emperordb/*.java
 jar cf emperordb.jar -C classes .
@@ -170,12 +175,7 @@ java --enable-native-access=ALL-UNNAMED -cp emperordb.jar:. Cover
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 javac --release 22 -d classes "$ROOT"/sdk/jvm/src/main/java/dev/emperordb/*.java
 jar cf emperordb.jar -C classes .
@@ -189,8 +189,7 @@ java --enable-native-access=ALL-UNNAMED -cp emperordb.jar:cover.jar CoverKt
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 cp -R "$ROOT/sdk/swift/Sources" .
 cp "$ROOT/sdk/swift/Package.swift" .
@@ -204,12 +203,7 @@ swift run -Xcc "-I$LIB" -Xlinker "$LIB/libemperordb.a" Check
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 php -d ffi.enable=1 "$ROOT/site/samples/cover.php"
 ```
@@ -220,12 +214,7 @@ php -d ffi.enable=1 "$ROOT/site/samples/cover.php"
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 mkdir -p example
 cp -R "$ROOT/sdk/dart/lib" .
@@ -241,12 +230,7 @@ dart run example/cover.dart
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 ruby -I"$ROOT/sdk/ruby/lib" "$ROOT/site/samples/cover.rb"
 ```
@@ -257,8 +241,7 @@ ruby -I"$ROOT/sdk/ruby/lib" "$ROOT/site/samples/cover.rb"
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 cp "$ROOT/sdk/zig/emperordb.zig" "$ROOT/site/samples/cover.zig" .
 if [ "$(uname)" = Darwin ]; then
@@ -275,12 +258,7 @@ fi
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 LUA_PATH="$ROOT/sdk/lua/?.lua;;" luajit "$ROOT/site/samples/cover.lua"
 ```

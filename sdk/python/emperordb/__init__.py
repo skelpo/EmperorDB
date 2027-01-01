@@ -35,6 +35,15 @@ def _bytes(value):
     return value, len(value)
 
 
+def _integer(value, low=-(1 << 63), high=(1 << 63) - 1):
+    # ctypes narrows Python integers modulo the native width, even for row IDs.
+    if type(value) is not int:
+        raise TypeError("expected an integer")
+    if not low <= value <= high:
+        raise OverflowError(f"expected a value between {low} and {high}")
+    return value
+
+
 def _read(fn, *args):
     n = fn(*args, None, 0)
     if n == -1:
@@ -57,7 +66,7 @@ class Database:
         folder = os.fsencode(path)
         if not folder or b"\0" in folder:
             raise ValueError("invalid path")
-        self._handle = c.open(*_bytes(folder), memory_mb, 2 if read_only else 1)
+        self._handle = c.open(*_bytes(folder), _integer(memory_mb, 0, 0xFFFFFFFF), 2 if read_only else 1)
         if code := c.status(self._handle):
             c.close(self._handle)
             self._handle = None
@@ -219,8 +228,13 @@ class Table:
     def __len__(self):
         return c.table_rows(self._table)
 
+    def build_indexes(self):
+        """Finish all pending indexes before querying them."""
+        while not self.tidy():
+            pass
+
     def tidy(self, limit=1000):
-        status = c.table_tidy(self._table, limit)
+        status = c.table_tidy(self._table, _integer(limit, 1, 0xFFFFFFFF))
         if status == 11:
             return False
         _check(status)
@@ -264,16 +278,16 @@ class Table:
 
     def update(self, row_id, **values):
         with self._row() as row:
-            _check(c.set_i64(row, 0, row_id))
+            _check(c.set_i64(row, 0, _integer(row_id)))
             self._set(row, values, True)
             _check(c.update(row))
 
     def delete(self, row_id):
-        return _found(c.delete_row(self._table, row_id))
+        return _found(c.delete_row(self._table, _integer(row_id)))
 
     def get(self, row_id):
         with self._row() as row:
-            return self._snapshot(row) if _found(c.read(row, row_id)) else None
+            return self._snapshot(row) if _found(c.read(row, _integer(row_id))) else None
 
     @contextmanager
     def _query(self, index, eq, filters=(), order=None, limit=None, offset=0):
@@ -300,6 +314,9 @@ class Table:
                     _check(getattr(c, "match_" + tag)(q, group, n, code, *args))
             if order:
                 _check(c.query_order(q, *_bytes(order)))
+            _integer(offset, 0)
+            if limit is not None:
+                _integer(limit, 0)
             if limit is not None or offset:
                 _check(c.query_limit(q, offset, -1 if limit is None else limit))
             yield q

@@ -245,6 +245,14 @@ public:
       result.push_back(snapshot(r.get()));
     return result;
   }
+  void build_indexes() const {
+    int code;
+    do {
+      code = emperor_table_tidy(table(), 1000);
+    } while (code == EMPEROR_MORE);
+    detail::check(code);
+  }
+
   int64_t sum(std::string_view name) const {
     detail::QueryPtr q(emperor_query_new(table(), nullptr, 0),
                        emperor_query_free);

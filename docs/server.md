@@ -1,5 +1,7 @@
 # The EmperorDB server
 
+**Development branch.** See the [released server guide](https://emperordb.dev/server/), [SDK status](status.md) and [restore procedure](recovery.md).
+
 The standalone server keeps a database open for several processes or machines. Perry compiles it from the same TypeScript engine as the embedded library. A single long-running app can usually read faster by opening the library once. If each request reopens the database, a persistent server can be faster. In our WordPress test, a REST request for one post took 24.263 ms through the server and 39.632 ms embedded. [Compare nine frameworks](https://emperordb.dev/benchmarks/frameworks/).
 
 ## Get it
@@ -139,6 +141,18 @@ await db.transaction(t => {
 ```
 
 If it is not true any more, nothing is changed and you get a `ConflictError`: read again and try again. `t.expectNone(table, id)` means that there must be no such row. To count, use `t.add(table, id, { posts: 1 })`: it needs no reading and never conflicts.
+
+## Client deadlines
+
+**Development client only.** The next JavaScript client waits for bucket validation before returning a handle. With npm 0.3.0 an invalid name can fail on the first operation instead.
+
+```js
+const db = await connect("data", { connectTimeoutMs: 3000, requestTimeoutMs: 5000 })
+```
+
+Both settings default to zero, which disables the deadline. Use integer milliseconds through 2147483647. Connection time includes retries and the server greeting. The initial ping and each subsequent wire request have separate request deadlines. A paginated read can take longer than one deadline. Allow enough time for backups and durable writes.
+
+A timeout closes the affected connection and rejects its pending requests with `ConnectionError`. The next operation can reconnect. The client never replays failed writes. Check the stored value or a transaction marker before retrying a change whose outcome is unknown.
 
 ## Errors
 

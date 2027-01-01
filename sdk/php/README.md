@@ -1,21 +1,20 @@
 # EmperorDB for PHP
 
-Run the commands from the root of an EmperorDB checkout. For native builds download the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and replace `/absolute/path/to/extracted-library` with its unpacked directory. The programs use a fresh working directory and write `settings["cover"] = "Night skies"` to a database named `data`.
+[SDK status and checks](https://emperordb.dev/status/) · [Native releases](https://github.com/skelpo/EmperorDB/releases)
+
+The npm and Cargo demos work outside a checkout. For Rust, extract the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and substitute its absolute path. For the other native demos, run from the root of a pinned EmperorDB checkout with Python 3 and curl. The installer verifies the release SHA-256 before extraction and sets up a local environment under `out/native`. Run `. ./out/native/env.sh` in each new shell before building or running your app. Keep the extracted library available at runtime for dynamic bindings.
 
 ## Read native tables in a PHP worker
 
 Use EmperorDB from PHP 8.2 with FFI. Save binary strings, query associative records and choose between a single embedded worker and a database server.
 
-You need PHP 8.2 or later with FFI enabled and the shared library.
+You need PHP 8.2 or later with FFI enabled and the shared library. Use sdk/php as a Composer path repository for skelpo/emperordb. Enable the FFI extension in the worker.
+
+This SDK is experimental and embedded. Run `python3 sdk/install.py && . ./out/native/env.sh` before using it. For offline installation pass `--archive /path/to/release.tar.gz` to the installer.
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 php -d ffi.enable=1 "$ROOT/site/samples/cover.php"
 ```

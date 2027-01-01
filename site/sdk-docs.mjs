@@ -1,6 +1,6 @@
 // Regenerate repository guides with node site/sdk-docs.mjs.
 import { readFileSync, writeFileSync } from "node:fs"
-import { commands, languages, repo } from "./languages.mjs"
+import { commands, languages, repo, install, migration } from "./languages.mjs"
 
 const ticks = "`".repeat(3)
 const site = "https://emperordb.dev/languages/"
@@ -13,7 +13,9 @@ function background(id) {
   return "For a background save, call `"+name+"` after a transaction. If it returns false, check `"+done+"` periodically. True means the current save is complete. Handle errors from both calls. Writes made during a save require another save."
 }
 const record = l => `- [${l.name}](${site}${l.id}/) · [${l.package}](${repo}/tree/main/${l.path}) · [Record example](${repo}/blob/main/${l.check})`
-const start = `Run the commands from the root of an EmperorDB checkout. For native builds download the ${release} and replace \`/absolute/path/to/extracted-library\` with its unpacked directory. The programs use a fresh working directory and write \`settings["cover"] = "Night skies"\` to a database named \`data\`.`
+const start = `[SDK status and checks](https://emperordb.dev/status/) · [Native releases](${repo}/releases)
+
+The npm and Cargo demos work outside a checkout. For Rust, extract the ${release} and substitute its absolute path. For the other native demos, run from the root of a pinned EmperorDB checkout with Python 3 and curl. The installer verifies the release SHA-256 before extraction and sets up a local environment under \`out/native\`. Run \`. ./out/native/env.sh\` in each new shell before building or running your app. Keep the extracted library available at runtime for dynamic bindings.`
 
 writeFileSync("sdk/README.md", `# EmperorDB SDKs
 
@@ -37,7 +39,7 @@ ${start}
 
 ## Verify the bindings
 
-Run \`sdk/test.sh /path/to/library python go cpp\` for a subset or omit the names to run the full suite. Use Python 3.10+ and the listed toolchains. The Rust suite uses Cargo. The other tests use Python to seed binary data and verify the resulting database and backup in read-only mode. Tests cover a successful update and rollback after a duplicate key. The full suite was run on macOS ARM64 with the 0.3.0 engine and a current Perry build.
+Run \`sdk/test.sh /path/to/library python go cpp\` for a subset or omit the names to run the full suite. Use Python 3.10+ and the listed toolchains. The Rust suite uses Cargo. The other record programs run twice, once from an empty folder and once on 1,001 existing rows without an index. Python reopens both the database and backup read-only and checks the index, binary settings and row values. Tests cover a successful update and rollback after a duplicate key. The full suite was run on macOS ARM64 with the 0.3.0 engine and a current Perry build.
 
 Run \`node site/check-samples.mjs /path/to/library\` to test the setup instructions and reopen each resulting database. Set \`BLOOD\` to a compiler path for the SDK suite, or put \`blood\` on PATH for both checks.
 
@@ -69,7 +71,9 @@ ${all.map(l=>`## ${l.headline}
 
 ${l.description}
 
-You need ${l.needs}.
+You need ${l.needs}. ${install(l)}
+
+This SDK is experimental and embedded. Run \`python3 sdk/install.py && . ./out/native/env.sh\` before using it. For offline installation pass \`--archive /path/to/release.tar.gz\` to the installer.
 
 ${ticks}sh
 ${commands(l)}

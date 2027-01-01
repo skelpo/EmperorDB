@@ -396,6 +396,20 @@ func (t *Table) Find(index string, eq ...any) ([]Fields, error) {
 		rows = append(rows, values)
 	}
 }
+
+// BuildIndexes finishes pending indexes before querying a migrated table.
+func (t *Table) BuildIndexes() error {
+	if t.db.h == nil {
+		return ErrClosed
+	}
+	for {
+		code := C.emperor_table_tidy(t.t, 1000)
+		if code != C.EMPEROR_MORE {
+			return check(code)
+		}
+	}
+}
+
 func (t *Table) Sum(field string) (int64, error) {
 	if t.db.h == nil {
 		return 0, ErrClosed

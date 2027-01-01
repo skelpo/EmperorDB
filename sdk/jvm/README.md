@@ -1,21 +1,20 @@
 # EmperorDB for Java and Kotlin
 
-Run the commands from the root of an EmperorDB checkout. For native builds download the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and replace `/absolute/path/to/extracted-library` with its unpacked directory. The programs use a fresh working directory and write `settings["cover"] = "Night skies"` to a database named `data`.
+[SDK status and checks](https://emperordb.dev/status/) · [Native releases](https://github.com/skelpo/EmperorDB/releases)
+
+The npm and Cargo demos work outside a checkout. For Rust, extract the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and substitute its absolute path. For the other native demos, run from the root of a pinned EmperorDB checkout with Python 3 and curl. The installer verifies the release SHA-256 before extraction and sets up a local environment under `out/native`. Run `. ./out/native/env.sh` in each new shell before building or running your app. Keep the extracted library available at runtime for dynamic bindings.
 
 ## Call a native database from Java
 
 Build the EmperorDB JAR for Java 22 or later. Use the foreign function API through a Java wrapper with try-with-resources and indexed record queries.
 
-You need JDK 22 or later and the shared native library.
+You need JDK 22 or later and the shared native library. Build the JAR below, add it to the application classpath and enable native access at launch.
+
+This SDK is experimental and embedded. Run `python3 sdk/install.py && . ./out/native/env.sh` before using it. For offline installation pass `--archive /path/to/release.tar.gz` to the installer.
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 javac --release 22 -d classes "$ROOT"/sdk/jvm/src/main/java/dev/emperordb/*.java
 jar cf emperordb.jar -C classes .
@@ -49,16 +48,13 @@ Use Map.of for inserts with non-null values. Use a mutable map for a nullable fi
 
 Use EmperorDB from Kotlin with use blocks, maps and a shared Java JAR. Compile a working Kotlin/JVM application with the native library.
 
-You need Kotlin/JVM, JDK 22 or later and the shared native library.
+You need Kotlin/JVM, JDK 22 or later and the shared native library. Build the Java JAR below and add it to the Kotlin compile and runtime classpaths.
+
+This SDK is experimental and embedded. Run `python3 sdk/install.py && . ./out/native/env.sh` before using it. For offline installation pass `--archive /path/to/release.tar.gz` to the installer.
 
 ```sh
 export ROOT="$PWD"
-export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
+python3 sdk/install.py && . ./out/native/env.sh
 cd "$(mktemp -d)"
 javac --release 22 -d classes "$ROOT"/sdk/jvm/src/main/java/dev/emperordb/*.java
 jar cf emperordb.jar -C classes .

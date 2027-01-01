@@ -36,10 +36,12 @@ jobs:
           bin=$(dirname "$(find "$RUNNER_TEMP/perry" -type f -name perry | head -1)")
           echo "PERRY=$bin/perry" >> "$GITHUB_ENV"; echo "PERRY_RUNTIME_DIR=$bin" >> "$GITHUB_ENV"
       - run: npm ci --ignore-scripts
+      - run: npm test && npm run check
       - name: All tests
         env: { EXAMPLES: "c cpp rust python node typescript" }
         run: |
-          DATA=$([ "$(uname)" = Linux ] && mktemp -d /dev/shm/emperor-XXXXXX || mktemp -d) test/all.sh
+          if [ "$(uname)" = Linux ]; then data=$(mktemp -d /dev/shm/emperor-XXXXXX); else data=$(mktemp -d); fi
+          DATA="$data" test/all.sh
       - name: The library and the server
         env: { MARCH: "${{ matrix.march }}" }
         run: |
@@ -58,6 +60,12 @@ jobs:
           EMPERORDB=$PWD/out/release-lib/$([ "$(uname)" = Darwin ] && echo libemperordb.dylib || echo libemperordb.so) node --experimental-ffi --no-warnings js/test.mjs "$(mktemp -d)"
           node server/test.mjs out/release-lib/emperordb-server "$(mktemp -d)"
           node server/test.mjs out/release-lib/emperordb-server "$(mktemp -d)" network
+          sdk/test.sh out/release-lib python go cpp rust
+          node site/sdk-docs.mjs
+          python3 sdk/generate.py
+          git diff --exit-code -- sdk site/samples
+          node site/build.mjs out/site
+          python3 site/check.py out/site
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "lib-${{ matrix.system }}", path: out/release-lib, if-no-files-found: error }
 
@@ -79,6 +87,7 @@ jobs:
           awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
           [ "$GITHUB_REF_TYPE" != tag ] || grep -q . notes.md || { echo "CHANGELOG.md has nothing about $version"; exit 1; }
           lib/pack.sh "$version" out/release linux-x64=out/libs/lib-linux-x64 darwin-arm64=out/libs/lib-darwin-arm64
+          python3 test/package-docs.py out/release
           mv notes.md out/release/
       - name: Install it like anybody else and run the example
         run: |

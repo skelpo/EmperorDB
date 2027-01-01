@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 // Setup commands run in an empty directory with ROOT pointing at a checkout.
 // The site, SDK guides and executable sample checks share this catalog.
 export const repo = "https://github.com/skelpo/EmperorDB"
@@ -9,7 +10,8 @@ export const languages = [
     headline: "Keep typed application state in a local folder",
     description: "Use EmperorDB from TypeScript with typed buckets and indexed tables. Run a small Node.js example and see how to ship the engine with a Perry application.",
     needs: "Node.js 26.1 or later and npm",
-    setup: `npm install emperordb
+    setup: `unset EMPERORDB
+npm install emperordb
 cp "$ROOT/site/samples/cover.mts" .
 node --experimental-ffi cover.mts`,
     topic: "Type a bucket once",
@@ -22,7 +24,8 @@ node --experimental-ffi cover.mts`,
     headline: "Share one database across Node.js requests",
     description: "Embed EmperorDB in Node.js, Bun or Deno. Save a setting, choose when to wait for disk and connect Express or Fastify to the standalone server.",
     needs: "Node.js 26.1 or later and npm for this example",
-    setup: `npm install emperordb
+    setup: `unset EMPERORDB
+npm install emperordb
 cp "$ROOT/site/samples/cover.mjs" .
 node --experimental-ffi cover.mjs`,
     topic: "Reuse the open handle",
@@ -239,14 +242,48 @@ fi
 ]
 
 export function commands(lang) {
-  const env = lang.path === "js" ? "" : `export LIB=/absolute/path/to/extracted-library
-export EMPERORDB_LIB_DIR="$LIB"
-` + (lang.shared || lang.id === "go" ? `case "$(uname)" in
-  Darwin) export EMPERORDB="$LIB/libemperordb.dylib" ;;
-  Linux)  export EMPERORDB="$LIB/libemperordb.so" ;;
-esac
-` : "")
-  return `export ROOT="$PWD"
-` + env + `cd "$(mktemp -d)"
-` + lang.setup
+  const temp = 'cd "$(mktemp -d)"\n'
+  if (lang.path === "js" || lang.id === "rust") {
+    const file = "cover." + lang.ext
+    const source = readFileSync(new URL("./samples/"+file, import.meta.url), "utf8").trimEnd()
+    const rust = lang.id === "rust"
+    const env = rust ? "export EMPERORDB_LIB_DIR=/absolute/path/to/extracted-library\n" : ""
+    return env + temp + lang.setup.replace(/^cp .+$/m, () =>
+      "cat > "+(rust ? "src/main.rs" : file)+" <<'SOURCE'\n"+source+"\nSOURCE")
+  }
+  return 'export ROOT="$PWD"\npython3 sdk/install.py && . ./out/native/env.sh\n' + temp + lang.setup
+}
+
+export function install(lang) {
+  const instructions = {
+    javascript: "Run `npm install emperordb` in your app. Use `emperordb/client` for the standalone server.",
+    typescript: "Run `npm install emperordb` in your app. Type declarations are bundled. Use `emperordb/client` for server access.",
+    rust: "Run `cargo add emperordb` and set `EMPERORDB_LIB_DIR` to the directory containing libemperordb.a before building.",
+    c: "Add the released header directory to your include path and link libemperordb.a with pthread.",
+    python: "In your virtual environment, run `python3 -m pip install ./sdk/python` from the checkout.",
+    go: "Use `go mod edit -replace github.com/skelpo/EmperorDB/sdk/go=/path/to/EmperorDB/sdk/go` in your app and add the module as shown below. Keep the cgo flags for your build.",
+    cpp: "Add sdk/cpp with add_subdirectory in CMake and link EmperorDB::EmperorDB.",
+    blood: "Run `sdk/blood/build.sh /path/to/package` to stage the bindings and libraries, then put your main function in the package.",
+    csharp: "Run `dotnet add reference /path/to/EmperorDB/sdk/dotnet/EmperorDB/EmperorDB.csproj` in your project.",
+    java: "Build the JAR below, add it to the application classpath and enable native access at launch.",
+    kotlin: "Build the Java JAR below and add it to the Kotlin compile and runtime classpaths.",
+    swift: "Add sdk/swift as a local SwiftPM package and use the EmperorDB product with the include and linker flags shown below.",
+    php: "Use sdk/php as a Composer path repository for skelpo/emperordb. Enable the FFI extension in the worker.",
+    dart: "Add sdk/dart as a local path dependency in pubspec.yaml.",
+    ruby: "Add sdk/ruby as a path dependency in your Gemfile or include sdk/ruby/lib on the Ruby load path.",
+    zig: "Copy sdk/zig/emperordb.zig alongside your Zig source. Pass the library and header paths to the compiler.",
+    lua: "Add sdk/lua/?.lua to LUA_PATH. Use LuaJIT to load the FFI module."
+  }
+  if (!instructions[lang.id]) throw Error("Missing installation instructions for "+lang.id)
+  return instructions[lang.id]
+}
+
+export function migration({id}) {
+  if (id === "rust") return "To finish an index added to existing rows, repeat `while !table.tidy(1000)? {}` until complete."
+  if (id === "c") return "Repeat `emperor_table_tidy(table, 1000)` while it returns EMPEROR_MORE. Check the final status."
+  if (["typescript","javascript"].includes(id)) return "For embedded tables, `while (table.tidy(1000)) {}` builds pending indexes. True means more work remains."
+  const method = ["go","csharp"].includes(id) ? "BuildIndexes" :
+    ["python","cpp","blood","lua","ruby"].includes(id) ? "build_indexes" : "buildIndexes"
+  const target = id === "blood" ? "the database with the new table active" : "the table"
+  return "After adding an index to existing rows, call `"+method+"()` on "+target+" before indexed reads. This synchronous call processes batches of 1,000 until complete. Handle errors such as duplicate keys, then commit a successful migration."
 }

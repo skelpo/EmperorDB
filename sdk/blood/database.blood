@@ -7,6 +7,7 @@ extern service Native {
     fn db(dir: [u8], mode: u8) -> u64 = "edb_db"
     fn status(handle: u64) -> i32 = "edb_status"
     fn close(handle: u64) -> i32 = "edb_close"
+    fn build_indexes(handle: u64) -> i32 = "edb_build_indexes"
     fn commit(handle: u64) -> i32 = "edb_commit"
     fn save_start(handle: u64) -> i32 = "edb_save_start"
     fn save_done(handle: u64) -> i32 = "edb_save_done"
@@ -60,6 +61,10 @@ pub fn Database.open(path: str) -> Database needs { Native } fails { Error } {
 pub fn Database.close(move db: Database) needs { Native } {
     let Database { handle } = move db
     let _ = Native.close(handle)
+}
+
+pub fn Database.build_indexes(mut db: Database) needs { Native } fails { Error } {
+    check(Native.build_indexes(db.handle))?
 }
 
 pub fn Database.commit(mut db: Database) needs { Native } fails { Error } {

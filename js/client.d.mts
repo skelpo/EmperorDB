@@ -6,7 +6,13 @@ export class ConnectionError extends Error {}
 /** A condition of a transaction did not hold, so nothing was changed. */
 export class ConflictError extends Error { condition: number }
 /** `where` is the folder of the database of a server on this machine, or the address emperordb://… that the server has shown for this app. */
-export function connect(where: string, how?: { connections?: number }): Promise<Client>
+export function connect(where: string, how?: {
+  connections?: number
+  /** Connection including retries and greeting, in milliseconds. Zero disables. */
+  connectTimeoutMs?: number
+  /** Per wire request. Timeout closes that connection. A write may have succeeded. */
+  requestTimeoutMs?: number
+}): Promise<Client>
 export class Client {
   saved(): Promise<void>
   ping(): Promise<void>

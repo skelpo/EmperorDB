@@ -1,11 +1,12 @@
 namespace emperor
 
 priv fn run(mut db: Database) needs { Native } fails { Error } {
-    let seed = db.get("settings", "seed")? ?? fail Error.Read
-    if seed.len() != 2 || seed[0] != 255 || seed[1] != 0 { fail Error.Read }
     db.put("settings", "cover", std.bytes.of_str("Night skies"))?
     db.put("settings", "blob", [0, 255])?
+    let blob = db.get("settings", "blob")? ?? fail Error.Read
+    if blob.len() != 2 || blob[0] != 0 || blob[1] != 255 { fail Error.Read }
     db.table("posts", "id i64, slug text, views i32 = 0; unique slug")?
+    db.build_indexes()?
     db.set_text("slug", std.bytes.of_str("night"))?
     db.set_i32("views", 7)?
     let id = db.insert()?

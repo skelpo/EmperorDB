@@ -14,10 +14,10 @@ for x in "$@"; do
   cmp -s include/emperordb.h "$from/emperordb.h" || { echo "the header in $from is another one"; exit 1; }
   case $os in *"\"${system%-*}\""*) ;; *) os="$os${os:+, }\"${system%-*}\"";; esac
   mkdir "$to/npm/native/$system"; cp "$from/$so" "$to/npm/native/$system/"
-  d=$to/emperordb-$v-$system; mkdir "$d"; cp "$from/$so" include/emperordb.h LICENSE README.md "$d/"; for f in $also; do cp "$from/$f" "$d/"; done
+  d=$to/emperordb-$v-$system; mkdir "$d"; cp "$from/$so" include/emperordb.h LICENSE "$d/"; sed "s/@VERSION@/$v/g" lib/native-README.md > "$d/README.md"; for f in $also; do cp "$from/$f" "$d/"; done
   if [ "$system" = win32-x64 ]; then p=""; else
   file "$from/emperordb-server" | grep -q "$kind" || { echo "$from/emperordb-server is not for $system"; exit 1; }
-  p=$to/emperordb-server-$v-$system; mkdir "$p"; cp "$from/emperordb-server" LICENSE "$p/"; cp docs/server.md "$p/README.md"
+  p=$to/emperordb-server-$v-$system; mkdir "$p"; cp "$from/emperordb-server" LICENSE "$p/"; sed -e 's|^\*\*Development branch.*||' -e "s|](guide.md)|](https://github.com/skelpo/EmperorDB/blob/v$v/docs/guide.md)|g" -e "s|blob/main/server/|blob/v$v/server/|g" -e 's/^\*\*Development client only\.\*\* The next JavaScript client/The JavaScript client/' docs/server.md > "$p/README.md"
   fi
   # With Python: tar would write down the name of the user, and on macOS what the Finder knows about the files.
   "$py" - "$d" ${p:+"$p"} <<'P'
@@ -31,7 +31,8 @@ P
   rm -rf "${d:?}" ${p:+"$p"}
 done
 mkdir "$to/npm/js"; cp js/emperordb.mjs js/emperordb.d.mts js/client.mjs js/client.d.mts js/database.mjs js/library.mjs js/perry.ts js/find.mjs js/keys.mjs js/saves.mjs js/values.mjs js/wire.mjs "$to/npm/js/"; cp -R src lib include "$to/npm/"; rm -f "$to"/npm/lib/*.sh
-cp README.md BENCHMARKS.md FORMATS.md LICENSE "$to/npm/"
+sed "s/@VERSION@/$v/g" lib/npm-README.md > "$to/npm/README.md"
+cp BENCHMARKS.md FORMATS.md LICENSE "$to/npm/"
 # The engine needs calls of @perryts/native that its version on npm does not have yet, so the package brings its own copy along.
 mkdir -p "$to/npm/node_modules/@perryts"; cp -R vendor/perry-native "$to/npm/node_modules/@perryts/native"; rm -rf "$to/npm/node_modules/@perryts/native/node_modules"
 cat > "$to/npm/package.json" <<J

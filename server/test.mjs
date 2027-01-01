@@ -111,6 +111,8 @@ let posts = await db.table("posts", ABOUT)
   same([(await posts.first("slug", ["n0007"])).views, await posts.first("slug", ["none"])], [1, null], "first"); await fails(() => posts.first("big"), 2, "no such index"); await fails(() => posts.first("slug", ["a", "b"]), 2, "too many values")
   for await (const _ of posts.where()) break
   await fails(() => db.table("posts", "id i64, slug text; indx slug"), /indx/, "a wrong description"); await fails(() => db.table("posts", "id i64"), 10, "one that does not fit")
+  await fails(() => db.bucket(""), EmperorError, "empty bucket name")
+  await fails(() => db.bucket("x".repeat(256)), EmperorError, "oversized bucket name")
   const things = await db.bucket("things"), big = new Uint8Array(262144).fill(7)
   await things.put("\u00e4", "\u20ac"); await things.put("big", big)
   same([await things.getText("\u00e4"), await things.get("none"), (await things.get("big")).length, await things.delete("big"), await things.delete("big")], ["\u20ac", null, 262144, true, false], "a bucket")

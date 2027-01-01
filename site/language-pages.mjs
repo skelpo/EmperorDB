@@ -1,4 +1,4 @@
-import { languages, commands, repo } from "./languages.mjs"
+import { languages, commands, repo, install, migration } from "./languages.mjs"
 
 export const url = id => `/languages/${id}/`
 export const chips = () => `<ul class=list>${languages.map(l=>`<li><a href="${url(l.id)}">${l.name}</a></li>`).join("")}</ul>`
@@ -33,7 +33,7 @@ export function buildGuides({page,code,read,esc,inline,band,site,version}) {
     "@type":"ListItem",position:i+1,name:"EmperorDB for "+l.name,url:site+url(l.id)
   }))})
   const cards = languages.map(l=>`<li><a href="${url(l.id)}"><b>${l.name}</b><small>${l.package}</small><span>${l.headline}</span></a></li>`).join("")
-  const dist = "JavaScript and TypeScript use npm. Rust uses crates.io. The C interface ships in the native archive. The other guides use experimental SDKs from the [source repository]("+repo+"/tree/main/sdk)."
+  const dist = "[Current SDK status and checks](/status/) · JavaScript and TypeScript use npm. Rust uses crates.io. The C interface ships in the native archive. The other guides use experimental SDKs from the [source repository]("+repo+"/tree/main/sdk)."
   page("/languages/",title,intro,schema+band(`<h1>${title}</h1><p class=lead>${intro}</p><p>${inline(dist)}</p><ul class=guides>${cards}</ul>`),
     `# ${title}\n\n${intro}\n\n${dist}\n\n${list}\n`)
 
@@ -45,12 +45,16 @@ export function buildGuides({page,code,read,esc,inline,band,site,version}) {
     const setup = commands(l)
     const file = "cover."+l.ext
     const native = l.path!=="js"
-    const download = native ? ` Download the [native library for ${version}](${repo}/releases/tag/v${version}) and set LIB below to the extracted folder.` : ""
+    const download = l.id === "rust" ? ` Download the [native library for ${version}](${repo}/releases/tag/v${version}) and set EMPERORDB_LIB_DIR below to the extracted folder.` : ""
     const needs = `You need ${l.needs}.${download}`
     const outcome = "The program creates a data folder, writes Night skies under the key cover in the settings bucket and waits for the write to reach disk."
-    const run = `Run these commands from the root of [the repository](${repo}). They use a temporary working directory.`
-    const deeper = `[Read the ${name} example](${repo}/blob/main/${l.check}) · [Browse the package](${repo}/tree/main/${l.path})` +
-      (l.id==="blood" ? "" : ` · [Complete ${name} program](/examples/${l.id}/)`)
+    const run = native && l.id !== "rust"
+      ? `Run from the root of [the repository](${repo}) with Python 3 and curl. The installer verifies the native archive for ${version}. Source \`out/native/env.sh\` in each new shell.`
+      : "This demo runs in a temporary directory without cloning the repository."
+    const app = install(l), indexes = migration(l)
+
+    const deeper = `[Record and transaction example](${repo}/blob/main/${l.check}) · [Browse the package](${repo}/tree/main/${l.path})` +
+      (l.id==="blood" ? "" : ` · [${native && l.id !== "rust" ? "C interface example" : "Complete "+name+" program"}](/examples/${l.id}/)`)
     const link = l.id==="rust" ? "https://crates.io/crates/emperordb" : native ? repo+"/tree/main/"+l.path : "https://www.npmjs.com/package/emperordb"
     const note = l.id==="rust" ? "Cargo installs the published crate. The build also needs libemperordb.a." :
       l.path.startsWith("sdk/") ? "This experimental embedded package is installed from source." :
@@ -64,11 +68,11 @@ export function buildGuides({page,code,read,esc,inline,band,site,version}) {
     }))})
     const hero = `<div class="band hero sdk"><div class=in><div><a class=crumb href="/languages/">← All language guides</a><h1>EmperorDB for <span>${name}</span></h1>
 <p>${esc(l.description)}</p><div class=go><a href="#setup">Run the example</a><a href="${link}">${l.package} ↗</a></div>
-<p class=meta>${note}</p></div><div class=window><b>${file}</b>${code(source,l.id)}</div></div></div>`
-    const how = band(`<div class=setup><div><h2>${l.headline}</h2><p>${inline(needs)}</p><p>${inline(run)}</p><p class=small>${outcome}</p></div>${code(setup,"sh")}</div>`,"setup")
-    const detail = band(`<div class=two><div><h2>${l.topic}</h2><p>${esc(l.detail)}</p><p>${esc(l.next)}</p></div>
+<p class=meta>${note} <a href="/status/">SDK status</a></p></div><div class=window><b>${file}</b>${code(source,l.id)}</div></div></div>`
+    const how = band(`<div class=setup><div><h2>${l.headline}</h2><p>${inline(needs)}</p><p>${inline(app)}</p><p>${inline(run)}</p><p class=small>${outcome}</p></div>${code(setup,"sh")}</div>`,"setup")
+    const detail = band(`<div class=two><div><h2>${l.topic}</h2><p>${esc(l.detail)}</p><p>${esc(l.next)}</p><p>${inline(indexes)}</p></div>
 <div><h2>Explore the ${name} API</h2><p>${inline(deeper)}</p><p>${inline(sharing)}</p><p><a href="/docs/">Database guide</a> · <a href="/benchmarks/">Performance measurements</a></p></div></div>`)
-    const md = [`# ${heading}`,l.description,note,`${fence}${l.id}\n${source}\n${fence}`,`## ${l.headline}`,needs,run,`${fence}sh\n${setup}\n${fence}`,outcome,`## ${l.topic}`,l.detail,l.next,deeper,sharing,"[Other language guides](/languages/)"].join("\n\n")
+    const md = [`# ${heading}`,l.description,note,"[SDK status](/status/)",`${fence}${l.id}\n${source}\n${fence}`,`## ${l.headline}`,needs,app,run,`${fence}sh\n${setup}\n${fence}`,outcome,`## ${l.topic}`,l.detail,l.next,indexes,deeper,sharing,"[Other language guides](/languages/)"].join("\n\n")
     page(path,title,l.description,info+crumbs+hero+how+detail,md+"\n")
   }
 }

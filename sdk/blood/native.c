@@ -42,6 +42,16 @@ int32_t edb_close(Session *s) {
   free(s);
   return result;
 }
+int32_t edb_build_indexes(Session *s) {
+  if (!s->table)
+    return EMPEROR_BAD_ARGUMENT;
+  int32_t code;
+  do {
+    code = emperor_table_tidy(s->table, 1000);
+  } while (code == EMPEROR_MORE);
+  return code;
+}
+
 int32_t edb_commit(Session *s) { return emperor_commit(s->db); }
 int32_t edb_save_start(Session *s) { return emperor_save_start(s->db); }
 int32_t edb_save_done(Session *s) { return emperor_save_done(s->db); }

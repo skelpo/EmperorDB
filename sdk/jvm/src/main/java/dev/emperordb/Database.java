@@ -220,6 +220,14 @@ public final class Database implements AutoCloseable {
         Native.query_free.call(q);
       }
     }
+    public void buildIndexes() {
+      int code;
+      do {
+        code = Native.table_tidy.code(table(), 1000);
+      } while (code == 11);
+      check(code);
+    }
+
     public long sum(String name) {
       var q = Native.query_new.ptr(table(), "");
       try (var row = new Row()) {
