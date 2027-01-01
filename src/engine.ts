@@ -1,6 +1,6 @@
 "use native"
 // The state of one open database. All of it belongs to one thread.
-import { alloc, free, u32, type i32, type i64, u64, u8 } from "@perryts/native"
+import { alloc, free, u32, type i32, type i64, type Structs, u64, u8 } from "@perryts/native"
 import { SyncJob } from "./disk.ts"
 import { journalHeaderSize } from "./journal.ts"
 import { LONG_CELL, PAGE, TREES } from "./page.ts"
@@ -48,6 +48,32 @@ export class Backup {
   page: u32 = 0 // the next one
   logSize: u32 = 0
   logAt: u32 = 0
+}
+
+export const MOST_VIEWS: u32 = 8 // a bit for each
+
+/** A state that a query still reads, see view.ts */
+export class View {
+  lost: boolean = false // there was no room for more copies: what it has is not enough any more
+  pages: u32 = 0 // that the database had; later ones are not its own
+  roots: Uint32Array | null = null
+  heights: Uint32Array | null = null
+  rows: BigUint64Array | null = null
+  changes: BigUint64Array | null = null
+  emptied: BigUint64Array | null = null
+}
+/** The copies of all views, and who needs them. */
+export class Views {
+  open: u32 = 0 // a bit for each
+  inside: boolean = false // one of them is being read
+  all: Structs<View> | null = null
+  has: Uint8Array | null = null // page number -> the views that have their copy of it
+  kept: Uint8Array | null = null // frame -> 1 when the page in it may not be dropped: a copy, or what a copy stands in for
+  page: Uint32Array | null = null // of each copy
+  frame: Uint32Array | null = null
+  views: Uint32Array | null = null // who needs it
+  was: Uint32Array | null = null // during a visit: the frame with the page of now, 0 when it is not in memory
+  count: u32 = 0
 }
 
 export class Engine {
@@ -135,6 +161,8 @@ export class Engine {
   inJournal: Uint32Array | null = null // for reading only: page number -> its place in the journal, from 1, or 0
   inJournalAt: i64 = 0n // where the pages of the journal begin
   waits: boolean = false // a checkpoint waits for a sync that is under way: for tests, where each step must have its fixed place
+  left: u32 = 0 // work until a query has to pause: 1 is now, 0 is never
+  views: Views | null = null // states that queries still read, see view.ts
   savedEarly: u32 = 0 // pages that went to the journal because they were about to change
 }
 
@@ -198,5 +226,26 @@ export function freeEngine(e: Engine): void {
   if (e.undo !== null) free(e.undo)
   if (e.list !== null) free(e.list)
   if (e.inJournal !== null) free(e.inJournal)
+  if (e.views !== null) freeViews(e.views)
   free(e)
+}
+
+function freeViews(w: Views): void {
+  for (let i: u32 = 0; i < MOST_VIEWS; i++) {
+    const v = w.all![i]
+    if (v.roots === null) continue
+    free(v.roots!)
+    free(v.heights!)
+    free(v.rows!)
+    free(v.changes!)
+    free(v.emptied!)
+  }
+  free(w.all!)
+  free(w.has!)
+  free(w.kept!)
+  free(w.page!)
+  free(w.frame!)
+  free(w.views!)
+  free(w.was!)
+  free(w)
 }

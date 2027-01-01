@@ -11,12 +11,15 @@ import { BAD_ARGUMENT, type Engine, IN_USE, IO_ERROR, MORE, OK } from "../src/en
 import { makeFolder } from "../src/folder.ts"
 import { acceptOne, allowFiles, closeSocket, give, interest, listenAt, newPipe, newPoll, type Poll, READ, take, ticks, wait, watchEnd, WRITE } from "../src/net.ts"
 import { commit, synced, writeGroup } from "../src/store.ts"
-import { allowed, answer, BACKUP, emptyOut, MANAGING, onlyStatus, type Service, tidyService } from "./answer.ts"
+import { allowed, answer, BACKUP, dropLong, emptyOut, goOnWithLong, type Long, MANAGING, onlyStatus, type Service, tidyService } from "./answer.ts"
 
 const MOST = 1024, FIRST: u32 = 32768 // connections, bytes of a new buffer
 const MOST_MESSAGE: u32 = 128 << 20 // what follows its length
 const TURN: u32 = 65536, MANY: u32 = 256 // bytes of answers and messages after which the next connection has its turn
 const WAITING: u32 = 1 << 20 // a client that does not take its answers gets no more of them
+// Rows that a query looks at before others have their turn: when there are others, and when there are none. A row takes some 30 ns, so
+// whoever comes waits for less than a millisecond in both cases.
+const WORK: u32 = 2000, WORK_ALONE: u32 = 20000
 const FREE = 0, IN = 1
 const LISTENER: u64 = 0xffffffff00000001n, END: u64 = 0xffffffff00000002n, WAKE: u64 = 0xffffffff00000003n
 const SECOND: i64 = 1000000n
@@ -33,6 +36,7 @@ export class Conn {
   last: boolean = false // the other side sends no more
   again: boolean = false // it is in the queue
   backing: boolean = false // it waits for its backup, and so does all that came after
+  long: Long | null = null // it waits for this query, and so does all that came after
   out: Uint8Array | null = null // answers: up to `from` they are sent, up to `safe` they may be, up to `end` they are written
   from: u32 = 0
   safe: u32 = 0
@@ -88,6 +92,7 @@ export class Loop {
   quiet: i64 = 0n // when nobody has come for so long, nobody will
   // the backup under way
   backups: Uint8Array | null = null // the folder they go to, with a `/`; empty when there are none
+  busy: boolean = false // others were answered since the last step of a query
   backing: boolean = false
   backer: u32 = 0
   backerGeneration: u32 = 0
@@ -114,6 +119,7 @@ export function newLoop(service: Service, path: Uint8Array, greeting: Uint8Array
   if (listener < 0) return null
   const s = new Loop(), e = service.db!.e!, j = new Job(), fds = alloc(i32, 2)
   s.service = service
+  service.work = WORK
   s.e = e
   s.listener = listener
   s.poll = newPoll()
@@ -167,6 +173,8 @@ function drop(s: Loop, i: u32): void {
   const c = s.conns![i]
   if (c.phase === FREE) return
   if (c.safe < c.end) s.held--
+  if (c.long !== null) dropLong(s.service!, c.long!)
+  c.long = null
   closeSocket(c.fd) // and with it all interest in it
   c.fd = -1
   c.phase = FREE
@@ -309,6 +317,13 @@ function turn(s: Loop, i: u32): void {
     want(s, i, 0)
     return
   }
+  if (c.long !== null) { // only to see whether the client is still there: nobody works on for one who has gone
+    while (c.more && (c.n < c.b!.length || c.at > 0)) if (!receive(s, i) || c.last) {
+      drop(s, i)
+      return
+    }
+    return
+  }
   if (c.end - c.from > WAITING) { // it comes back when some of them have gone
     want(s, i, c.from < c.safe ? WRITE : 0)
     return
@@ -321,29 +336,19 @@ function turn(s: Loop, i: u32): void {
   service.right = c.right
   emptyOut(service)
   let count: u32 = 0
-  while (whole(c) && service.n < TURN && count < MANY && !c.backing) {
+  while (whole(c) && service.n < TURN && count < MANY && !c.backing && c.long === null) {
     const at = c.at + 4, end = at + r32(c.b!, c.at)
     if (end - at < 5 || end - at > MOST_MESSAGE) break
     if (c.b![at + 4] === BACKUP && allowed(service.right, BACKUP)) startBackup(s, i, at, end)
     else answer(service, c.b!, at, end)
+    takePaused(s, i)
     c.at = end
     count++
   }
   c.right = service.right
   const bad = c.n - c.at >= 4 && (r32(c.b!, c.at) < 5 || r32(c.b!, c.at) > MOST_MESSAGE)
-  if (service.n > 0) {
-    const seen = seenSeq(e)
-    const was = c.safe < c.end
-    append(s, i, service.out!, 0, service.n)
-    if (!was && seen <= e.durable) c.safe = c.end
-    else {
-      if (!was) {
-        s.held++
-        if (s.held === s.expected && s.back < 0n) s.back = ticks(s.poll!) - s.since
-      }
-      if (seen > c.need) c.need = seen
-    }
-  }
+  if (count > 0) s.busy = true
+  if (service.n > 0) addAnswers(s, i)
   if (!send(s, i)) {
     drop(s, i)
     return
@@ -353,13 +358,52 @@ function turn(s: Loop, i: u32): void {
     c.more = false
     c.at = c.n
   }
+  if (c.long !== null) return
   if (!c.backing && (c.more || whole(c))) enqueue(s, i)
   else leave(s, i)
+}
+/** What the service has written is for this client, as soon as all that it tells of is safe. */
+function addAnswers(s: Loop, i: u32): void {
+  const c = s.conns![i], e = s.e!, seen = seenSeq(e), was = c.safe < c.end
+  append(s, i, s.service!.out!, 0, s.service!.n)
+  if (!was && seen <= e.durable) {
+    c.safe = c.end
+    return
+  }
+  if (!was) {
+    s.held++
+    if (s.held === s.expected && s.back < 0n) s.back = ticks(s.poll!) - s.since
+  }
+  if (seen > c.need) c.need = seen
+}
+function takePaused(s: Loop, i: u32): void {
+  const service = s.service!
+  if (service.paused === null) return
+  s.conns![i].long = service.paused
+  service.paused!.owner = i
+  service.paused = null
+}
+/** One of the queries that have made way for others has its turn. */
+function goOnWithQuery(s: Loop): void {
+  const service = s.service!
+  emptyOut(service)
+  service.work = s.busy ? WORK : WORK_ALONE
+  s.busy = false
+  const who = goOnWithLong(service)
+  service.work = WORK
+  if (who < 0) return
+  const i: u32 = who >>> 0, c = s.conns![i]
+  c.long = null
+  takePaused(s, i)
+  if (c.long !== null) return
+  addAnswers(s, i)
+  if (!send(s, i)) drop(s, i)
+  else enqueue(s, i)
 }
 /** Closes a connection that will ask nothing more and has all its answers. */
 function leave(s: Loop, i: u32): void {
   const c = s.conns![i]
-  if (c.last && c.from === c.end && !c.backing && !c.again && !whole(c)) drop(s, i)
+  if (c.last && c.from === c.end && !c.backing && c.long === null && !c.again && !whole(c)) drop(s, i)
 }
 
 // Backups go on between the requests, one at a time.
@@ -517,10 +561,11 @@ export function run(s: Loop): void {
     }
     if (s.ended || e.status !== OK) return
     if (s.backing) goOnWithBackup(s)
+    if (s.service!.longs !== null) goOnWithQuery(s)
     if (!s.flight && e.seq > e.durable) {
       const left = s.patient && s.held < s.expected ? patience(s) : 0n
       if (left > 0n) {
-        if (s.queueAt === s.queueEnd) rest(s, left)
+        if (s.queueAt === s.queueEnd) rest(s, s.service!.longs === null ? left : 0n)
         continue
       }
       if (s.queueAt === s.queueEnd) {
@@ -536,6 +581,7 @@ export function run(s: Loop): void {
     if (s.held > 0 && e.seq === e.durable) release(s, true) // a checkpoint has made it safe
     if (s.queueAt !== s.queueEnd) continue
     rest(s, 0n) // building an index goes on only when nobody asks for anything
+    if (s.service!.longs !== null) continue
     if (s.queueAt === s.queueEnd && !s.woken && !s.ended && !tidyService(s.service!, 50)) rest(s, s.backing ? 1000n : SECOND / 4n)
   }
 }

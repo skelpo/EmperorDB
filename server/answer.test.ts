@@ -6,7 +6,7 @@ import { check as wholeProblem } from "../src/verify.ts"
 import { simReset } from "../src/disk.ts"
 import { durableSeq, isReadOnly, lastSeq, seenSeq, startSeeing } from "../src/access.ts"
 import { engineOf, openTables } from "../test/lib-inside.ts"
-import { answer, answerSize, clearAnswers, copyAnswer, freeService, newestTable, newService, readInside, tidyService } from "./answer.ts"
+import { answer, answerSize, clearAnswers, copyAnswer, atOnceCount, freeService, giveUp, goOnWithLong, hasLongs, newestTable, newService, readInside, setWork, tidyService, wasPaused } from "./answer.ts"
 // @ts-ignore: plain JavaScript, the part of the client that knows the messages
 import { OP, Reader, Writer } from "../js/wire.mjs"
 
@@ -25,7 +25,7 @@ function fresh(seed: number): { db: ReturnType<typeof L.emperor_open>; s: Servic
   return { db, s: newService(db) }
 }
 function answered(s: Service): Uint8Array { const out = new Uint8Array(answerSize(s)); copyAnswer(s, out); return out }
-let number = 0
+let number = 0, pauses = 0
 /** One message, and what comes back: the status, and the rest to read. */
 function ask(s: Service, what: number, build: Build = () => {}): { status: number; r: any } {
   const w = new Writer().start(++number, what)
@@ -33,6 +33,7 @@ function ask(s: Service, what: number, build: Build = () => {}): { status: numbe
   const m = w.end().bytes()
   clearAnswers(s)
   is(answer(s, m, 4, m.length), true, "a message"); is(readInside(s), true, "nothing read behind it")
+  if (wasPaused(s, 1)) { pauses++; do { is(answerSize(s), 0, "nothing while it is paused") } while (goOnWithLong(s) !== 1 || wasPaused(s, 1)) }
   const r = new Reader(answered(s))
   is(r.u32(), answerSize(s) - 4, "the length of the answer"); is(r.u32(), number, "its number")
   return { status: r.u8(), r }
@@ -63,6 +64,65 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
   return out
 }
 
+{ // long queries of many clients, while others change the rows: each sees one moment, and the sum over all rows is always the same
+  const N = 3000, rest = (w: any): any => w.i64(0).i64(-1).u16(1).u8(0), all = (w: any, t: number, mode: number): any => w.u32(t).u8(mode).short("").u32(1).u16(0).u8(0).u32(0)
+  for (const memory of [64, 3]) { // with little memory the old pages do not fit, and they have to start again
+    simReset(77); is(create(folder, 4096 * 256), OK, "create")
+    const db = L.emperor_open(folder, memory, 0), s = newService(db), t = open(s).t, left = new Map<number, number>(), got = new Map<number, [number, any]>()
+    const put = (w: any, x: Row): void => { w.u32(t); fields(w, x) }, mark = new Uint8Array(900)
+    for (let i = 1; i <= N; i++) is(ask(s, OP.insert, w => put(w, { slug: "s" + i, views: 1000, note: mark })).status, OK, "insert")
+    const value = new Map<number, number>(), saw = new Map<number, unknown>()
+    setWork(s, 60)
+    const begin = (owner: number, build: Build, what = OP.find): void => {
+      const w = new Writer().start(owner, what); build(w); const m = w.end().bytes(); left.set(owner, what); saw.set(owner, lastSeq(engineOf(db)))
+      ask(s, OP.ping); startSeeing(engineOf(db), 0n); const before = answerSize(s); answer(s, m, 4, m.length) // behind another answer
+      if (wasPaused(s, owner)) is(answerSize(s), before, "the other answer is as it was"); else { clearAnswers(s); answer(s, m, 4, m.length); wasPaused(s, owner) || take(owner) }
+    }
+    const take = (owner: number): void => { const r = new Reader(answered(s)); is(r.u32(), answerSize(s) - 4, "the length"); is(r.u32(), owner, "whose answer"); if (owner <= 8 && memory > 9 && answered(s)[8] === OK) is(seenSeq(engineOf(db)), saw.get(owner), "it tells of the last change before it, and of none after it"); got.set(owner, [r.u8(), r]); left.delete(owner) }
+    const transfer = (): void => {
+      const a = 1 + random(N), b = 1 + random(N), n = 1 + random(50); if (a === b) return
+      value.set(a, (value.get(a) ?? 1000) - n); value.set(b, (value.get(b) ?? 1000) + n)
+      is(ask(s, OP.transaction, w => { w.u16(0).u16(2); for (const x of [a, b]) { w.u8(OP.update).u32(t).i64(x); fields(w, { views: value.get(x) }) } }).status, OK, "a transfer")
+    }
+    let lost = 0
+    const go = (): void => { const owner = goOnWithLong(s); lost = Math.max(lost, atOnceCount(s)); if (owner >= 0 && !wasPaused(s, owner)) take(owner) }
+    const KINDS: Build[] = [w => all(w, t, 1), w => rest(all(w, t, 2).short("").i64(0).u16(1).u16(2)), w => rest(all(w, t, 0).short("views desc")), w => rest(all(w, t, 2).short("yes").i64(0).u16(1).u16(2))]
+    for (let owner = 1; owner <= 24; owner++) { begin(owner, KINDS[owner % 4]); transfer() }
+    is(left.size, 24, "all of them go on in steps"); let steps = 0, small = 0
+    giveUp(s, 5); left.delete(5); giveUp(s, 23); left.delete(23) // one that has a place, and one that waits
+    begin(30, w => w.u32(t).short("").u8(0).u8(0).u32(N).short(new Uint8Array(0)), OP.query)
+    while (left.size > 0 && steps < 20000) {
+      go(); steps++
+      if (steps % 3 === 0) transfer()
+      if (ask(s, OP.get, w => w.u32(t).i64(1 + random(N))).status === OK) small++
+      if (hasLongs(s) !== left.size > 0) { is(hasLongs(s), left.size > 0, "who still waits"); break }
+    }
+    is([left.size, small === steps, steps > (memory > 9 ? 500 : 30), lost > 0], [0, true, true, memory < 9], "all have their answers, and small requests theirs in between")
+    for (const [owner, [status, r]] of got) {
+      is(status, OK, "its status"); if (owner === 30) { let sum = 0; const n = r.u32(); for (let i = 0; i < n; i++) sum += row(r).views as number; is([n, sum, r.short().length > 0, r.left], [N, N * 1000, true, 0], "rows of one moment"); continue }
+      if (owner % 4 === 0) { is(r.i64(), BigInt(N), "count"); continue }
+      const rows = r.u32(); is(r.u8(), 0, "no more")
+      if (owner % 4 === 2) { const seen = new Set<unknown>(); for (let i = 0; i < rows; i++) seen.add(r.packed("i64")); is([rows, seen.size, r.left], [N, N, 0], "each row once"); continue }
+      is(rows, 1, "one group"); r.packed("i64"); is([r.i64(), r.i64()], [BigInt(N), BigInt(N * 1000)], "one moment for the whole sum")
+    }
+    if (memory < 9) { // it hurries when the room for old pages gets scarce
+      setWork(s, 220); lost = 0; begin(1, KINDS[1]); let n = 0
+      while (left.size > 0) { go(); transfer(); n++ }
+      is([got.get(1)![0], lost, n > 5], [OK, 0, true], `it is not lost, ${n} steps`); setWork(s, 60)
+    }
+    for (let i = 0n; i < 3n; i++) is(ask(s, OP.insert, w => { w.u32(t); w.u16(2).u16(0).value("i64", 2n ** 62n + i).u16(1).value("text", "big" + i) }).status, OK, "a large id")
+    begin(1, w => rest(all(w, t, 2).short("").i64(0).u16(1).u16(0))); while (left.size > 0) go()
+    is([got.get(1)![0], got.get(1)![1].left], [8, 0], "a sum that is too large says so at the end, and has no rows")
+    // Another client changes the table: whoever still waits for the old one hears it, and the others are not touched.
+    const other = open(s, "other").t; is(ask(s, OP.insert, w => { w.u32(other); fields(w, { slug: "x" }) }).status, OK, "insert"); got.clear()
+    for (let owner = 1; owner <= 10; owner++) begin(owner, KINDS[owner % 4])
+    is(ask(s, OP.table, w => w.short("posts").long("id i64, slug text, wrong")).status, BAD, "a wrong description"); const { status: changed, t: now } = open(s, "posts", ABOUT + "; index yes"); is(changed, OK, "another description")
+    while (left.size > 0) go()
+    is([...got.values()].map(x => x[0]), Array(10).fill(OTHER), "it is another table now")
+    begin(1, w => rest(w.u32(now).u8(0).short("yes").u32(1).u16(0).u8(0).u32(0).short(""))); is([got.get(1)![0], left.size], [11, 0], "an index that is not ready is no query that goes on later")
+    begin(1, KINDS[1]); freeService(s); is([wholeProblem(engineOf(db)), L.emperor_close(db)], ["", OK], "close")
+  }
+}
 { // what a limited client may do
   const { db, s } = fresh(4), t = open(s).t, bucket = ask(s, OP.bucket, w => w.short("b")).r.u32(), NO = 13, one = (w: any): void => { w.u32(t); fields(w, { slug: "x" }) }, rows = (): bigint => ask(s, OP.count, w => w.u32(t)).r.i64()
   is(ask(s, OP.insert, one).status, OK, "all is allowed at first"); is(ask(s, OP.put, w => w.u32(bucket).short("k").value("text", "v").u8(0)).status !== NO, true, "put")
@@ -174,6 +234,7 @@ function all(s: Service, t: number, index: string, values: [string, unknown][], 
 for (let seed = first; seed < first + seeds; seed++) {
   rng = Math.imul(seed, 0x9e3779b1) | 1; place = "seed " + seed
   const { db, s } = fresh(seed), model = new Map<bigint, Row>(), t = open(s).t
+  if (seed % 2 === 0) setWork(s, 1 + random(30))
   const some = (): Row => { const x: Row = { slug: "s" + random(60) }; if (random(2)) x.views = random(5); if (random(3) === 0) x.yes = random(2) === 0; if (random(4) === 0) x.note = random(2) ? null : new Uint8Array(random(6000)).fill(random(256)); return x }
   const taken = (x: Row, not: bigint): boolean => [...model].some(([id, r]) => id !== not && r.slug === x.slug)
   const start = (x: Row, id: bigint): Row => ({ id, slug: "", views: 0, yes: true, note: null, ...x })
@@ -213,5 +274,6 @@ for (let seed = first; seed < first + seeds; seed++) {
   if (newestTable(s) === t) is(all(s, t, "", [], false, 9), [...model.values()].sort((a, b) => (a.id as bigint) < (b.id as bigint) ? -1 : 1), "all rows")
   freeService(s); is(wholeProblem(engineOf(db)), "", "the database"); is(L.emperor_close(db), OK, "close")
 }
-console.log(`answer: ${checks} checks, ${failed} failed`)
+if (seeds >= 20 && pauses < 100) { failed++; console.log("FAILED: too few queries in steps") }
+console.log(`answer: ${checks} checks, ${failed} failed, ${pauses} queries in steps`)
 process.exit(failed === 0 ? 0 : 1)

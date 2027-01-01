@@ -8,6 +8,9 @@ P = [("server/loop.ts", "  c.right = service.right\n", ""), ("server/loop.ts", "
  ("server/loop.ts", "  if (parent && !interest(s.poll!, 0, 0, READ, END)) return null\n", ""),
  ("server/loop.ts", "const left = s.patient && s.held < s.expected ? patience(s) : 0n", "const left = s.patient && s.queueAt === s.queueEnd && s.held < s.expected ? patience(s) : 0n"),
  ("server/loop.ts", "s.patient = s.back >= 0n && Number(s.back)", "s.patient = s.back < 0n && Number(s.back)"),
+ # long queries
+ ("server/loop.ts", "const WORK: u32 = 2000, WORK_ALONE: u32 = 20000", "const WORK: u32 = 0, WORK_ALONE: u32 = 0"), ("server/loop.ts", "if (!receive(s, i) || c.last) {", "if (!receive(s, i)) {"), ("server/loop.ts", "  if (c.long !== null) dropLong(s.service!, c.long!)\n", ""),
+ ("server/loop.ts", "    if (s.service!.longs !== null) continue\n", ""), ("server/loop.ts", "  addAnswers(s, i)\n  if (!send(s, i)) drop(s, i)\n  else enqueue(s, i)\n", "  addAnswers(s, i)\n  if (!send(s, i)) drop(s, i)\n"),
  # the gate
  ("server/main.ts", "  process.on(\"SIGINT\", () => {})\n  process.on(\"SIGTERM\", () => {})\n", ""),
  ("server/main.ts", "    if (gates === 1) { then(); return }\n    const probe", "    if (gates > 0) { then(); return }\n    const probe"),

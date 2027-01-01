@@ -5,6 +5,7 @@ import { alloc, free, i64, type i32, u32, u8 } from "@perryts/native"
 import type { Engine } from "./engine.ts"
 import { bringText, type Filter, holdsFor, OTHER } from "./filter.ts"
 import { keyBool, keyI32, keyI64, keyNull, keyText, keyThere, turnRound } from "./key.ts"
+import { mustPause, spend } from "./pool.ts"
 import { BOOL, getBool, getI32, getI64, I32, I64, isNull, TEXT } from "./row.ts"
 import type { Table } from "./table.ts"
 
@@ -45,6 +46,15 @@ export class Found {
   havingCount: u32 = 0
   by: Uint32Array | null = null // the order of the groups, if it is not that of their fields
   byCount: u32 = 0
+  // Sorting and choosing in steps
+  run: u32 = 0 // how long the sorted runs are, 0 when nothing is being sorted
+  start: u32 = 0 // of the two that are put together
+  left: u32 = 0 // the next of each, and where it goes
+  right: u32 = 0
+  to: u32 = 0
+  spare: Uint32Array | null = null
+  looked: u32 = 0 // groups that were looked at, and how many of them fit
+  fitting: u32 = 0
   tooMuch: boolean = false // a sum that no i64 can have, or more keys than there is room for
 }
 export function newFound(): Found {
@@ -76,6 +86,11 @@ export function forget(x: Found): void {
   if (x.slots !== null) free(x.slots!)
   if (x.rows !== null) free(x.rows!)
   if (x.totals !== null) free(x.totals!)
+  if (x.spare !== null) free(x.spare!)
+  x.spare = null
+  x.run = 0
+  x.looked = 0
+  x.fitting = 0
   x.keys = null
   x.from = null
   x.ids = null
@@ -176,13 +191,16 @@ function add(x: Found, id: i64, n: u32): void {
 export function addRow(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Array): void {
   let n = keyOf(e, t, x, texts, id, b)
   n = keyI64(x.key!, n, id)
-  if (x.most > 0 && ((x.count >= 1024 && x.count >= 4 * x.most) || (x.keyEnd >= MANY_BYTES && x.count >= 2 * x.most))) keepFirst(x)
   if (!makeRoom(x, n)) { x.tooMuch = true; return }
   add(x, id, n)
 }
-/** Lets go of the rows behind the first `most`. */
-function keepFirst(x: Found): void {
-  sortAll(x)
+/** Whether so many rows are there that those behind the first `most` should go. */
+export function isFull(x: Found): boolean {
+  return x.most > 0 && ((x.count >= 1024 && x.count >= 4 * x.most) || (x.keyEnd >= MANY_BYTES && x.count >= 2 * x.most))
+}
+/** Lets go of the rows behind the first `most`. False when it has to go on later. */
+export function keepFirst(e: Engine, x: Found): boolean {
+  if (!sortAll(e, x)) return false
   const keys = x.keys!, from = x.from!, ids = x.ids!, order = x.order!, most = x.most
   let size: u32 = 0
   for (let i: u32 = 0; i < most; i++) size += from[order[i] + 1] - from[order[i]]
@@ -206,6 +224,7 @@ function keepFirst(x: Found): void {
   x.ids = idsNow
   x.keyEnd = at
   x.count = most
+  return true
 }
 
 function before(x: Found, a: u32, b: u32): boolean {
@@ -218,34 +237,65 @@ function before(x: Found, a: u32, b: u32): boolean {
   }
   return aEnd - from[a] < bEnd - from[b]
 }
-/** Brings `order` into the order of the keys: runs of 1, 2, 4 and so on are put together. */
-export function sortAll(x: Found): void {
+/** Brings `order` into the order of the keys: runs of 1, 2, 4 and so on are put together. False when it has to go on later. */
+export function sortAll(e: Engine, x: Found): boolean {
+  if (x.run > 0) return sort(e, x, false)
   const count = x.count
   if (x.order !== null) free(x.order!)
   const all = alloc(u32, count > 0 ? count : 1)
   for (let i: u32 = 0; i < count; i++) all[i] = i
   x.order = all
-  sort(x, false)
+  return sort(e, x, false)
 }
-/** Sorts `order` by the keys, or by the totals. Those that are the same stay as they are. */
-function sort(x: Found, totals: boolean): void {
+const SORTED = 2 // that many cost as much as one row that is looked at
+/** Sorts `order` by the keys, or by the totals. Those that are the same stay as they are. False when it has to go on later. */
+function sort(e: Engine, x: Found, totals: boolean): boolean {
   const count = x.count
-  let a: Uint32Array = x.order!, b: Uint32Array = alloc(u32, a.length)
-  for (let run: u32 = 1; run < count; run *= 2) {
-    for (let start: u32 = 0; start < count; start += 2 * run) {
-      const middle: u32 = start + run < count ? start + run : count, end: u32 = start + 2 * run < count ? start + 2 * run : count
-      let i = start, j = middle
-      for (let to = start; to < end; to++) {
-        if (j === end || (i < middle && !(totals ? isAhead(x, a[j], a[i]) : before(x, a[j], a[i])))) b[to] = a[i++]
-        else b[to] = a[j++]
-      }
+  if (x.run === 0) {
+    x.spare = alloc(u32, x.order!.length)
+    x.run = 1
+    startRuns(x, 0)
+  }
+  let a: Uint32Array = x.order!, b: Uint32Array = x.spare!, done: u32 = 0
+  while (x.run < count) {
+    const start = x.start, middle: u32 = start + x.run < count ? start + x.run : count, end: u32 = start + 2 * x.run < count ? start + 2 * x.run : count, from = x.to
+    const stop: u32 = e.left > 0 && end - from > SORTED * e.left ? from + SORTED * e.left : end
+    let i = x.left, j = x.right
+    for (let to = from; to < stop; to++) {
+      if (j === end || (i < middle && !(totals ? isAhead(x, a[j], a[i]) : before(x, a[j], a[i])))) b[to] = a[i++]
+      else b[to] = a[j++]
     }
-    const c = a
-    a = b
-    b = c
+    if (stop < end) {
+      x.left = i
+      x.right = j
+      x.to = stop
+    } else if (end < count) startRuns(x, end)
+    else {
+      const c = a
+      a = b
+      b = c
+      x.order = a
+      x.spare = b
+      x.run *= 2
+      startRuns(x, 0)
+    }
+    if (e.left === 0) continue
+    done += stop - from
+    if (done < SORTED) continue
+    spend(e, done / SORTED >>> 0)
+    done = 0
+    if (e.left === 1 && x.run < count) return false
   }
   free(b)
-  x.order = a
+  x.spare = null
+  x.run = 0
+  return true
+}
+function startRuns(x: Found, start: u32): void {
+  x.start = start
+  x.left = start
+  x.right = start + x.run < x.count ? start + x.run : x.count
+  x.to = start
 }
 
 /** Of a group: whether there is no such value, because the field is null in all of its rows. */
@@ -292,28 +342,29 @@ function addTerm(terms: Uint32Array, n: u32, total: u32, what: u32, less: u32, l
   terms[TERM * n + 2] = less
   terms[TERM * n + 3] = last
 }
-/** Leaves only the groups whose totals are as they must be, and brings those into the order by totals. `order` has them by their fields. */
-export function chooseGroups(x: Found): void {
+/** Leaves only the groups whose totals are as they must be. `order` has them by their fields. False when it has to go on later. */
+export function chooseGroups(e: Engine, x: Found): boolean {
+  if (x.havingCount === 0) return true
   const order = x.order!, having = x.having!
-  if (x.havingCount > 0) {
-    let kept: u32 = 0
-    for (let i: u32 = 0; i < x.count; i++) {
-      const g = order[i]
-      let fits = true
-      for (let j: u32 = 0; j < x.havingCount && fits; j++) {
-        const at: u32 = TERM * j, op = having[at + 3], than = x.than![j]
-        if (isNothing(x, g, having, at)) fits = op === OTHER // null is another value than any
-        else {
-          const v = termOf(x, g, having, at)
-          fits = holdsFor(op, v < than ? -1 : v > than ? 1 : 0)
-        }
+  for (; x.looked < x.count; x.looked++) {
+    if (mustPause(e)) return false
+    const g = order[x.looked]
+    let fits = true
+    for (let j: u32 = 0; j < x.havingCount && fits; j++) {
+      const at: u32 = TERM * j, op = having[at + 3], than = x.than![j]
+      if (isNothing(x, g, having, at)) fits = op === OTHER // null is another value than any
+      else {
+        const v = termOf(x, g, having, at)
+        fits = holdsFor(op, v < than ? -1 : v > than ? 1 : 0)
       }
-      if (fits) order[kept++] = g
     }
-    x.count = kept
+    if (fits) order[x.fitting++] = g
   }
-  if (x.byCount > 0) sort(x, true)
+  x.count = x.fitting
+  return true
 }
+/** Brings the groups into the order by their totals. False when it has to go on later. */
+export function sortGroups(e: Engine, x: Found): boolean { return x.byCount === 0 || sort(e, x, true) }
 
 /** One more row for the groups. */
 export function addToGroup(e: Engine, t: Table, x: Found, texts: Filter, id: i64, b: Uint8Array): void {

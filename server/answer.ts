@@ -1,12 +1,14 @@
 "use native"
 // One message of a client becomes one answer; PROTOCOL.md has both. Nothing here waits, knows of sockets or trusts a byte of
 // what came: whatever a message says, the functions of the library check it, and this file only looks that it does not end too early.
-import { alloc, free, type i32, type i64, type u32, u8 } from "@perryts/native"
+import { alloc, free, type i32, type i64, type u32, type u64, u8 } from "@perryts/native"
 import { r16, r32, r64, w16, w32, w64 } from "../src/bytes.ts"
 import { BAD_ARGUMENT, CHANGED, EXISTS, MORE, NOT_FOUND, OK, OTHER_TABLE, READ_ONLY, TOO_LARGE } from "../src/engine.ts"
+import { seenSeq } from "../src/access.ts"
+import { closeView, enterView, hasPlace, leaveView, openView, quartersUsed } from "../src/view.ts"
 import { MAX_KEY } from "../src/record.ts"
 import { BOOL, I32, I64, TEXT } from "../src/row.ts"
-import { emperor_get_row, emperor_group_by, emperor_group_having, emperor_group_order, emperor_group_rows, emperor_group_total, emperor_group_value, emperor_match_bool, emperor_match_i32, emperor_match_i64, emperor_match_null, emperor_match_text, emperor_query_count, emperor_query_limit, emperor_query_order, emperor_where_or, emperor_where_until } from "../lib/emperordb.ts"
+import { letPause, PAUSED, emperor_get_row, emperor_group_by, emperor_group_having, emperor_group_order, emperor_group_rows, emperor_group_total, emperor_group_value, emperor_match_bool, emperor_match_i32, emperor_match_i64, emperor_match_null, emperor_match_text, emperor_query_count, emperor_query_limit, emperor_query_order, emperor_where_or, emperor_where_until } from "../lib/emperordb.ts"
 import { emperor_begin, emperor_bucket, emperor_db, emperor_delete, emperor_delete_row, emperor_end, emperor_get, emperor_get_bool, emperor_get_i32, emperor_get_i64, emperor_get_text, emperor_insert, emperor_is_null, emperor_put, emperor_query, emperor_query_free, emperor_query_new, emperor_query_next, emperor_read, emperor_row, emperor_row_clear, emperor_row_free, emperor_row_id, emperor_row_new, emperor_scan_free, emperor_scan_key, emperor_scan_new, emperor_scan_next, emperor_scan_value, emperor_set_bool, emperor_set_i32, emperor_set_i64, emperor_set_null, emperor_set_text, emperor_status, emperor_table, emperor_table_close, emperor_table_mistake, emperor_table_open, emperor_table_rows, emperor_table_status, emperor_table_tidy, emperor_undo, emperor_update, emperor_where_bool, emperor_where_from, emperor_where_i32, emperor_where_i64, emperor_where_null, emperor_where_text } from "../lib/emperordb.ts"
 
 export const PING = 1, TABLE = 2, INSERT = 3, UPDATE = 4, DELETE = 5, GET = 6, QUERY = 7, COUNT = 8
@@ -15,6 +17,7 @@ export const BUCKET = 9, PUT = 10, REMOVE = 11, VALUE = 12, SCAN = 13, TRANSACTI
 export const READING = 1, WRITING = 2, MANAGING = 3, NOT_ALLOWED = 13
 const FULL: u32 = 8 << 20 // an answer with more than this says that there is more
 const MOST_TABLES = 500
+const HAS_PAUSED = -1 // no status of an answer; MORE is one, when an index is not ready
 
 /** A table that is open for all clients. When its description changes it gets another number, so that nobody uses old field numbers. */
 class Open {
@@ -26,11 +29,37 @@ class Open {
   building: boolean = false
   next: Open | null = null
 }
+/** A query that goes on in steps, so that the others do not have to wait for all of it. */
+export class Long {
+  owner: u32 = 0 // the connection that waits for it
+  next: Long | null = null
+  o: Open | null = null
+  q: emperor_query | null = null // null when it has to begin from the start
+  b: Uint8Array | null = null // the message
+  out: Uint8Array | null = null // its answer so far
+  n: u32 = 0
+  view: i32 = -1 // the state of the data that it reads, see src/view.ts
+  seen: u64 = 0n
+  atOnce: boolean = false // its state was lost to too many changes once; now it gets to its end before anybody changes more
+  // what the message wants
+  find: boolean = false
+  mode: u32 = 0
+  fields: u32 = 0 // where they are in the message, and how many
+  count: u32 = 0
+  totals: u32 = 0
+  most: i64 = 0n
+  head: u32 = 0
+  rows: u32 = 0
+}
 export class Service {
   db: emperor_db | null = null
   first: Open | null = null
   tables: u32 = 0
   last: u32 = 0 // number given
+  work: u32 = 0 // after so much of it a query makes way for others; 0 is never
+  current: Long | null = null // the query of this message
+  paused: Long | null = null // it has made way just now
+  longs: Long | null = null // all that did, the next one first
   right: u32 = MANAGING // of the client whose message it is
   // the message
   b: Uint8Array | null = null
@@ -47,9 +76,12 @@ export function newService(db: emperor_db): Service {
   const s = new Service()
   s.db = db
   s.out = alloc(u8, 65536)
+  s.current = new Long()
   return s
 }
 export function freeService(s: Service): void {
+  while (s.longs !== null) dropLong(s, s.longs!)
+  free(s.current!)
   while (s.first !== null) {
     const o = s.first!
     s.first = o.next
@@ -164,6 +196,7 @@ function table(s: Service): i32 {
   if (o !== null && limited) return OTHER_TABLE
   if (o === null && s.tables === MOST_TABLES) return TOO_LARGE
   if (o !== null) { // two descriptions of one table cannot be open at the same time
+    for (let l = s.longs; l !== null; l = l!.next) if (l!.o === o) fromStart(s, l!) // then they hear that it is another one
     emperor_row_free(o!.row!)
     emperor_table_close(o!.t!)
   }
@@ -465,16 +498,14 @@ function chosen(s: Service, q: emperor_query): boolean {
   }
   return s.ok
 }
-function findRows(s: Service, q: emperor_query, r: emperor_row, mode: u32): i32 {
+/** Reads what is wanted. After OK, `goFind` gives the rows. */
+function prepareFind(s: Service, l: Long): i32 {
+  const q = l.q!, r = l.o!.row!, mode = l.mode
   if (q.status !== OK) return q.status
   let status = conditions(s, q)
   if (status !== OK) return status
   if (mode === 1) {
-    if (!whole(s)) return BAD_ARGUMENT
-    const n = emperor_query_count(q)
-    if (n < 0n) return q.status === OK ? failure(s) : q.status
-    put64(s, n)
-    return OK
+    return whole(s) ? OK : BAD_ARGUMENT
   }
   const n = get16(s), at = skip(s, n)
   if (!s.ok) return BAD_ARGUMENT
@@ -505,13 +536,31 @@ function findRows(s: Service, q: emperor_query, r: emperor_row, mode: u32): i32 
   }
   status = emperor_query_limit(q, offset, most)
   if (status !== OK) return status
-  const head = s.n
+  l.fields = start
+  l.count = count
+  l.totals = totals
+  l.most = most
+  l.head = s.n
   put32(s, 0)
   put8(s, 0)
-  let rows: u32 = 0
+  return OK
+}
+/** Gives the rows, or MORE when it has to go on later. */
+function goFind(s: Service, l: Long): i32 {
+  const q = l.q!, r = l.o!.row!, mode = l.mode, totals = l.totals, head = l.head
+  if (mode === 1) {
+    const n = emperor_query_count(q)
+    if (n === PAUSED) return MORE
+    if (n < 0n) return q.status === OK ? failure(s) : q.status
+    put64(s, n)
+    return OK
+  }
+  const fields = s.b!.subarray(l.fields, l.fields + l.count)
+  let rows = l.rows, status = OK
   while (s.n - head < FULL && rows < 65536) {
     status = emperor_query_next(q, r)
     if (status === NOT_FOUND) break
+    l.rows = rows
     if (status !== OK) return status
     status = project(s, r, fields)
     if (status !== OK) return status
@@ -524,7 +573,7 @@ function findRows(s: Service, q: emperor_query, r: emperor_row, mode: u32): i32 
     rows++
   }
   w32(s.out!, head, rows)
-  if (status === OK && BigInt(rows) !== most) s.out![head + 4] = 1
+  if (status === OK && BigInt(rows) !== l.most) s.out![head + 4] = 1
   return OK
 }
 
@@ -532,10 +581,10 @@ function find(s: Service): i32 {
   const o = openOf(s, get32(s)), mode = get8(s), n = get16(s), index = skip(s, n)
   if (!s.ok || mode > 3) return BAD_ARGUMENT
   if (o === null) return OTHER_TABLE
-  const q = emperor_query_new(o!.t!, s.b!.subarray(index, index + n))
-  const status = findRows(s, q, o!.row!, mode)
-  emperor_query_free(q)
-  return status
+  const l = s.current!
+  l.find = true
+  l.mode = mode
+  return started(s, l, o!, s.b!.subarray(index, index + n))
 }
 
 /** Up to so many rows; when there may be more, the answer ends with the place where to go on. */
@@ -543,11 +592,29 @@ function query(s: Service): i32 {
   const o = openOf(s, get32(s)), n = get16(s), index = skip(s, n)
   if (!s.ok) return BAD_ARGUMENT
   if (o === null) return OTHER_TABLE
-  const q = emperor_query_new(o!.t!, s.b!.subarray(index, index + n)), status = rows(s, q, o!.row!)
-  emperor_query_free(q)
+  const l = s.current!
+  l.find = false
+  return started(s, l, o!, s.b!.subarray(index, index + n))
+}
+function started(s: Service, l: Long, o: Open, index: Uint8Array): i32 {
+  l.o = o
+  l.rows = 0
+  l.fields = s.at
+  l.head = s.n
+  l.q = emperor_query_new(o.t!, index)
+  let status = l.find ? prepareFind(s, l) : prepareRows(s, l) // the place of its answer is behind what these write
+  if (status === OK) {
+    letPause(s.db!, s.work)
+    status = l.find ? goFind(s, l) : goRows(s, l)
+    letPause(s.db!, 0)
+    if (status === MORE) return HAS_PAUSED
+  }
+  emperor_query_free(l.q!)
+  l.q = null
   return status
 }
-function rows(s: Service, q: emperor_query, r: emperor_row): i32 {
+function prepareRows(s: Service, l: Long): i32 {
+  const q = l.q!
   if (q.status !== OK) return q.status
   const values = get8(s)
   for (let i: u32 = 0; i < values; i++) {
@@ -555,7 +622,7 @@ function rows(s: Service, q: emperor_query, r: emperor_row): i32 {
     if (status !== OK || !s.ok) return BAD_ARGUMENT
   }
   if (get8(s) !== 0 && emperor_where_from(q) !== OK) return BAD_ARGUMENT
-  const most = get32(s), n = get16(s), from = skip(s, n), start = s.n
+  const most = get32(s), n = get16(s), from = skip(s, n)
   if (!whole(s) || n > MAX_KEY || most === 0) return BAD_ARGUMENT
   if (n > 0) { // behind the row that the client had last; the library does the same when a table changes during a query
     q.last!.set(s.b!.subarray(from, from + n))
@@ -563,10 +630,16 @@ function rows(s: Service, q: emperor_query, r: emperor_row): i32 {
     q.started = true
     q.c!.status = CHANGED
   }
-  let count: u32 = 0, status = OK
+  l.most = BigInt(most)
   put32(s, 0)
+  return OK
+}
+function goRows(s: Service, l: Long): i32 {
+  const q = l.q!, r = l.o!.row!, most = Number(l.most), start = l.head
+  let count = l.rows, status = OK
   while (count < most && s.n < FULL) {
     status = emperor_query_next(q, r)
+    l.rows = count
     if (status !== OK) break
     status = writeRow(s, r)
     if (status !== OK) return status
@@ -696,6 +769,10 @@ export function answer(s: Service, b: Uint8Array, at: u32, end: u32): boolean {
   put32(s, r32(b, at))
   put8(s, 0)
   const what: u32 = b[at + 4], status = act(s, what, s.n)
+  if (status === HAS_PAUSED) {
+    pause(s, b, at, end, start)
+    return true
+  }
   if (status !== OK && what !== TRANSACTION) {
     s.n = start + 9
     if (what === TABLE) put32(s, s.mistake >>> 0)
@@ -704,6 +781,119 @@ export function answer(s: Service, b: Uint8Array, at: u32, end: u32): boolean {
   w32(s.out!, start, s.n - start - 4)
   return true
 }
+// Queries that go on in steps. What was read before the first pause is the state of now: nobody changes anything until then.
+
+/** Puts the query of this message aside. What there is of its answer goes with it. */
+function pause(s: Service, b: Uint8Array, at: u32, end: u32, start: u32): void {
+  const l = s.current!, e = s.db!.e!
+  s.current = new Long()
+  l.b = copyOf(b.subarray(at, end))
+  l.fields -= at
+  l.head -= start
+  l.n = s.n - start
+  l.seen = seenSeq(e)
+  l.view = openView(e)
+  if (l.view < 0) fromStart(s, l) // too many: it waits until one of them is done
+  else {
+    l.out = alloc(u8, 2 * l.n + 65536)
+    l.out!.set(s.out!.subarray(start, s.n))
+  }
+  s.n = start
+  s.paused = l
+  append(s, l)
+}
+function append(s: Service, l: Long): void {
+  l.next = null
+  if (s.longs === null) {
+    s.longs = l
+    return
+  }
+  let last = s.longs!
+  while (last.next !== null) last = last.next!
+  last.next = l
+}
+function unlink(s: Service, l: Long): void {
+  if (s.longs === l) {
+    s.longs = l.next
+    return
+  }
+  let before = s.longs!
+  while (before.next !== l) before = before.next!
+  before.next = l.next
+}
+/** Lets go of all that the query has done. */
+function fromStart(s: Service, l: Long): void {
+  if (l.view >= 0) closeView(s.db!.e!, l.view >>> 0)
+  l.view = -1
+  if (l.q !== null) emperor_query_free(l.q!)
+  l.q = null
+  if (l.out !== null) free(l.out!)
+  l.out = null
+}
+/** Ends it without an answer. */
+export function dropLong(s: Service, l: Long): void {
+  unlink(s, l)
+  fromStart(s, l)
+  if (l.b !== null) free(l.b!)
+  free(l)
+}
+/**
+ * The next of them goes on a little; there is one. Gives the connection it belongs to when the query is over: its answer is in `out`
+ * then, or it had to begin again and is in `paused`. Otherwise -1.
+ */
+export function goOnWithLong(s: Service): i32 {
+  const e = s.db!.e!
+  let l = s.longs!
+  while (l.q === null && !l.atOnce && !hasPlace(e) && l.next !== null) l = l.next! // those that have a place come before
+  unlink(s, l)
+  const owner: i32 = l.owner | 0
+  s.n = 0
+  if (l.q === null) {
+    const b = l.b!, atOnce = l.atOnce, work = s.work
+    free(l)
+    e.seen = 0n
+    if (atOnce) s.work = 0
+    answer(s, b, 0, b.length)
+    s.work = work
+    free(b)
+    return owner
+  }
+  if (!enterView(e, l.view >>> 0)) {
+    fromStart(s, l)
+    l.atOnce = true
+    append(s, l)
+    return -1
+  }
+  const out = s.out!, used = quartersUsed(e)
+  e.seen = l.seen
+  s.out = l.out
+  s.n = l.n
+  s.b = l.b
+  letPause(s.db!, used < 2 ? s.work : used === 2 ? 8 * s.work : 64 * s.work) // it hurries before its state is lost
+  const status = l.find ? goFind(s, l) : goRows(s, l)
+  letPause(s.db!, 0)
+  leaveView(e, l.view >>> 0)
+  l.out = s.out
+  l.n = s.n
+  l.seen = seenSeq(e)
+  s.out = out
+  s.n = 0
+  if (status === MORE) {
+    append(s, l)
+    return -1
+  }
+  const n: u32 = status === OK ? l.n : 9
+  l.out![8] = status >>> 0
+  w32(l.out!, 0, n - 4)
+  room(s, n)
+  s.out!.set(l.out!.subarray(0, n))
+  s.n = n
+  fromStart(s, l)
+  free(l.b!)
+  free(l)
+  return owner
+}
+
 /** An answer that has only a status, for what is not done here. */
 export function onlyStatus(s: Service, number: u32, status: i32): void {
   put32(s, 5)
@@ -728,3 +918,25 @@ export function copyAnswer(s: Service, out: Uint8Array): void { out.set(s.out!.s
 export function readInside(s: Service): boolean { return s.at <= s.end }
 /** The number of the table that was opened last, 0 without one. */
 export function newestTable(s: Service): u32 { return s.first === null ? 0 : s.first!.number }
+/** Queries make way after so much work. */
+export function setWork(s: Service, work: u32): void { s.work = work }
+/** Whether the last message was a query that has made way; its answer belongs to this owner. */
+export function wasPaused(s: Service, owner: u32): boolean {
+  if (s.paused === null) return false
+  s.paused!.owner = owner
+  s.paused = null
+  return true
+}
+export function hasLongs(s: Service): boolean { return s.longs !== null }
+/** The query of this owner is not wanted any more. */
+export function giveUp(s: Service, owner: u32): void {
+  let l = s.longs
+  while (l !== null && l!.owner !== owner) l = l!.next
+  if (l !== null) dropLong(s, l!)
+}
+/** How many queries have lost their state and will go to their end at once. */
+export function atOnceCount(s: Service): u32 {
+  let n: u32 = 0
+  for (let l = s.longs; l !== null; l = l!.next) if (l!.atOnce) n++
+  return n
+}

@@ -199,6 +199,25 @@ async function loggedIn() {
   await fails(() => posts.get(1), 10, "the old description"); let found = null; for (let i = 0; i < 200 && found === null; i++) try { found = await next.first("live, slug", [true]) } catch (e) { if (e.status !== 11) throw e; await sleep(20) }
   same([found?.slug, found?.more], ["a", 3], "the new index"); posts = next; db.close(); db = other
 }
+{ // a long query does not keep the others waiting, and its answer is from one moment
+  const N = 60_000, text = "x".repeat(100), big = await db.table("accounts", "id i64, name text, balance i64; index balance")
+  for (let i = 0; i < N; i += 2000) await db.transaction(t => { for (let k = 1; k <= 2000; k++) t.insert(big, { id: i + k, name: text, balance: 1000 }) })
+  const others = await Promise.all(Array.from({ length: 4 }, () => connect(WAY))), theirs = await Promise.all(others.map(c => c.table("accounts", "id i64, name text, balance i64; index balance")))
+  const sum = t => t.group("name", { total: "sum balance", rows: "count" }, { where: { name: { "!=": "y" } } }), whole = JSON.stringify(await sum(big), (_, v) => String(v)), times = []
+  for (let i = 0; i < 9; i++) { const t = performance.now(); await sum(big); times.push(performance.now() - t) }
+  const alone = times.sort((a, b) => a - b)[4], small = []; let on = true, wrong = 0, sums = 0, moved = 0
+  const long = Promise.all(theirs.slice(0, 2).map(async t => { for (let i = 0; i < 25; i++) { if (JSON.stringify(await sum(t), (_, v) => String(v)) !== whole) wrong++; sums++ } })).then(() => { on = false })
+  const mover = (async () => { while (on) { const a = 1 + Math.floor(Math.random() * N), b = 1 + (a + 7) % N; await others[2].transaction(t => { t.add(theirs[2], a, { balance: -5 }); t.add(theirs[2], b, { balance: 5 }) }); moved++ } })()
+  while (on) { const t = performance.now(); await theirs[3].get(1 + small.length % N); small.push(performance.now() - t) }
+  await Promise.all([long, mover]); const usual = small.sort((a, b) => a - b)[small.length >> 1]
+  same([sums, wrong, moved > 50], [50, 0, true], "every sum is right while others move money"); same(usual < alone / 4, true, `a row in ${usual.toFixed(2)} ms beside sums that take ${alone.toFixed(1)} ms each`)
+  same(alone < 150, true, `a sum does not wait when nobody else is there: ${alone.toFixed(1)} ms`)
+  const heavy = t => t.find({ order: "name, balance desc", skip: 59_990, limit: 5 }), h = performance.now(); await heavy(big); const slow = performance.now() - h
+  // Who asks for much and goes away: nobody works on for them.
+  for (let i = 0; i < 120; i++) { const c = await connect(WAY), t = await c.table("accounts", "id i64, name text, balance i64; index balance"); sum(t).catch(() => {}); await c.ping().catch(() => {}); for (let k = 0; k < 20; k++) heavy(t).catch(() => {}); await sleep(4); await c.close() }
+  const t = performance.now(); await heavy(big); const then = performance.now() - t; same(then < 4 * slow + 50, true, `a sorted list after many have gone: ${then.toFixed(0)} ms, alone ${slow.toFixed(1)}`)
+  const first = (await big.find({ order: "name, balance desc", limit: 3 })).length; same(first, 3, "sorted"); for (const c of others) await c.close()
+}
 const count = await posts.count()
 { // the end of the server
   same(await start(where), 1, "a second server on the same database"); same(output.includes("another program"), true, "says why")

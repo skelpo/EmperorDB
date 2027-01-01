@@ -1,6 +1,6 @@
 # The protocol of the EmperorDB server
 
-One connection, numbers in little-endian order, texts in UTF-8. A client may send many requests without waiting; each has a number, and its answer carries the same one. Answers to requests of one connection come in the order of the requests.
+One connection, numbers in little-endian order, texts in UTF-8. A client may send many requests without waiting; each has a number, and its answer carries the same one. Answers to requests of one connection come in the order of the requests. A long query goes on in steps: requests of other connections are answered in between, those of its own wait. All of its answer is from one moment, whatever others change meanwhile. A client that ends its side of the connection before such a query is done gets no answer to it.
 
 ## Messages
 

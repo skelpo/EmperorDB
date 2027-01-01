@@ -8,6 +8,7 @@
 
 ## Not released yet
 
+- **A long query no longer keeps the others waiting** on the server. It goes on in small steps, and its answer is from one moment, also when others change rows meanwhile.
 - **Long texts no longer slow down the rest of a row.** From 512 bytes on they are stored beside it as soon as the row has more than 1 KB. Looking through a table with such texts, and changing another field, takes a fraction of the time; reading a whole row takes slightly longer. Databases of earlier versions open as they are, and each row moves when it is next changed.
 - **Best sellers and low stock.** `group` can sort by its totals (`order: "sold desc"`), leave out groups (`having: { free: { "<=": 5 } }`) and take one sum off another (`"sum onHand - reserved"`). In C: `emperor_group_order` and `emperor_group_having`. Through the server too, if the server is this version or later.
 - **Searches such as `find({ where: { email } })` take half the time**, because the plan and the query are kept for the next one.

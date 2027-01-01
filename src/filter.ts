@@ -3,6 +3,7 @@
 import { alloc, free, i64, type i32, u32, u8 } from "@perryts/native"
 import type { Engine } from "./engine.ts"
 import { BOOL, getBool, getI32, getI64, I32, isNull, isOutside, TEXT, textLength, textStart } from "./row.ts"
+import { spend } from "./pool.ts"
 import { copyText, type Table } from "./table.ts"
 
 export const EQUAL = 1
@@ -111,6 +112,7 @@ export function bringText(e: Engine, t: Table, x: Filter, id: i64, b: Uint8Array
     free(x.text!)
     x.text = alloc(u8, 2 * n)
   }
+  if (n >= 256) spend(e, n >>> 5) // so many rows with short values could be looked at meanwhile
   if (isOutside(l, b, 0, f)) return copyText(e, t, id, f, x.text!) ? n : 0
   const from = textStart(l, b, 0, f)
   x.text!.set(b.subarray(from, from + n))

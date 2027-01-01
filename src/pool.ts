@@ -1,12 +1,13 @@
 "use native"
 // Pages in memory. A page is found through `table`; the clock drops unchanged
 // pages when all frames are taken. Changed pages stay until a checkpoint has ended.
-import { alloc, free, u32, type u64 } from "@perryts/native"
+import { alloc, free, u32, type u64, u8 } from "@perryts/native"
 import { r32, r64, w32, w64 } from "./bytes.ts"
 import { loadPage } from "./file.ts"
 import { Engine, NO_PAGE, OK, TOO_SMALL } from "./engine.ts"
 import { keepFrozen } from "./checkpoint.ts"
 import { FREE, initPage, PAGE } from "./page.ts"
+import { keepForViews, loseViews } from "./view.ts"
 
 /** Starts an operation: the pages it uses from here on stay in memory until the next one starts. */
 export function beginOperation(e: Engine): void {
@@ -32,7 +33,19 @@ export function fix(e: Engine, number: u32): u32 {
 /** Who uses the engine now has seen change `seq`. */
 export function see(e: Engine, seq: u64): void { if (seq > e.seen) e.seen = seq }
 
+/** Whether a query has to pause before its next row; if not, that row is counted. */
+export function mustPause(e: Engine): boolean {
+  if (e.left <= 1) return e.left === 1
+  e.left--
+  return false
+}
+/** A query that may have to pause has done as much as `n` rows cost. */
+export function spend(e: Engine, n: u32): void { if (e.left > 1) e.left = e.left > n + 1 ? e.left - n : 1 }
+
+const READ_COSTS = 2000 // rows that could be looked at while a page is read from a disk
+
 function load(e: Engine, number: u32): u32 {
+  spend(e, READ_COSTS)
   const frame = takeFrame(e)
   if (frame === 0) return 0
   const status = loadPage(e, number, frame * PAGE)
@@ -51,14 +64,14 @@ function settle(e: Engine, number: u32, frame: u32): void {
   e.dirty![frame] = 0
 }
 
-/** A frame without a page. The clock passes a page once before it drops it, and never one of this operation. */
-function takeFrame(e: Engine): u32 {
+/** A frame without a page, or 0 when there is none. The clock passes a page once before it drops it, and never one of this operation. */
+export function findFrame(e: Engine): u32 {
   if (e.taken < e.frames) return e.taken++
-  const stamp = e.stamp!, dirty = e.dirty!
+  const stamp = e.stamp!, dirty = e.dirty!, views = e.views
   for (let left: u32 = 2 * e.frames; left > 0; left--) {
     const frame = e.hand
     e.hand = frame + 1 === e.frames ? 1 : frame + 1
-    if (dirty[frame] !== 0 || stamp[frame] === e.operation) continue
+    if (dirty[frame] !== 0 || stamp[frame] === e.operation || (views !== null && views!.kept![frame] !== 0)) continue
     if (stamp[frame] !== 0) {
       stamp[frame] = 0
       continue
@@ -66,13 +79,23 @@ function takeFrame(e: Engine): u32 {
     e.table![e.owner![frame]] = 0
     return frame
   }
-  e.status = TOO_SMALL
   return 0
+}
+/** The same for what has to be done: it comes before the queries that can begin again, and without a frame the database stops. */
+function takeFrame(e: Engine): u32 {
+  let frame = findFrame(e)
+  if (frame === 0 && e.views !== null && e.views!.count > 0 && !e.views!.inside) {
+    loseViews(e)
+    frame = findFrame(e)
+  }
+  if (frame === 0) e.status = TOO_SMALL
+  return frame
 }
 
 /** Before the first change of the page at `g` in an operation. */
 export function touch(e: Engine, g: u32): void {
   const dirty = e.dirty!, frame = g / PAGE >>> 0
+  if (e.views !== null && e.views!.open !== 0) keepForViews(e, frame)
   if ((dirty[frame] & 1) === 0) {
     if (dirty[frame] === 0) e.dirtyCount++
     if (e.phase !== 0) keepFrozen(e, frame)
@@ -120,5 +143,11 @@ export function growTable(e: Engine, capacity: u32): void {
   table.set(old)
   free(old)
   e.table = table
+  if (e.views !== null) {
+    const has = e.views!.has!, more = alloc(u8, capacity)
+    more.set(has)
+    free(has)
+    e.views!.has = more
+  }
   e.capacity = capacity
 }

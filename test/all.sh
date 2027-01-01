@@ -14,12 +14,12 @@ rust_tests() ( cd rust && cargo test --release 2>&1 | grep -E "^test |error|pani
 sim() ( cd out/sim && "../$1" "${@:2}" )
 all() { local p; for p in "$@"; do wait "$p" || bad=1; done; }
 blood() { blood/build.sh blood "$E/out/blood" > out/blood.log 2>&1 || { echo "NOT COMPILED blood"; head -30 out/blood.log; }; }
-P="lib-guard example-c emperor tool-make blood formats rows tree store damage backup crash transactions large find tables shared errors catalog alter lib-test steps kill-child kill-slow kill-tables tables-slow kill-catalog catalog-slow long answer emperordb-server server-later js-perry/js-test js-perry/js-finds"
+P="lib-guard example-c emperor tool-make blood formats rows tree store damage backup crash transactions large find view tables shared errors catalog alter lib-test steps kill-child kill-slow kill-tables tables-slow kill-catalog catalog-slow long answer emperordb-server server-later js-perry/js-test js-perry/js-finds"
 for p in $P; do rm -f "out/$p$exe"; done # an old program must not pass for a new one
 test/sim.sh out/sim; test/slow.sh out/slow; is_windows || test/later.sh out/later; t=$SECONDS
 [ -n "${BLOOD:-}" ] && blood &
 rust & compile . test/formats.ts formats & compile . test/rows.ts rows & compile . test/tree.ts tree & compile . bench/store.ts store & wait
-compile out/sim test/damage.ts damage & compile out/sim test/transactions.ts transactions & compile out/sim test/large.ts large & compile out/sim test/find.ts find & compile out/sim test/tables.ts tables & compile out/sim test/shared.ts shared & compile out/sim test/crash.ts crash & wait
+compile out/sim test/damage.ts damage & compile out/sim test/transactions.ts transactions & compile out/sim test/large.ts large & compile out/sim test/find.ts find & compile out/sim test/view.ts view & compile out/sim test/tables.ts tables & compile out/sim test/shared.ts shared & compile out/sim test/crash.ts crash & wait
 compile . test/kill-child.ts kill-child & compile out/slow test/kill-child.ts kill-slow & rust_tests > out/rust.out & wait
 compile out/sim test/errors.ts errors & compile out/sim test/backup.ts backup & compile out/sim test/catalog.ts catalog & compile out/sim test/alter.ts alter & compile out/sim test/lib.ts lib-test & compile out/sim test/steps.ts steps & compile . test/kill-tables.ts kill-tables & compile out/slow test/kill-tables.ts tables-slow & wait
 compile . test/kill-catalog.ts kill-catalog & compile out/slow test/kill-catalog.ts catalog-slow & compile . test/long.ts long & compile . tools/emperor.ts emperor & compile . test/tool-make.ts tool-make & wait
@@ -31,7 +31,7 @@ cat out/rust.out; grep -q "ok$" out/rust.out && ! grep -qE "FAILED|error" out/ru
 echo "== compiled in $((SECONDS - t)) s"
 a=()
 part rust-sdk env EMPERORDB_LIB_DIR="$E/out/lib" cargo test --release --manifest-path sdk/rust/Cargo.toml & a+=($!)
-part formats out/formats & a+=($!); part rows out/rows & a+=($!); part damage sim damage & a+=($!); part transactions sim transactions & a+=($!); part large sim large 1 & a+=($!); part find sim find 1 300 & a+=($!); part tables sim tables 1 30 & a+=($!); part shared sim shared & a+=($!); part errors sim errors & a+=($!); part catalog sim catalog 1 40 & a+=($!); part alter sim alter 1 40 & a+=($!); part lib sim lib-test 1 200 & a+=($!); part backup sim backup 1 60 & a+=($!); part steps1 sim steps 1 2 & a+=($!); part steps2 sim steps 3 2 & a+=($!); part steps3 sim steps 5 2 & a+=($!)
+part formats out/formats & a+=($!); part rows out/rows & a+=($!); part damage sim damage & a+=($!); part transactions sim transactions & a+=($!); part large sim large 1 & a+=($!); part find sim find 1 300 & a+=($!); part view sim view 1 60 & a+=($!); part tables sim tables 1 30 & a+=($!); part shared sim shared & a+=($!); part errors sim errors & a+=($!); part catalog sim catalog 1 40 & a+=($!); part alter sim alter 1 40 & a+=($!); part lib sim lib-test 1 200 & a+=($!); part backup sim backup 1 60 & a+=($!); part steps1 sim steps 1 2 & a+=($!); part steps2 sim steps 3 2 & a+=($!); part steps3 sim steps 5 2 & a+=($!)
 part tree1 out/tree 1 8 6000 & a+=($!); part tree2 out/tree 9 8 6000 & a+=($!)
 part crash1 sim crash 1 40 & a+=($!); part crash2 sim crash 41 40 & a+=($!)
 mkdir -p "$DATA/long" "$DATA/long2"; mkdir -p "$DATA/tool"; part tool node test/tool.ts "$E/out/emperor$exe" "$E/out/tool-make$exe" "$DATA/tool" & a+=($!); mkdir -p "$DATA/guard"; part guard test/lib-guard.sh "$E/out/lib-guard" "$DATA/guard" & a+=($!); mkdir -p "$DATA/js"; part js env EMPERORDB="$E/out/lib/$so" node --experimental-ffi --no-warnings js/test.mjs "$DATA/js" & a+=($!); mkdir -p "$DATA/finds"; part finds env EMPERORDB="$E/out/lib/$so" node --experimental-ffi --no-warnings js/finds.mjs "$DATA/finds/a" 1 40 & a+=($!); mkdir -p "$DATA/race"; part race env EMPERORDB="$E/out/lib/$so" node --experimental-ffi --no-warnings js/race.mjs "$DATA/race" & a+=($!); part examples examples/run.sh out/lib ${EXAMPLES:-} & a+=($!); mkdir -p "$DATA/open"; part open test/lib-open.sh "$E/out/example-c" "$DATA/open" & a+=($!); part long out/long "$DATA/long" 1 15 10000 300 8192 memory & a+=($!)
@@ -42,7 +42,7 @@ all "${a[@]}"; a=()
 if is_windows; then echo "== server: not for Windows yet, so its tests are left out"; else
 mkdir -p "$DATA/server"; part server node server/test.mjs out/emperordb-server "$DATA/server" & all $! # alone, and the next one too: they measure how long clients wait
 mkdir -p "$DATA/server-net"; part server-net node server/test.mjs out/emperordb-server "$DATA/server-net" network & all $!
-part soak node server/soak.mjs out/emperordb-server "$DATA/soak" 20 20 & a+=($!); part calm node server/calm.mjs out/emperordb-server "$DATA/calm" 9 2 1 8 & a+=($!) # every answer compared, and memory that must not grow
+part soak node server/soak.mjs out/emperordb-server "$DATA/soak" 20 20 & a+=($!); part calm node server/calm.mjs out/emperordb-server "$DATA/calm" 12 2 1 8 & a+=($!) # every answer compared, and memory that must not grow
 all "${a[@]}"; a=()
 fi
 n=200; [ "${1:-}" = long ] && n=5000

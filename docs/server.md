@@ -185,9 +185,21 @@ Requests per second with 100 clients, beside MySQL 8.4.10 and Postgres 18.7. Mea
 - MySQL and Postgres have to understand SQL and can do much more. The transaction needs four messages there and one here.
 - To repeat it: `bench/servers.sh`.
 
+### Long queries beside short requests
+
+1,000,000 orders in memory on the same Mac. One client asks the same long question again and again; five others read and change single orders at the same time. Until 0.3 the others had to wait for each question to end.
+
+| The question | It takes | 99 % of the short requests wait at most | until 0.3 |
+|---|---|---|---|
+| count with a condition on every row | 23 ms | **0.09 ms** | 23 ms |
+| revenue by status | 46 ms | **0.31 ms** | 46 ms |
+
+To repeat it: `node bench/long-queries.mjs <server> <empty folder> 1000000`.
+
 ## Limits
 
-- **One long query makes all the others wait.** All work on the data is done by one thread. That is very fast for many short requests, but a query over a whole large table holds everybody up. Read long lists in parts.
+- **All work on the data shares one processor core.** A long query makes way for the other requests every fraction of a millisecond, and its answer is still from one moment, whatever others change meanwhile. But while it runs, the others have less of that core. Up to eight long queries go on at the same time; more of them wait for a place. `scan` of a bucket and large transactions do not make way.
+- **A long query needs memory for the old versions of pages that others change meanwhile,** up to a quarter of `--memory`. If that is not enough, the query starts again and then runs to its end without a break. So give a database with large reports and many changes more memory.
 - **On macOS, changes over TLS are slower than with MySQL or Postgres** when 100 clients make them at once, by about 15 %. See the measurements above.
 - At most 1,024 connections at a time.
 - One server: there is no copy that follows on another machine. Make backups.

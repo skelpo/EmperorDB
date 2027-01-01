@@ -12,10 +12,10 @@ import { Description, freeDescription, openDescribed, readDescription, takeParts
 import { diskClose, diskLock, diskSyncEnd, diskSyncIsDone, diskSyncStart, SyncJob } from "../src/disk.ts"
 import { addCondition, canAsk, type Filter, freeFilter, IS_NULL, newFilter, NOT_NULL, passes } from "../src/filter.ts"
 import { makeFolder, openFolder, whatIs } from "../src/folder.ts"
-import { addBy, addField, addHaving, addRow, addToGroup, addTotal, chooseGroups, freeFound, newFound, NUMBER, ROWS, SLOTS, sortAll, SUM, totalOf, type Found } from "../src/found.ts"
+import { addBy, addField, addHaving, addRow, addToGroup, addTotal, chooseGroups, freeFound, isFull, keepFirst, newFound, NUMBER, ROWS, SLOTS, sortAll, sortGroups, SUM, totalOf, type Found } from "../src/found.ts"
 import { Engine, BAD_ARGUMENT, CHANGED, EXISTS, IN_USE, IO_ERROR, MORE, NO_PAGE, NOT_FOUND, OK, TOO_LARGE } from "../src/engine.ts"
 import { readValue, valueSize } from "../src/long.ts"
-import { beginOperation, fix } from "../src/pool.ts"
+import { beginOperation, fix, mustPause, spend } from "../src/pool.ts"
 import { MAX_KEY, MAX_VALUE } from "../src/record.ts"
 import { BOOL, freeWriter, getBool, getI32, getI64, I32, I64, isNull, isOutside, newWriter, putBool, putI32, putI64, putNull, putOutside, putText, startRow, TEXT, textLength, textStart, valueOf, Writer } from "../src/row.ts"
 import { begin, checkpoint, closeStore, commit, create, del, end, openForReading, openStore, put, synced, undo, writeGroup } from "../src/store.ts"
@@ -97,6 +97,7 @@ export class emperor_query {
   skip: i64 = 0n
   most: i64 = -1n // -1 for all
   given: i64 = 0n
+  phase: u32 = 0 // of what has to be done before the first row can be given
   held: boolean = false // `row` was read already, and had no room in the last answer
 }
 export class emperor_scan {
@@ -209,6 +210,12 @@ export function emperor_delete(db: emperor_db, bucket: u32, key: Uint8Array): i3
   if (!isKey(db, bucket, key)) return db.e === null ? db.status : BAD_ARGUMENT
   return del(db.e!, bucket, key, key.length, 0n)
 }
+const READING = 1, SORTING = 2, CHOOSING = 3, RANKING = 4, COUNTING = 5 // phases of a query
+/** A count that has to go on later. Nothing pauses unless `left` of the engine is set, which only the server does. */
+export const PAUSED: i64 = -2n
+/** From now on a query pauses with MORE after about so much work, one for each row that it looks at; 0 is never. */
+export function letPause(db: emperor_db, work: u32): void { db.e!.left = work === 0 ? 0 : work + 1 }
+const FETCH_COSTS = 9 // rows that could be looked at in their order while one is fetched by its id
 const NONE = -1 // instead of a size: there is no value
 const FAILED = -2 // nobody can say, and the status of the database has the reason
 /** Copies the value at a cell, if `out` has room for it, and returns its size. */
@@ -651,6 +658,7 @@ export function emperor_query_clear(q: emperor_query): void {
     q.found = null
   }
   q.grouped = false
+  q.phase = 0
   q.held = false
   if (q.status === NOT_FOUND || (q.status === TOO_LARGE && q.table!.status === OK)) q.status = OK // a sum was too large
 }
@@ -844,12 +852,18 @@ export function emperor_query_limit(q: emperor_query, skip: i64, most: i64): i32
 }
 /** How many rows there are, however many of them are wanted; -1 after an error. */
 export function emperor_query_count(q: emperor_query): i64 {
-  if (q.started) return -1n
+  if (q.started && q.phase !== COUNTING) return -1n
   if (!takeParted(q)) return q.status === NOT_FOUND ? 0n : -1n
-  let n: i64 = 0n
   const r = rowOf(q)
-  while (nextFit(q, r, q.filter !== null) === OK) n++
-  return q.status === NOT_FOUND ? n : -1n
+  q.phase = COUNTING
+  let status = nextFit(q, r, q.filter !== null)
+  while (status === OK) {
+    q.given++
+    status = nextFit(q, r, q.filter !== null)
+  }
+  if (status === MORE) return PAUSED
+  q.phase = 0
+  return q.status === NOT_FOUND ? q.given : -1n
 }
 function rowOf(q: emperor_query): emperor_row {
   if (q.row === null) q.row = emperor_row_new(q.table!)
@@ -895,26 +909,43 @@ export function emperor_group_value(q: emperor_query, total: u32, what: u32): i6
 }
 
 /** Reads all rows that fit, for their order or their groups. */
+/** Finds all rows and sorts them; MORE when it has to go on later. */
 function gather(q: emperor_query): i32 {
   const x = q.found!, r = rowOf(q), e = q.table!.db!.e!, t = q.table!.t!, wanted: i64 = q.skip + q.most
-  if (!q.grouped && q.most >= 0n && wanted < 1000000n) x.most = wanted > 0n ? Number(wanted) : 1
-  if (q.filter === null) q.filter = newFilter() // it has the room for texts
-  let status = nextFit(q, r, true)
-  while (status === OK) {
+  if (q.phase === 0) {
+    if (!q.grouped && q.most >= 0n && wanted < 1000000n) x.most = wanted > 0n ? Number(wanted) : 1
+    if (q.filter === null) q.filter = newFilter() // it has the room for texts
+    q.phase = READING
+  }
+  while (q.phase === READING) {
+    if (isFull(x) && !keepFirst(e, x)) return MORE
+    const status = nextFit(q, r, true)
+    if (status === NOT_FOUND) {
+      q.status = OK
+      q.phase = SORTING
+      break
+    }
+    if (status !== OK) return status
     if (q.grouped) addToGroup(e, t, x, q.filter!, r.id, r.got!)
     else addRow(e, t, x, q.filter!, r.id, r.got!)
     if (x.tooMuch) {
       q.status = TOO_LARGE
       return TOO_LARGE
     }
-    status = e.status === OK ? nextFit(q, r, true) : e.status
+    if (e.status !== OK) return e.status
   }
-  if (status !== NOT_FOUND) return status
-  q.status = OK
-  sortAll(x)
-  if (!q.grouped) return OK
-  chooseGroups(x)
-  if (x.tooMuch) q.status = TOO_LARGE
+  if (q.phase === SORTING) {
+    if (!sortAll(e, x)) return MORE
+    q.phase = CHOOSING
+  }
+  if (q.grouped) {
+    if (q.phase === CHOOSING) {
+      if (!chooseGroups(e, x)) return MORE
+      q.phase = RANKING
+    }
+    if (!sortGroups(e, x)) return MORE
+    if (x.tooMuch) q.status = TOO_LARGE
+  }
   return q.status
 }
 export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
@@ -928,12 +959,15 @@ export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
       if (status !== OK) return status
       q.skip--
     }
-    q.given++
-    return nextFit(q, r, true)
+    const status = nextFit(q, r, true)
+    if (status === OK) q.given++
+    return status
   }
   const x = q.found!, t = q.table!.t!, e = q.table!.db!.e!
-  if (!q.started) {
+  if (!q.started || q.phase !== 0) {
     const status = gather(q)
+    if (status === MORE) return MORE
+    q.phase = 0
     q.started = true
     if (status !== OK) {
       q.status = status
@@ -942,6 +976,8 @@ export function emperor_query_next(q: emperor_query, r: emperor_row): i32 {
     x.next = q.skip < BigInt(x.count) ? Number(q.skip) : x.count
   }
   while (x.next < x.count) {
+    if (mustPause(e)) return MORE
+    spend(e, FETCH_COSTS)
     const id = x.ids![x.order![x.next]]
     x.next++
     const status = load(r, id, findOnly(e, t, id))
@@ -969,6 +1005,7 @@ function nextFit(q: emperor_query, r: emperor_row, whole: boolean): i32 {
     return q.status
   }
   while (true) {
+    if (mustPause(e)) return MORE
     if (!q.started) {
       q.last!.set(q.key!.subarray(0, q.keyEnd))
       q.lastEnd = q.keyEnd

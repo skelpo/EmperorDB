@@ -28,6 +28,7 @@
     "test/tables.ts",
     "test/shared.ts",
     "test/errors.ts", "test/catalog.ts", "test/steps.ts", "test/long-sim.ts",
+    "test/view.ts",
     "test/sync.sim.ts",
     "out",
     "node_modules",

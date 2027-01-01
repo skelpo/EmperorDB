@@ -13,7 +13,7 @@ const clean: Plant[] = [...new Set(chosen.map(p => p[0]))].map(test => [test, "s
 const wanted = [...clean, ...chosen]
 let missed = 0, next = 0, endless = 0
 const limit = new Map<string, number>() // ten times what a test needs without a mistake
-const ARGS: Record<string, string[]> = { crash: ["1", "24"], backup: ["1", "24"], tree: ["1", "12", "3000"], tables: ["1", "4"], catalog: ["1", "12"], alter: ["1", "4"], lib: ["1", "6"], steps: ["1", "6", "97"], large: ["6"], find: ["1", "20"], "long-sim": ["d", "3", "15", "3000", "90", "512"] }
+const ARGS: Record<string, string[]> = { crash: ["1", "24"], backup: ["1", "24"], tree: ["1", "12", "3000"], tables: ["1", "4"], catalog: ["1", "12"], alter: ["1", "4"], lib: ["1", "6"], steps: ["1", "6", "97"], large: ["6"], find: ["1", "20"], view: ["1", "16"], answer: ["1", "20"], "long-sim": ["d", "3", "15", "3000", "90", "512"] }
 
 const running = new Set<ReturnType<typeof spawn>>()
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP", "SIGALRM"] as const) process.on(signal, () => { // no test may go on alone
@@ -27,9 +27,10 @@ function run(i: number): Promise<void> {
   cpSync("src", join(dir, "src"), { recursive: true })
   cpSync("test", join(dir, "test"), { recursive: true })
   cpSync("lib", join(dir, "lib"), { recursive: true })
+  if (test === "answer") for (const folder of ["server", "js"]) cpSync(folder, join(dir, folder), { recursive: true })
   cpSync("package.json", join(dir, "package.json"))
   symlinkSync(resolve("node_modules"), join(dir, "node_modules"))
-  const onDisk = test === "crash" || test === "damage" || test === "transactions" || test === "large" || test === "find" || test === "tables" || test === "shared" || test === "errors" || test === "catalog" || test === "alter" || test === "lib" || test === "steps" || test === "long-sim" || test === "backup"
+  const onDisk = test === "crash" || test === "damage" || test === "transactions" || test === "large" || test === "find" || test === "view" || test === "answer" || test === "tables" || test === "shared" || test === "errors" || test === "catalog" || test === "alter" || test === "lib" || test === "steps" || test === "long-sim" || test === "backup"
   if (onDisk) for (const f of ["disk", "sync"]) cpSync(`test/${f}.sim.ts`, join(dir, `src/${f}.ts`))
   if (onDisk) writeFileSync(join(dir, "lib/emperordb.ts"), readFileSync("lib/emperordb.ts", "utf8").replace("const LOG = 32 << 20", "const LOG = 1 << 20"))
   const text = readFileSync(join(dir, file), "utf8")
@@ -37,7 +38,7 @@ function run(i: number): Promise<void> {
   writeFileSync(join(dir, file), text.replace(from, () => to))
   const began = Date.now()
   return new Promise(done => {
-    const child = spawn(process.execPath, [`test/${test}.ts`, ...(ARGS[test] ?? [])], { cwd: dir, timeout: limit.get(test) ?? 120_000 })
+    const child = spawn(process.execPath, [test === "answer" ? "server/answer.test.ts" : `test/${test}.ts`, ...(ARGS[test] ?? [])], { cwd: dir, timeout: limit.get(test) ?? 120_000 })
     running.add(child)
     let out = ""
     child.stdout.on("data", d => out += d)
