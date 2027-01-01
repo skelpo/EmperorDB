@@ -2,6 +2,8 @@
 // Every page is there twice: as HTML, and as Markdown under the same address with index.md. llms.txt lists them for language models.
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { buildGuides, chips, styles, url } from "./language-pages.mjs"
+import { languages as guides } from "./languages.mjs"
 import { createHash } from "node:crypto"
 
 const out = process.argv[2] ?? "out/site", root = join(import.meta.dirname, ".."), read = f => readFileSync(join(root, f), "utf8")
@@ -94,7 +96,7 @@ function html(md) {
 }
 const contents = md => { let fenced = false; return md.split("\n").filter(l => { if (l.startsWith("```")) fenced = !fenced; return !fenced && l.startsWith("## ") }).map(l => l.slice(3)) }
 // Links in the files of the repository, as they are on the site.
-const links = md => md.replace(/\]\((?:\.\.\/)?(examples|BENCHMARKS\.md|(?:docs\/)?guide\.md|https:\/\/github\.com\/skelpo\/EmperorDB\/blob\/main\/docs\/server\.md)\)/g, (_, f) => `](${{ examples: "/examples/", "BENCHMARKS.md": "/benchmarks/", "docs/guide.md": "/docs/", "guide.md": "/docs/" }[f] ?? "/server/"})`)
+const links = md => md.replaceAll(SITE+"/languages/", "/languages/").replace(/\]\((?:\.\.\/)?(examples|BENCHMARKS\.md|(?:docs\/)?guide\.md|https:\/\/github\.com\/skelpo\/EmperorDB\/blob\/main\/docs\/server\.md)\)/g, (_, f) => `](${{ examples: "/examples/", "BENCHMARKS.md": "/benchmarks/", "docs/guide.md": "/docs/", "guide.md": "/docs/" }[f] ?? "/server/"})`)
 
 // ---- The pages ----
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ffb81c"/><path d="M32 8c13 0 20 9 20 22 0 16-7 28-20 28S12 46 12 30C12 17 19 8 32 8Z" fill="#14120f"/><path d="M32 34c9 0 13 6 13 13 0 6-5 11-13 11s-13-5-13-11c0-7 4-13 13-13Z" fill="#fff"/><path d="M26 25h12l-6 9Z" fill="#ff7a4d"/></svg>`
@@ -201,13 +203,14 @@ header .in{padding-block:6px;column-gap:clamp(5px,calc(20vw - 60px),22px)}header
 .two,.cards,.no,.stats{grid-template-columns:minmax(0,1fr)}table{font-size:14px}th,td{padding:9px 12px}
 .explore .two{grid-template-columns:1fr}.explore label{padding:8px;font-size:14px}
 }
+${styles}
 `
 const TABS = read("site/tabs.js")
 const COPY = `for(const b of document.querySelectorAll('.code button'))b.onclick=async()=>{try{await navigator.clipboard.writeText(b.nextSibling.textContent);b.textContent='Copied'}catch{b.textContent='Select it'}setTimeout(()=>b.textContent='Copy',1500)}`
 // The address of the style sheet changes with its content, so no browser shows a new page with an old style.
 const stamp = s => createHash("sha256").update(s).digest("hex").slice(0, 8), STYLE = `/style.css?${stamp(CSS)}`
 const MARK = ICON.replace("<svg ", "<svg aria-hidden=true ")
-const NAV = [["/docs/", "Docs"], ["/server/", "Server"], ["/examples/", "Examples"], ["/benchmarks/", "Benchmarks"], [REPO, "GitHub"]], pages = []
+const NAV = [["/docs/", "Docs"], ["/server/", "Server"], ["/languages/", "SDKs"], ["/examples/", "Examples"], ["/benchmarks/", "Benchmarks"], [REPO, "GitHub"]], pages = []
 
 function page(path, title, about, body, md) {
   pages.push({ path, title, about, md })
@@ -256,17 +259,17 @@ const FENCE = { mjs: "js", py: "python", rs: "rust", kt: "kotlin", cs: "csharp",
 const others = (now, list = " class=list") => `<ul${list}>${EXAMPLES.map(([d, n]) => `<li><a href="/examples/${d}/"${d === now ? " aria-current=page" : ""}>${n}</a></li>`).join("")}</ul>`
 for (const [d, name, files, [needs, run]] of EXAMPLES) {
   const about = `A complete ${name} program that uses EmperorDB: save settings, make a table, add rows, find them, change them, delete one.`
-  const md = `# EmperorDB in ${name}\n\n${about}\n\nThe files are also [on GitHub](${REPO}/tree/main/examples/${d}).\n\n## You need\n\n${needs[0].toUpperCase() + needs.slice(1)}.\n\n## Run it\n\n\`\`\`\n${run}\n\`\`\`\n\n${files.map((f, i) => `## ${f}\n\n${i === 1 && f !== "main.csproj" ? "Copy this file next to your program. It connects " + name + " to the C library.\n\n" : ""}\`\`\`${fence(f)}\n${program(d, f)}\n\`\`\``).join("\n\n")}\n\n## It prints\n\n\`\`\`\n${printed}\n\`\`\`\n`
+  const md = `# EmperorDB in ${name}\n\n${about}\n\nSee the [${name} installation and language guide](${url(d)}) for a short example. The files are also [on GitHub](${REPO}/tree/main/examples/${d}).\n\n## You need\n\n${needs[0].toUpperCase() + needs.slice(1)}.\n\n## Run it\n\n\`\`\`\n${run}\n\`\`\`\n\n${files.map((f, i) => `## ${f}\n\n${i === 1 && f !== "main.csproj" ? "Copy this file next to your program. It connects " + name + " to the C library.\n\n" : ""}\`\`\`${fence(f)}\n${program(d, f)}\n\`\`\``).join("\n\n")}\n\n## It prints\n\n\`\`\`\n${printed}\n\`\`\`\n`
   page(`/examples/${d}/`, `EmperorDB in ${name}`, about, doc(html(md) + `<h2>Other languages</h2>${others(d)}`, ["Languages", others(d, "")]), md)
 }
 {
-  const about = "The same complete program in every language: save settings, make a table, add rows, find them, change them, delete one."
+  const about = "The same complete program in 16 languages: save settings, make a table, add rows, find them, change them, delete one."
   const md = `# Examples\n\n${about} Each one is tested: all of them print exactly the same.\n\n${EXAMPLES.map(([d, n]) => `- [${n}](/examples/${d}/)`).join("\n")}\n\n## What they print\n\n\`\`\`\n${printed}\n\`\`\`\n`
   page("/examples/", "EmperorDB examples", about, doc(`<h1>Examples</h1><p>${about} Each one is tested: all of them print exactly the same.</p>${others("")}<h2>What they print</h2>${code(printed)}`), md)
 }
 {
   const guide = links(read("docs/guide.md")), header = read("include/emperordb.h").trimEnd()
-  const md = `${guide.trimEnd()}\n\n## The C interface\n\nThis is the whole header, with a comment for each part. All languages except JavaScript use these functions.\n\n\`\`\`c\n${header}\n\`\`\`\n`
+  const md = `${guide.trimEnd()}\n\n## The C interface\n\nThe [language SDKs](/languages/) wrap these native functions. Here is the full C header.\n\n\`\`\`c\n${header}\n\`\`\`\n`
   page("/docs/", "EmperorDB docs", "How to use EmperorDB, step by step: install, open, save, tables, queries, transactions, backup, errors, limits.",
     doc(html(md), ["On this page", sections(md)]), md)
 }
@@ -353,7 +356,7 @@ const languages = [
   ["go", "Go", "go"], ["blood", "Blood", "blood"], ["c", "C", "c"], ["cpp", "C++", "cpp"]
 ].map(([id, name, ext]) => ({
   id, name, source: read(`site/samples/cover.${ext}`).trimEnd(),
-  setup: `${REPO}/tree/main/site/samples#${id === "cpp" ? "c-with-raii" : name.toLowerCase()}`
+  setup: url(({ ts: "typescript", js: "javascript" })[id] ?? id)
 }))
 const TOP = `<div class=window>
 <div class=languages aria-label="Sample language">${languages.map(({id, name}) =>
@@ -397,7 +400,7 @@ ${QUERIES.map(({id, label, query, result, explanation}) => `<section class="${id
 </div><p>${explanation}</p></section>`).join("")}</fieldset>`
 const TRY = "[Run the complete example](#start) · [Explore the query API](/docs/)"
 const BUILT = "One native engine across languages"
-const PORTABLE = `[Perry](https://github.com/PerryTS/perry) compiles the TypeScript engine into a shared library, a static library and a standalone server. The [Rust SDK](https://crates.io/crates/emperordb) wraps the [C interface](${REPO}/blob/main/include/emperordb.h) and manages native handles for you. You can use the release binaries without installing Perry.`
+const PORTABLE = `[Perry](https://github.com/PerryTS/perry) compiles the engine into a native library and a standalone server. Choose one of [17 language guides](/languages/) to install the package, save a value and query records. The native SDKs call the same [C interface](${REPO}/blob/main/include/emperordb.h).`
 const SCHEMA = "**When the app changes**, edit the table definition to add a field with a default, rename a field with `was` or build an index on existing data. The engine checks the new definition before applying it."
 const LOCAL = "One long-running process"
 const SERVER = "Several processes or machines"
@@ -419,7 +422,7 @@ const PROOF = [[KILLS[1], "kills while writing, on macOS"], [KILLS[2], "kills wh
 const FACTS = `Version ${VERSION} · MIT licence · macOS and Linux`
 const RUNTIME = "For Node.js 26.1 or later, Bun, or Deno."
 const RUN = "node --experimental-ffi main.mjs"
-const OTHER = `Download the C library from the [release page](${REPO}/releases), unpack it into the folder of your program, and copy the example of your language.`
+const OTHER = "Follow the setup for your SDK or use the C interface directly."
 const YOU = `[Skelpo](https://skelpo.com) develops EmperorDB. The [source](${REPO}) is available under the MIT licence.`
 const NEXT = "Run `emperordb-server data` in the project directory after the embedded program exits. In another terminal, save this as `client.mjs` and run `node client.mjs`. It reads the cover that the embedded program saved."
 const js = s => `\`\`\`js\n${s}\n\`\`\``
@@ -522,7 +525,7 @@ ${js(CLIENT)}
 
 ${OTHER}
 
-${EXAMPLES.map(([d, n]) => `- [${n}](/examples/${d}/)`).join("\n")}
+${guides.map(l => `- [${l.name}](${url(l.id)})`).join("\n")}
 
 ## Who makes it?
 
@@ -535,7 +538,7 @@ page("/", "EmperorDB · Embedded database and standalone server", WHAT, `<div cl
 ${band(`<h2>${GROW}</h2><div class="two compare"><div><h3>${LOCAL}</h3><p>${inline(LOCAL_NOTE)}</p>${code(OPEN_LOCAL, "js")}</div>
 <div><h3>${SERVER}</h3><p>${inline(SERVER_NOTE)}</p>${code(OPEN_SERVER, "js")}</div></div><p>${inline(LIMIT)}</p>`, "deployment")}
 ${band(`<h2>${MODEL}</h2>${lead(STORY)}${EXPLORE}<p>${inline(SCHEMA)}</p><p>${inline(TRY)}</p>`, "queries")}
-${band(`<h2>${BUILT}</h2>${lead(inline(PORTABLE))}${others("")}`, "languages")}
+${band(`<h2>${BUILT}</h2>${lead(inline(PORTABLE))}${chips()}`, "languages")}
 ${band(`<h2>Crash recovery</h2>${lead(inline(SAFE))}<ul class=stats>${PROOF.map(([n, what]) => `<li><b>${n}</b>${what}</li>`).join("")}</ul>`, "recovery")}
 ${band(`<h2>${APPS}</h2>${lead(REQUESTS)}
 <fieldset class=clients><legend>Concurrent clients</legend>
@@ -555,8 +558,9 @@ ${band(`<h2>Limits to plan for</h2><ul class=no>${LIMITS.map(x => { const end = 
 ${band(`<h2>Start in three steps</h2><ol class=steps><li><b>Install it</b>${RUNTIME}${code(INSTALL, "")}</li><li><b>Save this as main.mjs</b>${code(SAMPLE, "js")}</li><li><b>Run it with Node.js</b>${code(RUN, "")}</li></ol><h3>Read it through the server</h3><p>${inline(NEXT)}</p>${code(CLIENT, "js")}<p>${inline(OTHER)} <a href="#languages">Choose a language</a>.</p>`, "start")}
 ${band(`<h2>Who makes it?</h2>${lead(inline(YOU))}`)}`, home)
 
+buildGuides({page,code,read,esc,inline,band,site:SITE,version:VERSION})
 file("tabs.js", TABS); file("style.css", CSS); file("copy.js", COPY); file("icon.svg", ICON)
-const order = ["/", "/docs/", "/server/", "/benchmarks/", "/benchmarks/frameworks/", "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
+const order = ["/", "/docs/", "/server/", "/benchmarks/", "/benchmarks/frameworks/", "/languages/", ...guides.map(l => url(l.id)), "/examples/", ...EXAMPLES.map(([d]) => `/examples/${d}/`)].map(p => pages.find(x => x.path === p))
 file("llms.txt", `# EmperorDB\n\n> ${WHAT} For JavaScript, Python, C, Rust, Go, Java and more, on macOS and Linux. Version ${VERSION}, MIT licence.\n\nEverything on one page: ${SITE}/llms-full.txt\n\n## Pages\n\n${order.map(p => `- [${p.title}](${SITE}${p.path}index.md): ${p.about}`).join("\n")}\n\n## Source\n\n- [Repository](${REPO})\n`)
 file("llms-full.txt", order.map(p => `<!-- ${SITE}${p.path} -->\n\n${p.md.trimEnd()}\n`).join("\n\n"))
 file("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`)
