@@ -11,6 +11,7 @@ import { OP, Writer } from "../js/wire.mjs"
 const [program, folder, how] = [resolve(process.argv[2]), ...process.argv.slice(3)], NET = how === "network"
 let checks = 0, failed = 0, last = "start"
 setTimeout(() => { console.log(`server: no end after "${last}", ${checks} checks`); server?.kill("SIGKILL"); process.exit(1) }, 80_000).unref()
+process.on("uncaughtException", e => { console.log(`FAILED after "${last}", ${checks} checks: ${e?.stack ?? e}\nthe server: ${server === null ? "stopped" : server.exitCode ?? server.signalCode ?? "runs"}; it said: ${output.slice(-1500)}`); process.exit(1) })
 const show = v => JSON.stringify(v, (_, x) => typeof x === "bigint" ? x + "n" : x instanceof Uint8Array ? [...x] : x) ?? "undefined"
 function same(got, want, what) { checks++; last = what; const a = show(got), b = show(want); if (a !== b) { failed++; console.log(`FAILED ${what}: ${a.slice(0, 300)}, not ${b.slice(0, 300)}`) } }
 async function fails(work, want, what) {
