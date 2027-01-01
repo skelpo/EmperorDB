@@ -1,7 +1,7 @@
 // The classes of the package: the same for every way to call the library, which `library.mjs` has.
 import { amount, EQUAL, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, isPlainQuestion, knows, NO_PARTS, NOT_NULL, partsOf, planOf, choiceOf, summedOf, totalsOf, valueOf, waysOf } from "./find.mjs"
 import { Saves } from "./saves.mjs"
-import { blankOf, bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textIn, textOf } from "./values.mjs"
+import { blankOf, bytes, EmperorError, insertOf, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textIn, textOf } from "./values.mjs"
 export { EmperorError }
 import { c } from "./library.mjs"
 
@@ -138,12 +138,14 @@ export class Table {
   #kinds
   #indexes // without those that are not built yet
   #allIndexes
+  #description
   constructor(t, description, db, change, closed) {
     this.#t = t
     this.#db = db
     this.#change = change
     this.#row = c.row_new(t)
     this.#closed = closed
+    this.#description = description
     this.#kinds = kindsOf(description)
     this.#allIndexes = this.#indexes = indexesOf(description)
     for (const [name, kind] of this.#kinds) this.#fields[c.field(t, bytes(name), bytes(name).length)] = [name, kind]
@@ -235,7 +237,7 @@ export class Table {
   }
 
   /** Adds a row and returns its id. */
-  insert(values) { this.#writable; this.#set(values); must(c.insert(this.#row), "insert"); return BigInt(c.row_id(this.#row)) }
+  insert(values) { this.#writable; this.#set(values); must(c.insert(this.#row), () => insertOf(this.#description, values)); return BigInt(c.row_id(this.#row)) }
   /** Changes some fields of a row, and no other. Whether the row was there. */
   update(id, values) {
     this.#writable

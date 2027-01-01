@@ -35,10 +35,12 @@ export function mustFit(name, kind, v) { if (!fits(kind, v)) throw new TypeError
 /** A row with these fields, all null: `{ ...blank }` is the next one. In Perry names that are only known at run time cost a multiple of the value
  * when they are new to an object, and little when they are there; a parsed object has its fields in fixed places, so that its copy is cheap. */
 export const blankOf = names => JSON.parse(JSON.stringify(Object.fromEntries(names.map(name => [name, null]))))
+// A value of a text can have anything in it, so it goes first; then each part starts with a name and a kind.
+const partsOf = description => description.replace(/'(?:[^']|'')*'/g, "").split(";")[0].split(",").map(part => part.trim().split(/\s+/))
 /** Name -> kind of the fields in a description. */
-export function kindsOf(description) {
-  const kinds = new Map()
-  // A value of a text can have anything in it, so it goes first; then each part starts with a name and a kind.
-  for (const part of description.replace(/'(?:[^']|'')*'/g, "").split(";")[0].split(",")) { const [name, kind] = part.trim().split(/\s+/); kinds.set(name, kind) }
-  return kinds
+export const kindsOf = description => new Map(partsOf(description).map(([name, kind]) => [name, kind]))
+/** Says that an insert went wrong, and which fields have to have a value and got none. */
+export function insertOf(description, values) {
+  const names = partsOf(description).slice(1).filter(([name, , ...more]) => more.length === 0 && values[name] === undefined).map(([name]) => name)
+  return names.length ? `insert, no value for ${names.join(", ")}` : "insert"
 }
