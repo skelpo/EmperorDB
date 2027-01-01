@@ -39,7 +39,7 @@ ${start}
 
 ## Verify the bindings
 
-Run \`sdk/test.sh /path/to/library python go cpp\` for a subset or omit the names to run the full suite. Use Python 3.10+ and the listed toolchains. The Rust suite uses Cargo. The other record programs run twice, once from an empty folder and once on 1,001 existing rows without an index. Python reopens both the database and backup read-only and checks the index, binary settings and row values. Tests cover a successful update and rollback after a duplicate key. The full suite was run on macOS ARM64 with the 0.3.0 engine and a current Perry build.
+Run \`sdk/test.sh /path/to/library python go cpp\` for a subset or omit the names to run the full suite. Use Python 3.10+ and the listed toolchains. The Rust suite uses Cargo. The other record programs run twice, once from an empty folder and once on 1,001 existing rows without an index. Python reopens both the database and backup read-only and checks the index, binary settings and row values. When a C compiler is available an independent C program also verifies the migrated backup. Tests cover a successful update and rollback after a duplicate key. The full suite was run on macOS ARM64 with the 0.3.0 engine and a current Perry build.
 
 Run \`node site/check-samples.mjs /path/to/library\` to test the setup instructions and reopen each resulting database. Set \`BLOOD\` to a compiler path for the SDK suite, or put \`blood\` on PATH for both checks.
 

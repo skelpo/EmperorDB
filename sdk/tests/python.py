@@ -24,13 +24,6 @@ with Database("data") as db:
         raise AssertionError
     assert b.get_text("cover") == "Night skies"
     assert posts.find("slug", "night") == [posts.get(i)]
-    for bad in (i + 2**64, i - 2**64, 2**63, -2**63 - 1, True, 1.0):
-        for action in (posts.get, posts.delete, lambda n: posts.update(n, views=1)):
-            try:
-                action(bad)
-            except (TypeError, OverflowError):
-                continue
-            raise AssertionError(bad)
     assert posts.sum("views") == 9
     assert posts.count(filters=[("views", ">=", 9)]) == 1
     assert posts.delete(posts.insert(slug="extra"))

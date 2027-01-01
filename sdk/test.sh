@@ -20,6 +20,9 @@ esac
 if [[ $# == 0 ]]; then
  set -- python go cpp blood dotnet java kotlin swift php dart ruby zig lua rust
 fi
+if command -v cc >/dev/null; then
+ cc -std=c11 -I"$lib" sdk/tests/verify.c "$lib/libemperordb.a" -pthread -lm -o "$work/verify"
+fi
 check() (
  mkdir "$work/$sdk"
  cd "$work/$sdk"
@@ -30,11 +33,14 @@ check() (
  python3 "$root/sdk/tests/seed.py"
  "$@"
  python3 "$root/sdk/tests/verify.py" migrated
+ if [[ -x "$work/verify" ]]; then "$work/verify"; fi
 )
 for sdk in "$@"; do
  echo "Testing $sdk"
  case "$sdk" in
- python) check python3 "$root/sdk/tests/python.py" ;;
+ python)
+ check python3 "$root/sdk/tests/python.py"
+ (cd "$work/python" && python3 "$root/sdk/tests/boundaries.py") ;;
  go)
  (cd sdk/go && CGO_CFLAGS="-I$lib" CGO_LDFLAGS="-L$lib" go build -ldflags="-w -extldflags=-Wl,-rpath,$lib" -o "$work/check-go" ./cmd/check)
  check "$work/check-go" ;;

@@ -51,7 +51,7 @@ node site/build.mjs out/site
 python3 site/check.py out/site
 ```
 
-The push and pull request workflow uses a subset on macOS and Linux. For the full run, omit the language names in both commands. The 14 native targets passed against the released library and a local Perry build. The 17 setup examples used the release. The current server passed 155 local socket checks against the matching client.
+The push and pull request workflow uses a subset on macOS and Linux. For the full run, omit the language names in both commands. The 14 native targets passed against the released library and a local Perry build. The 17 setup examples used the release. A separate C program checks migrated backups when a C compiler is available. The current server passed 160 local socket checks against the matching client.
 
 ## Remaining work
 
