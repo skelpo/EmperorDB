@@ -32,6 +32,9 @@ const fits = (kind, v) => kind === "bool" ? typeof v === "boolean"
   : kind === "i64" ? typeof v === "bigint" ? BigInt.asIntN(64, v) === v : Number.isSafeInteger(v)
   : typeof v === "string" || (v instanceof Uint8Array && (kind === "bytes" || isText(v)))
 export function mustFit(name, kind, v) { if (!fits(kind, v)) throw new TypeError(`EmperorDB: ${name} is ${kind}, and ${typeof v} ${String(v).slice(0, 40)} is not` + (kind === "i64" && Number.isInteger(v) ? ": above 2 ** 53 it must be a bigint" : "")) }
+/** A row with these fields, all null: `{ ...blank }` is the next one. In Perry names that are only known at run time cost a multiple of the value
+ * when they are new to an object, and little when they are there; a parsed object has its fields in fixed places, so that its copy is cheap. */
+export const blankOf = names => JSON.parse(JSON.stringify(Object.fromEntries(names.map(name => [name, null]))))
 /** Name -> kind of the fields in a description. */
 export function kindsOf(description) {
   const kinds = new Map()

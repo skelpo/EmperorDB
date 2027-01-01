@@ -1,7 +1,7 @@
 // The classes of the package: the same for every way to call the library, which `library.mjs` has.
 import { amount, EQUAL, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, isPlainQuestion, knows, NO_PARTS, NOT_NULL, partsOf, planOf, choiceOf, summedOf, totalsOf, valueOf, waysOf } from "./find.mjs"
 import { Saves } from "./saves.mjs"
-import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textIn, textOf } from "./values.mjs"
+import { blankOf, bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textIn, textOf } from "./values.mjs"
 export { EmperorError }
 import { c } from "./library.mjs"
 
@@ -147,7 +147,7 @@ export class Table {
     this.#kinds = kindsOf(description)
     this.#allIndexes = this.#indexes = indexesOf(description)
     for (const [name, kind] of this.#kinds) this.#fields[c.field(t, bytes(name), bytes(name).length)] = [name, kind]
-    this.#all = { fields: this.#fields, numbers: new Uint8Array(0) }
+    this.#all = { fields: this.#fields, numbers: new Uint8Array(0), blank: blankOf(this.#fields.map(([name]) => name)) }
   }
   get #open() { if (this.#t === null) throw new Error("EmperorDB: the table is closed"); return this.#t }
   get #writable() { const t = this.#open; this.#change(); return t }
@@ -174,14 +174,14 @@ export class Table {
     if (only === undefined) return this.#all
     const key = only.join(), old = this.#shapes.get(key)
     if (old !== undefined) return old
-    const fields = this.#fields.map(([name, kind], f) => [name, kind, f]).filter(([name]) => only.includes(name)), shape = { fields, numbers: Uint8Array.from(fields, f => f[2]) }
+    const fields = this.#fields.map(([name, kind], f) => [name, kind, f]).filter(([name]) => only.includes(name)), shape = { fields, numbers: Uint8Array.from(fields, f => f[2]), blank: blankOf(fields.map(([name]) => name)) }
     if (this.#shapes.size < 1000) this.#shapes.set(key, shape)
     return shape
   }
   #shapes = new Map()
   /** The row that was read, or only some of its fields. The library gives all values with one call. */
   #get(only) {
-    const { fields, numbers } = this.#shapeOf(only), out = {}
+    const { fields, numbers, blank } = this.#shapeOf(only), out = { ...blank }
     if (fields.length === 0) return out
     const wanted = numbers.length === 0 ? some : numbers
     let size = c.get_row(this.#row, wanted, numbers.length, room, room.length)
@@ -190,24 +190,24 @@ export class Table {
     this.#unpack(fields, room, view, 0, out)
     return out
   }
-  /** Reads the fields of a row from `i` on into `out`, and returns where they end. */
+  /** Reads the fields of a row from `i` on into `out`, a copy of the blank row, and returns where they end. */
   #unpack(fields, b, v, i, out) {
     for (const [name, kind] of fields) {
-      if (b[i++] === 0) out[name] = null
-      else if (kind === "i32") { out[name] = v.getInt32(i, true); i += 4 }
+      if (b[i++] === 0) continue
+      if (kind === "i32") { out[name] = v.getInt32(i, true); i += 4 }
       else if (kind === "i64") { out[name] = v.getBigInt64(i, true); i += 8 }
       else if (kind === "bool") out[name] = b[i++] === 1
       else {
         const n = v.getUint32(i, true), from = i += 4
         i += n
-        out[name] = kind === "text" ? textIn(b, from, i, () => `${name}${this.#fields[0][0] in out ? ` of row ${out[this.#fields[0][0]]}` : ""} is not text in UTF-8: describe the field as bytes to read it`) : b.slice(from, i)
+        out[name] = kind === "text" ? textIn(b, from, i, () => `${name}${(out[this.#fields[0][0]] ?? null) !== null ? ` of row ${out[this.#fields[0][0]]}` : ""} is not text in UTF-8: describe the field as bytes to read it`) : b.slice(from, i)
       }
     }
     return i
   }
   /** Calls `each` for all rows of a query, or groups, with their fields. The library packs many of them with one call. */
   #each(q, only, what, each) {
-    const { fields, numbers } = this.#shapeOf(only)
+    const { fields, numbers, blank } = this.#shapeOf(only)
     if (fields.length === 0) { // no fields would be all of them
       for (;;) {
         const status = c.query_next(q, this.#row)
@@ -226,7 +226,7 @@ export class Table {
       more = to.bytes[4] === 1
       to.at = 5
       for (let n = to.view.getUint32(0, true); n > 0; n--) {
-        const row = {}
+        const row = { ...blank }
         to.at = this.#unpack(fields, to.bytes, to.view, to.at, row)
         each(row, to)
       }

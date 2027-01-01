@@ -11,7 +11,7 @@
 import { connect as dial } from "node:net"
 import { connect as dialTls } from "node:tls"
 import { identity, keyIn, keyOf } from "./keys.mjs"
-import { bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
+import { blankOf, bytes, EmperorError, kindsOf, MORE, must, mustFit, NOT_FOUND, OK, textOf } from "./values.mjs"
 import { amount, choiceOf, explain, projectRows, relationOf, selectionOf, conditionsOf, indexesOf, IS_NULL, knows, NO_PARTS, NOT_NULL, partsOf, planOf, summedOf, totalsOf, valueOf, waysOf } from "./find.mjs"
 import { OP, Reader, Writer } from "./wire.mjs"
 export { EmperorError }
@@ -316,6 +316,7 @@ export class Table {
   #indexes
   #kinds
   #fields = null // [name, kind]
+  #blank = null
   constructor(db, name, description) { this.#db = db; this.#name = name; this.#description = description }
   async open(c) {
     const { status, r } = await c.ask(OP.table, w => w.short(this.#name).long(this.#description))
@@ -328,6 +329,7 @@ export class Table {
     this.#kinds = kinds
     this.#indexes = indexesOf(this.#description)
     this.#fields = fields
+    this.#blank = blankOf(fields.map(([name]) => name))
     return number
   }
   idOf(v) { const [name, kind] = this.#fields[0]; mustFit(name, kind, v); return BigInt(v) }
@@ -344,7 +346,7 @@ export class Table {
     return w => { w.u16(set.length); for (const [f, kind, v] of set) w.u16(f).value(kind, v) }
   }
   #row(r) {
-    const out = {}
+    const out = { ...this.#blank }
     for (const [name, kind] of this.#fields) out[name] = r.value(kind, name)
     return out
   }
@@ -434,9 +436,9 @@ export class Table {
       }
       must(status, mode === 1 ? "count" : mode >= 2 ? "group" : "find")
       if (mode === 1) return Number(r.i64())
-      const n = r.u32(), more = r.u8()
+      const n = r.u32(), more = r.u8(), blank = names.length === this.#fields.length ? this.#blank : n > 8 ? blankOf(names) : {} // to make one costs as much as some rows
       for (let i = 0; i < n; i++) {
-        const row = {}
+        const row = { ...blank }
         for (const name of names) row[name] = r.packed(this.#kinds.get(name), name)
         if (group !== undefined) this.#totals(r, row, names, group)
         rows.push(row)
