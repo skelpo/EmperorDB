@@ -1,5 +1,10 @@
 use std::{env, path::PathBuf};
 fn main() {
+    // Hosted rustdoc builds inspect signatures without linking the engine.
+    println!("cargo:rerun-if-env-changed=DOCS_RS");
+    if env::var_os("DOCS_RS").is_some() {
+        return;
+    }
     println!("cargo:rerun-if-env-changed=EMPERORDB_LIB_DIR");
     let dir = env::var_os("EMPERORDB_LIB_DIR")
         .map(PathBuf::from)

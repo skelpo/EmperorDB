@@ -5,6 +5,7 @@ edition = "2021"
 license = "MIT"
 description = "Safe embedded Rust bindings for the Perry-compiled EmperorDB library"
 repository = "https://github.com/skelpo/EmperorDB"
+homepage = "https://emperordb.dev"
+keywords = ["database", "embedded", "key-value", "emperordb"]
+categories = ["database", "api-bindings"]
 links = "emperordb"
-
-[dependencies]

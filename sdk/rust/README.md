@@ -8,10 +8,10 @@ Download the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorD
 
 ```sh
 export EMPERORDB_LIB_DIR=/absolute/path/to/extracted-library
-cargo add emperordb --git https://github.com/skelpo/EmperorDB
+cargo add emperordb
 ```
 
-The SDK is available from Git. Keep the environment variable set when building. For a local checkout, `cargo add --path /path/to/EmperorDB/sdk/rust` uses the same variable or defaults to the repository's `out/lib` directory.
+Keep the environment variable set when building. For a local checkout, `cargo add --path /path/to/EmperorDB/sdk/rust` uses the same variable or defaults to the repository's `out/lib` directory.
 
 ## Save a setting
 
