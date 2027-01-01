@@ -30,7 +30,9 @@ priv fn run(mut db: Database) needs { Native } fails { Error } {
     db.eq(std.bytes.of_str("night"))?
     if !db.next()? { fail Error.Read }
     if db.get_i32("views")? != 9 || db.sum("views")? != 9 { fail Error.Read }
+    let _ = db.save_start()?
     db.commit()?
+    if !db.save_done()? { fail Error.Read }
     db.backup("backup")?
 }
 

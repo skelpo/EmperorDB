@@ -14,5 +14,7 @@ try {
 } catch (DatabaseException e) when (e.Code == 7) {}
 if ((int)t.Find("slug", "night").Single()["views"]! != 9 || (long)t.Get(id)!["id"]! != id || t.Sum("views") != 9)
     throw new Exception();
+db.SaveStart();
 db.Commit();
+if (!db.SaveDone()) throw new Exception();
 db.Backup("backup");

@@ -72,6 +72,20 @@ module EmperorDB
       check Native.emperor_commit(live)
     end
 
+    def save_start
+      status = Native.emperor_save_start(live)
+      return false if status == 11
+      check(status)
+      true
+    end
+
+    def save_done
+      status = Native.emperor_save_done(live)
+      return false if status == 11
+      check(status)
+      true
+    end
+
     def checkpoint
       check Native.emperor_checkpoint(live)
     end

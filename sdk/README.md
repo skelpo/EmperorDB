@@ -22,7 +22,7 @@ Choose your language to see installation, a short write and a complete record ex
 
 ## Choose a package
 
-JavaScript and TypeScript use npm. Rust uses [crates.io](https://crates.io/crates/emperordb). C uses the release header. The remaining packages are available from this repository and have not been published to language registries. Java and Kotlin share one JAR. The new SDKs are experimental, synchronous and embedded.
+JavaScript and TypeScript use npm. Rust uses [crates.io](https://crates.io/crates/emperordb). C uses the release header. The remaining packages are available from this repository and have not been published to language registries. Java and Kotlin share one JAR. The new SDKs are experimental and embedded. They provide synchronous calls and can also start a background disk sync.
 
 Run the commands from the root of an EmperorDB checkout. For native builds download the [EmperorDB 0.3.0 native library](https://github.com/skelpo/EmperorDB/releases/tag/v0.3.0) and replace `/absolute/path/to/extracted-library` with its unpacked directory. The programs use a fresh working directory and write `settings["cover"] = "Night skies"` to a database named `data`.
 

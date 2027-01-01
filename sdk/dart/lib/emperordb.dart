@@ -87,6 +87,14 @@ final class Database {
   }
 
   void commit() => _check(c.commit(_live));
+  bool _saved(int code) {
+    if (code == 11) return false;
+    _check(code);
+    return true;
+  }
+
+  bool saveStart() => _saved(c.save_start(_live));
+  bool saveDone() => _saved(c.save_done(_live));
   void checkpoint() => _check(c.checkpoint(_live));
   void backup(String folder) =>
       _bytes(folder, (p, n) => _check(c.backup(_live, p, n)));

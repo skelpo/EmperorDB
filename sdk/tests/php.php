@@ -18,6 +18,8 @@ try {
     if ($e->getCode() !== 7) throw $e;
 }
 if ($t->find('slug','night') !== [$t->get($id)] || $t->sum('views') !== 9) throw new Exception();
+$db->saveStart();
 $db->commit();
+if (!$db->saveDone()) throw new Exception();
 $db->backup('backup');
 $db->close();

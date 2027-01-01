@@ -41,6 +41,10 @@ Keep the handle on the opening thread. Use a synchronous Action for Transaction.
 
 [Record and transaction example](https://github.com/skelpo/EmperorDB/blob/main/sdk/dotnet/Check/Program.cs) · [C# guide](https://emperordb.dev/languages/csharp/)
 
+## Saving changes
+
+For a background save, call `SaveStart` after a transaction. If it returns false, check `SaveDone` periodically. True means the current save is complete. Handle errors from both calls. Writes made during a save require another save.
+
 ## Operating limits
 
 Use one writer per folder. Serialize operations on the handle and its children. These calls run synchronously. Finish a transaction before calling commit to wait for durable storage. To share the data between processes, close the embedded handle and open the same folder with [the standalone server](https://emperordb.dev/server/).

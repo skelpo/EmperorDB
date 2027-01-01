@@ -48,6 +48,10 @@ Use Uint8List for binary values. Keep transaction callbacks synchronous and plac
 
 [Record and transaction example](https://github.com/skelpo/EmperorDB/blob/main/sdk/dart/example/check.dart) · [Dart guide](https://emperordb.dev/languages/dart/)
 
+## Saving changes
+
+For a background save, call `saveStart` after a transaction. If it returns false, check `saveDone` periodically. True means the current save is complete. Handle errors from both calls. Writes made during a save require another save.
+
 ## Operating limits
 
 Use one writer per folder. Serialize operations on the handle and its children. These calls run synchronously. Finish a transaction before calling commit to wait for durable storage. To share the data between processes, close the embedded handle and open the same folder with [the standalone server](https://emperordb.dev/server/).

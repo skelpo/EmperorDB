@@ -273,6 +273,18 @@ public:
   }
   void close() { detail::check(state->close()); }
   void commit() const { detail::check(emperor_commit(state->get())); }
+  bool save_start() const {
+    int code = emperor_save_start(state->get());
+    if (code == EMPEROR_MORE) return false;
+    detail::check(code);
+    return true;
+  }
+  bool save_done() const {
+    int code = emperor_save_done(state->get());
+    if (code == EMPEROR_MORE) return false;
+    detail::check(code);
+    return true;
+  }
   void checkpoint() const { detail::check(emperor_checkpoint(state->get())); }
   void backup(std::string_view path) const {
     detail::check(

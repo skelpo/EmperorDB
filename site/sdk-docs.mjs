@@ -6,6 +6,12 @@ const ticks = "`".repeat(3)
 const site = "https://emperordb.dev/languages/"
 const release = `[EmperorDB 0.3.0 native library](${repo}/releases/tag/v0.3.0)`
 const source = l => readFileSync(`site/samples/cover.${l.ext}`, "utf8").trimEnd()
+function background(id) {
+  const name = ["go","csharp"].includes(id) ? "SaveStart" :
+      ["python","cpp","blood","lua","ruby"].includes(id) ? "save_start" : "saveStart"
+  const done = name.replace("Start","Done").replace("start","done")
+  return "For a background save, call `"+name+"` after a transaction. If it returns false, check `"+done+"` periodically. True means the current save is complete. Handle errors from both calls. Writes made during a save require another save."
+}
 const record = l => `- [${l.name}](${site}${l.id}/) · [${l.package}](${repo}/tree/main/${l.path}) · [Record example](${repo}/blob/main/${l.check})`
 const start = `Run the commands from the root of an EmperorDB checkout. For native builds download the ${release} and replace \`/absolute/path/to/extracted-library\` with its unpacked directory. The programs use a fresh working directory and write \`settings["cover"] = "Night skies"\` to a database named \`data\`.`
 
@@ -17,7 +23,7 @@ ${languages.map(record).join("\n")}
 
 ## Choose a package
 
-JavaScript and TypeScript use npm. Rust uses [crates.io](https://crates.io/crates/emperordb). C uses the release header. The remaining packages are available from this repository and have not been published to language registries. Java and Kotlin share one JAR. The new SDKs are experimental, synchronous and embedded.
+JavaScript and TypeScript use npm. Rust uses [crates.io](https://crates.io/crates/emperordb). C uses the release header. The remaining packages are available from this repository and have not been published to language registries. Java and Kotlin share one JAR. The new SDKs are experimental and embedded. They provide synchronous calls and can also start a background disk sync.
 
 ${start}
 
@@ -80,6 +86,10 @@ ${l.detail}
 ${l.next}
 
 [Record and transaction example](${repo}/blob/main/${l.check}) · [${l.name} guide](${site}${l.id}/)`).join("\n\n")}
+
+## Saving changes
+
+${background(all[0].id)}
 
 ## Operating limits
 

@@ -1,7 +1,7 @@
 Package {
     name: "emperor"
     ffi: Ffi {
-        symbols: ["edb_db", "edb_status", "edb_close", "edb_commit", "edb_checkpoint", "edb_begin", "edb_end", "edb_undo", "edb_backup", "edb_put", "edb_get", "edb_delete", "edb_table", "edb_reset", "edb_set_text", "edb_set_int", "edb_text", "edb_number", "edb_insert", "edb_id", "edb_update", "edb_read", "edb_remove", "edb_query", "edb_eq", "edb_next", "edb_sum"]
+        symbols: ["edb_db", "edb_status", "edb_close", "edb_commit", "edb_save_start", "edb_save_done", "edb_checkpoint", "edb_begin", "edb_end", "edb_undo", "edb_backup", "edb_put", "edb_get", "edb_delete", "edb_table", "edb_reset", "edb_set_text", "edb_set_int", "edb_text", "edb_number", "edb_insert", "edb_id", "edb_update", "edb_read", "edb_remove", "edb_query", "edb_eq", "edb_next", "edb_sum"]
         common: Link { libs: ["edb_sdk", "emperordb"], lib_dirs: ["vendor/lib"] }
     }
 }

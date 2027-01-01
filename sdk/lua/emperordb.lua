@@ -64,6 +64,13 @@ function DB:close()
 end
 
 function DB:commit() check(c.emperor_commit(live(self))) end
+local function saved(code)
+  if code == 11 then return false end
+  check(code)
+  return true
+end
+function DB:save_start() return saved(c.emperor_save_start(live(self))) end
+function DB:save_done() return saved(c.emperor_save_done(live(self))) end
 function DB:checkpoint() check(c.emperor_checkpoint(live(self))) end
 function DB:backup(path) check(c.emperor_backup(live(self), path, #path)) end
 function DB:transaction(fn)

@@ -37,6 +37,10 @@ Add sdk/swift as a local SwiftPM dependency and select the EmperorDB product for
 
 [Record and transaction example](https://github.com/skelpo/EmperorDB/blob/main/sdk/swift/Sources/Check/main.swift) · [Swift guide](https://emperordb.dev/languages/swift/)
 
+## Saving changes
+
+For a background save, call `saveStart` after a transaction. If it returns false, check `saveDone` periodically. True means the current save is complete. Handle errors from both calls. Writes made during a save require another save.
+
 ## Operating limits
 
 Use one writer per folder. Serialize operations on the handle and its children. These calls run synchronously. Finish a transaction before calling commit to wait for durable storage. To share the data between processes, close the embedded handle and open the same folder with [the standalone server](https://emperordb.dev/server/).

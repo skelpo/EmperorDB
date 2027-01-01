@@ -8,6 +8,8 @@ extern service Native {
     fn status(handle: u64) -> i32 = "edb_status"
     fn close(handle: u64) -> i32 = "edb_close"
     fn commit(handle: u64) -> i32 = "edb_commit"
+    fn save_start(handle: u64) -> i32 = "edb_save_start"
+    fn save_done(handle: u64) -> i32 = "edb_save_done"
     fn checkpoint(handle: u64) -> i32 = "edb_checkpoint"
     fn begin(handle: u64) -> i32 = "edb_begin"
     fn finish(handle: u64) -> i32 = "edb_end"
@@ -62,6 +64,20 @@ pub fn Database.close(move db: Database) needs { Native } {
 
 pub fn Database.commit(mut db: Database) needs { Native } fails { Error } {
     check(Native.commit(db.handle))?
+}
+
+pub fn Database.save_start(mut db: Database) -> bool needs { Native } fails { Error } {
+    let code = Native.save_start(db.handle)
+    if code == 11 { return false }
+    check(code)?
+    true
+}
+
+pub fn Database.save_done(mut db: Database) -> bool needs { Native } fails { Error } {
+    let code = Native.save_done(db.handle)
+    if code == 11 { return false }
+    check(code)?
+    true
 }
 
 pub fn Database.checkpoint(mut db: Database) needs { Native } fails { Error } {

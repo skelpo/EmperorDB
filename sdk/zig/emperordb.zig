@@ -56,6 +56,17 @@ pub const Database = struct {
     pub fn commit(self: *Database) !void {
         try check(c.emperor_commit(try self.live()));
     }
+    fn saved(code: i32) !bool {
+        if (code == 11) return false;
+        try check(code);
+        return true;
+    }
+    pub fn saveStart(self: *Database) !bool {
+        return saved(c.emperor_save_start(try self.live()));
+    }
+    pub fn saveDone(self: *Database) !bool {
+        return saved(c.emperor_save_done(try self.live()));
+    }
     pub fn checkpoint(self: *Database) !void {
         try check(c.emperor_checkpoint(try self.live()));
     }

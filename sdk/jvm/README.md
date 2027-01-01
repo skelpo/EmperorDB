@@ -86,6 +86,10 @@ Use mapOf to insert named fields. A Kotlin Int maps to i32 and a Long maps to i6
 
 [Record and transaction example](https://github.com/skelpo/EmperorDB/blob/main/sdk/tests/Check.kt) · [Kotlin guide](https://emperordb.dev/languages/kotlin/)
 
+## Saving changes
+
+For a background save, call `saveStart` after a transaction. If it returns false, check `saveDone` periodically. True means the current save is complete. Handle errors from both calls. Writes made during a save require another save.
+
 ## Operating limits
 
 Use one writer per folder. Serialize operations on the handle and its children. These calls run synchronously. Finish a transaction before calling commit to wait for durable storage. To share the data between processes, close the embedded handle and open the same folder with [the standalone server](https://emperordb.dev/server/).

@@ -14,6 +14,8 @@ EmperorDB.open("data") do |db|
     raise unless e.code == 7
   end
   raise unless t.find("slug", "night") == [t.get(id)] && t.sum(:views) == 9
+  db.save_start
   db.commit
+  raise unless db.save_done
   db.backup("backup")
 end

@@ -76,6 +76,14 @@ final class Database
     }
 
     public function commit(): void { self::check($this->c->emperor_commit($this->live())); }
+    private static function saved(int $status): bool
+    {
+        if ($status === 11) return false;
+        self::check($status);
+        return true;
+    }
+    public function saveStart(): bool { return self::saved($this->c->emperor_save_start($this->live())); }
+    public function saveDone(): bool { return self::saved($this->c->emperor_save_done($this->live())); }
     public function checkpoint(): void { self::check($this->c->emperor_checkpoint($this->live())); }
     public function backup(string $path): void { self::check($this->c->emperor_backup($this->live(), $path, strlen($path))); }
 

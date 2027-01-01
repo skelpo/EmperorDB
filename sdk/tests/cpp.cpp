@@ -22,7 +22,9 @@ int main() {
   }
   assert(t.find("slug", {"night"}).at(0) == t.get(id).value());
   assert(t.sum("views") == 9);
+  db.save_start();
   db.commit();
+  assert(db.save_done());
   db.backup("backup");
   db.close();
 }

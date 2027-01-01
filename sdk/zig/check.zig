@@ -36,6 +36,8 @@ pub fn main() !void {
     defer a.free(text);
     try std.testing.expectEqualStrings("night", text);
     try std.testing.expect(try t.sum("views") == 9);
+    _ = try d.saveStart();
     try d.commit();
+    try std.testing.expect(try d.saveDone());
     try d.backup("backup");
 }

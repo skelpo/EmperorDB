@@ -43,6 +43,8 @@ int32_t edb_close(Session *s) {
   return result;
 }
 int32_t edb_commit(Session *s) { return emperor_commit(s->db); }
+int32_t edb_save_start(Session *s) { return emperor_save_start(s->db); }
+int32_t edb_save_done(Session *s) { return emperor_save_done(s->db); }
 int32_t edb_checkpoint(Session *s) { return emperor_checkpoint(s->db); }
 int32_t edb_begin(Session *s) { return emperor_begin(s->db); }
 int32_t edb_end(Session *s) { return emperor_end(s->db); }

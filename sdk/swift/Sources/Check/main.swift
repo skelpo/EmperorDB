@@ -19,6 +19,8 @@ do {
 guard let row = try t.get(id), try t.find("slug", equals: [.text("night")]) == [row],
   try t.sum("views") == 9
 else { fatalError() }
+_ = try db.saveStart()
 try db.commit()
+guard try db.saveDone() else { fatalError() }
 try db.backup("backup")
 try db.close()

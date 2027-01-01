@@ -24,7 +24,9 @@ void main() {
     if (t.find('slug', ['night']).single['views'] != 9 ||
         t.get(id)!['slug'] != 'night' ||
         t.sum('views') != 9) throw StateError('query');
+    db.saveStart();
     db.commit();
+    if (!db.saveDone()) throw StateError('save');
     db.backup('backup');
   } finally {
     db.close();

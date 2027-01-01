@@ -17,7 +17,9 @@ fun main() {
             error("Expected duplicate key")
         } catch (e: Database.Failure) { check(e.code == 7) }
         check(t.find("slug", "night") == listOf(t.get(id)) && t.sum("views") == 9L)
+        db.saveStart()
         db.commit()
+        check(db.saveDone())
         db.backup("backup")
     }
 }

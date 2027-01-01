@@ -37,6 +37,10 @@ Database and child objects share ownership. Call close explicitly to observe sto
 
 [Record and transaction example](https://github.com/skelpo/EmperorDB/blob/main/sdk/tests/cpp.cpp) · [C++ guide](https://emperordb.dev/languages/cpp/)
 
+## Saving changes
+
+For a background save, call `save_start` after a transaction. If it returns false, check `save_done` periodically. True means the current save is complete. Handle errors from both calls. Writes made during a save require another save.
+
 ## Operating limits
 
 Use one writer per folder. Serialize operations on the handle and its children. These calls run synchronously. Finish a transaction before calling commit to wait for durable storage. To share the data between processes, close the embedded handle and open the same folder with [the standalone server](https://emperordb.dev/server/).

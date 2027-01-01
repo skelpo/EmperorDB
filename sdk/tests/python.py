@@ -31,7 +31,10 @@ with Database("data") as db:
     assert posts.sum("views") == 9
     assert posts.count(filters=[("views", ">=", 9)]) == 1
     assert posts.delete(posts.insert(slug="extra"))
+    db.save_start()
+
     db.commit()
+    assert db.save_done()
     db.backup("backup")
 try:
     b.get("cover")

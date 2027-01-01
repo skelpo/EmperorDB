@@ -28,7 +28,9 @@ public class Check {
       if (!t.find("slug", "night").equals(List.of(t.get(id))) ||
           t.sum("views") != 9)
         throw new AssertionError();
+      db.saveStart();
       db.commit();
+      if (!db.saveDone()) throw new AssertionError();
       db.backup("backup");
     }
   }

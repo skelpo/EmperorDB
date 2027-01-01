@@ -53,6 +53,13 @@ public final class Database {
     try check(emperor_close(handle))
   }
   public func commit() throws { try check(emperor_commit(live())) }
+  private func saved(_ code: Int32) throws -> Bool {
+    if code == 11 { return false }
+    try check(code)
+    return true
+  }
+  public func saveStart() throws -> Bool { try saved(emperor_save_start(live())) }
+  public func saveDone() throws -> Bool { try saved(emperor_save_done(live())) }
   public func checkpoint() throws { try check(emperor_checkpoint(live())) }
   public func backup(_ folder: String) throws {
     try check(emperor_backup(live(), folder, len(folder)))

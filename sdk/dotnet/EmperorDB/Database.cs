@@ -62,6 +62,14 @@ public sealed class Database : IDisposable
         Check(close(db));
     }
     public void Commit() => Check(commit(Live));
+    private static bool Saved(int code)
+    {
+        if (code == 11) return false;
+        Check(code);
+        return true;
+    }
+    public bool SaveStart() => Saved(save_start(Live));
+    public bool SaveDone() => Saved(save_done(Live));
     public void Checkpoint() => Check(checkpoint(Live));
     public void Backup(string folder)
     {

@@ -42,6 +42,10 @@ Pass an anonymous struct to insert or update. Use defer as you acquire resources
 
 [Record and transaction example](https://github.com/skelpo/EmperorDB/blob/main/sdk/zig/check.zig) · [Zig guide](https://emperordb.dev/languages/zig/)
 
+## Saving changes
+
+For a background save, call `saveStart` after a transaction. If it returns false, check `saveDone` periodically. True means the current save is complete. Handle errors from both calls. Writes made during a save require another save.
+
 ## Operating limits
 
 Use one writer per folder. Serialize operations on the handle and its children. These calls run synchronously. Finish a transaction before calling commit to wait for durable storage. To share the data between processes, close the embedded handle and open the same folder with [the standalone server](https://emperordb.dev/server/).

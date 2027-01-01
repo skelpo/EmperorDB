@@ -1,5 +1,11 @@
 # Changes
 
+## Language packages for engine 0.3.0
+
+- [EmperorDB for Rust 0.1.0](https://crates.io/crates/emperordb) is available on crates.io. The embedded Axum adapter now uses the safe Rust API.
+- [Twelve experimental source packages](sdk) add native access from Go, Python, C++, Blood, C#, Java and Kotlin, Swift, PHP, Dart, Ruby, Zig and LuaJIT. Java and Kotlin share a JAR. All use the Perry-built engine.
+- The [language guides](https://emperordb.dev/languages/) include runnable examples. The SDK suite verifies shared data, indexed reads, rollback, totals, background saves and backups.
+
 ## Not released yet
 
 - **Long texts no longer slow down the rest of a row.** From 512 bytes on they are stored beside it as soon as the row has more than 1 KB. Looking through a table with such texts, and changing another field, takes a fraction of the time; reading a whole row takes slightly longer. Databases of earlier versions open as they are, and each row moves when it is next changed.

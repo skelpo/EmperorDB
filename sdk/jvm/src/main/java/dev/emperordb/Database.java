@@ -55,6 +55,13 @@ public final class Database implements AutoCloseable {
     Native.close.check(db);
   }
   public void commit() { Native.commit.check(live()); }
+  private static boolean saved(int code) {
+    if (code == 11) return false;
+    check(code);
+    return true;
+  }
+  public boolean saveStart() { return saved(Native.save_start.code(live())); }
+  public boolean saveDone() { return saved(Native.save_done.code(live())); }
   public void checkpoint() { Native.checkpoint.check(live()); }
   public void backup(String folder) { Native.backup.check(live(), folder); }
   public <T> T transaction(Supplier<T> work) {
