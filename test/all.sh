@@ -41,6 +41,8 @@ all "${a[@]}"; a=()
 if is_windows; then echo "== server: not for Windows yet, so its tests are left out"; else
 mkdir -p "$DATA/server"; part server node server/test.mjs out/emperordb-server "$DATA/server" & all $! # alone, and the next one too: they measure how long clients wait
 mkdir -p "$DATA/server-net"; part server-net node server/test.mjs out/emperordb-server "$DATA/server-net" network & all $!
+part soak node server/soak.mjs out/emperordb-server "$DATA/soak" 20 20 & a+=($!); part calm node server/calm.mjs out/emperordb-server "$DATA/calm" 9 2 1 8 & a+=($!) # every answer compared, and memory that must not grow
+all "${a[@]}"; a=()
 fi
 n=200; [ "${1:-}" = long ] && n=5000
 part kill node test/kill.ts out/kill-child$exe "$DATA/kill" $n $((n > 200 ? 4 : 2)) & a+=($!)
