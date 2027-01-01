@@ -235,7 +235,7 @@ const EXAMPLES = [
   ["python", "Python", ["main.py", "emperordb.py"], env("python3 main.py")],
   ["c", "C", ["main.c"], link("cc main.c -I. -L. -lemperordb -Wl,-rpath,. -o main\n./main data")],
   ["cpp", "C++", ["main.cpp"], link("c++ -std=c++20 main.cpp -I. -L. -lemperordb -Wl,-rpath,. -o main\n./main data")],
-  ["rust", "Rust", ["main.rs"], [`Cargo, the [Rust SDK](${REPO}/tree/main/sdk/rust) and the [native library](${REPO}/releases/tag/v${VERSION}) for your target. Set EMPERORDB_LIB_DIR to the extracted folder containing libemperordb.a`, `cargo new blog\ncd blog\ncargo add emperordb --git ${REPO}\nexport EMPERORDB_LIB_DIR=/absolute/path/to/extracted-library\n# Save the program below as src/main.rs\ncargo run --release -- data`]],
+  ["rust", "Rust", ["main.rs"], [`Cargo, the [Rust SDK](https://crates.io/crates/emperordb) and the [native library](${REPO}/releases/tag/v${VERSION}) for your target. Set EMPERORDB_LIB_DIR to the extracted folder containing libemperordb.a`, `cargo new blog\ncd blog\ncargo add emperordb\nexport EMPERORDB_LIB_DIR=/absolute/path/to/extracted-library\n# Save the program below as src/main.rs\ncargo run --release -- data`]],
   ["go", "Go", ["main.go"], link('CGO_CFLAGS="-I$PWD" CGO_LDFLAGS="-L$PWD -Wl,-rpath,$PWD" go build -ldflags=-w -o main main.go\n./main data')],
   ["java", "Java", ["Main.java", "Emperor.java"], env("java --enable-native-access=ALL-UNNAMED Main.java", ", and Java 22 or later")],
   ["kotlin", "Kotlin", ["main.kt", "emperor.kt"], [`${LIB}, and Java 22 or later`, "kotlinc main.kt emperor.kt -include-runtime -jvm-target 22 -d main.jar\nEMPERORDB=$PWD/libemperordb.so java --enable-native-access=ALL-UNNAMED -cp main.jar MainKt data"]],
@@ -397,7 +397,7 @@ ${QUERIES.map(({id, label, query, result, explanation}) => `<section class="${id
 </div><p>${explanation}</p></section>`).join("")}</fieldset>`
 const TRY = "[Run the complete example](#start) · [Explore the query API](/docs/)"
 const BUILT = "One native engine across languages"
-const PORTABLE = `[Perry](https://github.com/PerryTS/perry) compiles the TypeScript engine into a shared library, a static library and a standalone server. The [Rust SDK](${REPO}/tree/main/sdk/rust) wraps the [C interface](${REPO}/blob/main/include/emperordb.h) and manages native handles for you. You can use the release binaries without installing Perry.`
+const PORTABLE = `[Perry](https://github.com/PerryTS/perry) compiles the TypeScript engine into a shared library, a static library and a standalone server. The [Rust SDK](https://crates.io/crates/emperordb) wraps the [C interface](${REPO}/blob/main/include/emperordb.h) and manages native handles for you. You can use the release binaries without installing Perry.`
 const SCHEMA = "**When the app changes**, edit the table definition to add a field with a default, rename a field with `was` or build an index on existing data. The engine checks the new definition before applying it."
 const LOCAL = "One long-running process"
 const SERVER = "Several processes or machines"

@@ -143,7 +143,7 @@ Download the [native library](https://github.com/skelpo/EmperorDB/releases/tag/v
 
 ```sh
 export EMPERORDB_LIB_DIR=/absolute/path/to/extracted-library
-cargo add emperordb --git https://github.com/skelpo/EmperorDB
+cargo add emperordb
 ```
 
 ```rust
