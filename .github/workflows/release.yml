@@ -35,6 +35,10 @@ jobs:
           mkdir "$RUNNER_TEMP/perry" && tar xzf "$RUNNER_TEMP/perry.tar.gz" -C "$RUNNER_TEMP/perry"
           bin=$(dirname "$(find "$RUNNER_TEMP/perry" -type f -name perry | head -1)")
           echo "PERRY=$bin/perry" >> "$GITHUB_ENV"; echo "PERRY_RUNTIME_DIR=$bin" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: stable, cache: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
       - run: npm ci --ignore-scripts
       - run: npm test && npm run check
       - name: All tests
