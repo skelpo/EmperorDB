@@ -2,57 +2,92 @@
 
 **[emperordb.dev](https://emperordb.dev)** · [Guide](docs/guide.md) · [Standalone server](docs/server.md) · [Frameworks](#orm-and-web-framework-plugins) · [Examples](examples) · [Benchmarks](BENCHMARKS.md)
 
-EmperorDB stores objects in indexed tables and key/value buckets. **Embed it in one app or run it as a standalone server** for several processes. [Perry](https://github.com/PerryTS/perry) compiles the same TypeScript engine into a native library with a [C interface](include/emperordb.h) and a server executable. You can use either release without installing Perry.
+**Start with a folder. Share the same database from a server.** EmperorDB is a native database for applications that need indexed records, relationships and key/value storage together. You can start inside one process, then let several workers use the same files through `emperordb-server`. There is no export or data conversion step.
 
-- **One long-running process.** Open a folder once and reuse the database. For 1,000 HTTP reads with ten clients, embedding saved 25.1% of the EmperorDB server time in Express and 43.8% in Fastify. [Compare all nine frameworks](#orm-and-web-framework-plugins).
-- **Several workers or machines.** Run `emperordb-server data` and connect over a local Unix socket or authenticated TLS. The server keeps the database open between requests. [Server setup and limits](docs/server.md).
-- **Durable writes.** Embedded `commit()` waits for disk. The server waits before acknowledging writes. In the framework tests, embedding generally saved less time on writes than on reads. [How durability is tested](#tests).
-
-For macOS 15 or later, for Linux with glibc 2.34 or later (Ubuntu 22.04, Debian 12) and for Windows 10 or later; tested on an Apple M1 and on x86-64. Windows is new, has no server and is in no release yet: [build it](#building-the-library). **This is early work: until version 1.0 the file format can change.**
+- **Query with objects.** Use `find` to filter, sort and select fields. Load related rows with `with`, group totals with `group` and inspect the chosen index with `how`.
+- **Commit related changes together.** A transaction can update tables and buckets as one unit. Wait for disk with `commit()` or let other work continue with `await db.saved()`. [Crash and recovery tests](#tests)
+- **Change the schema in code.** Add a field with a default, rename a field or build a new index on an existing table. [Table definitions](#tables)
+- **Use the engine from your language.** [Perry](https://github.com/PerryTS/perry) compiles the TypeScript source into a native library with a [C interface](include/emperordb.h) and a standalone server. The release includes the compiled binaries. [Language examples](#languages) · [Nine framework integrations](#orm-and-web-framework-plugins)
 
 ## Install
 
-For Node.js, Bun, Deno and programs compiled by Perry:
+For Node.js, Bun, Deno and programs compiled by Perry, install the JavaScript package.
 
     npm install emperordb
 
-For all other languages, download the C library from the [release page](https://github.com/skelpo/EmperorDB/releases). It is ready to use; you do not need a compiler for it.
+For other languages or a shared database, download the [native library or standalone server](https://github.com/skelpo/EmperorDB/releases). The 0.3.0 binaries support macOS 15+ on Apple silicon and Linux x86-64 with glibc 2.34+ for the library and 2.35+ for the server. The library for Windows 10+ on x86-64 is available [from source](#building-the-library). **Before version 1.0 the file format may change.**
 
 ## A first look
 
+A publishing app keeps authors and articles in tables and the front page selection in a bucket. Save this as `main.mjs` in a fresh project. Run it with `node --experimental-ffi main.mjs` on Node.js 26.1 or later, `bun main.mjs` or `deno run --allow-ffi --allow-env main.mjs`.
+
 ```js
-import { open } from "emperordb" // Node.js, Bun, Deno and Perry
+import { open } from "emperordb"
 
 const db = open("data")
-const posts = db.table("posts", "id i64, slug text, title text, views i32 = 0, note text null; unique slug; index views desc")
-
-const id = posts.insert({ slug: "hello", title: "Hello" }) // 1n
-posts.update(id, { views: 10 })
-posts.first("slug", ["hello"]) // { id: 1n, slug: "hello", title: "Hello", views: 10, note: null }
-for (const post of posts.where("views desc")) console.log(post.title)
-
+const authors = db.table("authors", "id i64, name text")
+const posts = db.table("posts",
+  "id i64, title text, author i64, topic text, views i32; index topic, views desc")
 const settings = db.bucket("settings")
-settings.put("theme", "dark")
-settings.getText("theme") // "dark"
 
-db.commit() // from here on it survives a power failure
+if (!posts.count()) {
+  db.transaction(() => {
+    const author = authors.insert({ name: "Ada" })
+    posts.insert({ title: "Night skies", author, topic: "Space", views: 42 })
+    posts.insert({ title: "Moonrise", author, topic: "Space", views: 18 })
+    settings.put("cover", "Night skies")
+  })
+  db.commit()
+}
+
+const top = posts.findOne({
+  where: { topic: "Space" },
+  order: "views desc",
+  fields: ["title", "views"],
+  with: { writer: authors.by("author", { fields: ["name"] }) }
+})
+console.log(top) // { title: "Night skies", views: 42, writer: { name: "Ada" } }
+console.log(posts.group("topic", { articles: "count", views: "sum views" }))
+// [{ topic: "Space", articles: 2, views: 60n }]
 db.close()
 ```
 
-Node.js needs version 26.1 or later and `--experimental-ffi`; Deno needs `--allow-ffi --allow-env`.
+### Serve the same folder
+
+Keep the embedded database open while a single process owns it. When multiple workers need the data, close the embedded handle first. Start the server from the project directory and leave it running.
+
+    emperordb-server data
+
+In a second terminal, save the following as `client.mjs` in the same project and run `node client.mjs`. The client uses a local Unix socket. It reads the cover selected by the embedded transaction.
+
+```js
+import { connect } from "emperordb/client"
+
+const db = await connect("data")
+const settings = await db.bucket("settings")
+console.log(await settings.getText("cover")) // Night skies
+await db.close()
+```
+
+Server calls return promises. The server acknowledges writes after saving them. For other machines, use [authenticated TLS with a key per app](docs/server.md#let-an-app-in-over-the-network). One server owns the folder. See [safety and limits](#safety-and-limits) before deploying.
 
 ## ORM and web framework plugins
 
-All nine [experimental integrations](integrations) support embedded and standalone EmperorDB. **Every embedded result below uses the Perry-compiled library.** The app runs in its usual language and runtime. The Rust and Blood framework tests also use this library. The [separate Rust and Blood engine implementations](BENCHMARKS.md#the-engine-against-itself-in-rust-and-blood) are measured independently.
+All nine [experimental integrations](integrations) support embedded and standalone EmperorDB. The embedded apps run in their usual runtimes and call the same Perry-compiled engine. The [separate Rust and Blood engine implementations](BENCHMARKS.md#the-engine-against-itself-in-rust-and-blood) are used only for comparison.
 
 | Framework and setup | Embedded integration |
 |---|---|
 | [Express / TypeORM and Fastify / Sequelize](integrations) | Node.js loads the shared library from npm. The plugins use ORM models to define native tables. TypeORM can also keep its SQL queries and use the [cache provider](integrations#typeorm-query-cache). |
 | [Payload](integrations/payload) and [Statamic](integrations/statamic) | Node.js and PHP call the shared library through FFI. Documents and entries live in native tables. |
 | [Axum](integrations/axum), [Gin](integrations/gin) and [Blood HTTP](integrations/blood-http) | Rust, Go and Blood link the static library through a small C wrapper. The demos serve binary values from buckets. |
-| [Django](integrations/django) and [WordPress](integrations/wordpress) | SQLite still executes SQL. Its storage adapter links the static library and stores SQLite pages in a bucket. The WordPress drop-in supports a fresh site without MySQL. It does not import an existing site. |
+| [Django](integrations/django) and [WordPress](integrations/wordpress) | The storage adapter links the static library and stores database pages in a bucket. SQLite executes SQL. The WordPress drop-in supports a fresh site and has no import tool for existing sites. |
 
-### App server and database server
+## Performance in applications
+
+On one Apple M1 Max, ten concurrent clients completed 1,000 HTTP reads in **77.83 ms with Express** and **68.73 ms with Fastify** using embedded EmperorDB. The standalone server took 103.89 ms and 122.23 ms respectively. The same apps and models ran in both modes. [Interactive charts](https://emperordb.dev/#frameworks)
+
+<details>
+<summary>App server and database server · HTTP results at one and ten clients</summary>
 
 **Median milliseconds for 1,000 HTTP requests** to read posts by slug. Each SQL path used its ORM query API. Both EmperorDB paths used the same models to open native tables. With a separate database process, EmperorDB used TLS and MySQL and PostgreSQL used plain TCP.
 
@@ -65,7 +100,7 @@ All nine [experimental integrations](integrations) support embedded and standalo
 
 At ten clients the **standalone** server took 15.9% less time than MySQL and 13.7% less than PostgreSQL in Express. In Fastify it saved 22.4% and 34.6% respectively. At one client PostgreSQL edged ahead in Fastify. With prepared SQL, both SQL servers beat standalone EmperorDB in Express at both client counts. [All 18 comparisons and p99 latency](integrations/servers/results.md).
 
-In an [earlier test with EmperorDB 0.1.0](BENCHMARKS.md#nodejs-plugins), switching from ORM queries on SQLite to native tables saved 44.2% in Express and 66.3% in Fastify. Prepared SQLite won both ten-row list tests. Keeping the SQL queries and using an EmperorDB cache saved 71.7% against uncached TypeORM reads when every lookup hit the cache.
+</details>
 
 ### Framework reads and writes
 
@@ -81,11 +116,11 @@ In an [earlier test with EmperorDB 0.1.0](BENCHMARKS.md#nodejs-plugins), switchi
 | Django | List 20 rows | 0.209 → 0.166 | Increment counter | 19.954 → 19.843 |
 | WordPress | REST request for one post | 24.263 → 39.632 | Update post via PHP | 137.755 → 129.503 |
 
-- **Native tables.** Embedding saved 58.2% on the Payload list and 9.4% on the Statamic list. PostgreSQL took 1.070 ms and 3.414 ms for those lists. The Statamic URI lookup was slightly quicker through the EmperorDB server.
-- **Durable writes.** Both modes wait for disk. The three bucket demos took about 5 ms per PUT in either mode. A Django counter update took 5.089 ms on PostgreSQL and about 20 ms through the SQLite storage adapter.
-- **Request lifetime.** WordPress opened the embedded database on each HTTP request. Its REST post lookup took 63.3% longer embedded. After startup, the PHP `get_post` call alone took 0.210 ms embedded and 0.295 ms through the server. MySQL was fastest on both WordPress reads.
+- **Native tables.** Embedding saved 58.2% on the Payload list and 9.4% on the Statamic list. The Statamic URI lookup was slightly quicker through the EmperorDB server.
+- **Durable writes.** Both modes wait for disk. The three bucket demos took about 5 ms per PUT in either mode. A Django counter update took about 20 ms through the page storage adapter.
+- **Request lifetime.** WordPress opened the embedded database on each HTTP request. Its REST post lookup took 63.3% longer embedded. After startup, the PHP `get_post` call alone took 0.210 ms embedded and 0.295 ms through the server.
 
-These tests ran on one busy Apple M1 Max on 31 December 2026. A separate process on the same host avoids the network latency of a second machine. Small differences can vary between runs. [Full results, p95 and reproduction steps](integrations/RESULTS.md) · [Earlier ORM and prepared SQLite tests](BENCHMARKS.md#nodejs-plugins).
+These tests ran on one busy Apple M1 Max on 31 December 2026. A separate process on the same host avoids the network latency of a second machine. Small differences can vary between runs. [Full results, p95 and reproduction steps](integrations/RESULTS.md) · [ORM and cache benchmarks](BENCHMARKS.md#nodejs-plugins) · [Native library comparisons](BENCHMARKS.md#the-library-against-sqlite-and-lmdb).
 
 ## Languages
 
@@ -121,7 +156,7 @@ On x86-64 it needs a processor with AVX2 (x86-64-v3); `MARCH=x86-64-v2 lib/build
 
     id i64, slug text, title text, views i32 = 0, note text null; unique slug; index views desc, slug
 
-The first field is the id. A row without one gets the highest id there is and 1. The kinds are `bool`, `i32`, `i64`, `text` and `bytes`. A field must have a value unless it says `null` or has one of its own after `=`.
+The first field is the id. If you omit it, the engine adds one to the highest existing id. The kinds are `bool`, `i32`, `i64`, `text` and `bytes`. A field must have a value unless it says `null` or has one of its own after `=`.
 
 To change a table, change its description:
 
@@ -146,7 +181,7 @@ Queries walk an index: some first fields with given values, then the rows in its
 - Keys up to 1,024 bytes, values and texts up to 16 MB, 1,000 trees in one database: a bucket is one, and so is a table and each of its indexes.
 - Every page has a checksum. Damage is reported as `DAMAGED`, never given out as data or as "not found", and no new database is ever made over a damaged one. Files are not encrypted.
 - `emperor_backup` copies a database that is open, and checks every page. If several programs copy into one folder at once, one gets it and the others `IN_USE` or `EXISTS`. Do not copy the files of an open one yourself.
-- It does not have: SQL, replication, full-text search.
+- The engine has no SQL interface, replication or full-text search.
 
 ## Tests
 
@@ -167,6 +202,8 @@ Many run in Node.js too, without a compiler: `node test/tree.ts`, or `test/sim.s
 - `src/`: the engine, in TypeScript that Perry compiles to native code and that also runs in Node.js. [`FORMATS.md`](FORMATS.md) describes the files.
 - `docs/guide.md`: how to use it, step by step. `site/build.mjs` makes the website from it, the examples and the benchmarks.
 - `lib/`, `include/`, `js/`: the C library, its header, and the interface for JavaScript. `lib/pack.sh` makes the archives of a release.
+- `server/` contains the standalone server and [wire protocol](server/PROTOCOL.md).
+- `integrations/` contains the [framework adapters and benchmarks](integrations).
 - `tools/emperor.ts`: `emperor check <folder>` reads a whole database and says whether it is sound; `emperor backup <folder> <to>` copies one.
 - `rust/`, `blood/`: the same engine in Rust and in [Blood](https://blood-lang.org/), only to compare speed and files.
 - `app/`, `rust-app/`: a small CMS over HTTP on several databases, to compare them by a whole app; see [`app/README.md`](app/README.md).
