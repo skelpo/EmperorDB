@@ -7,7 +7,7 @@ import { createHash } from "node:crypto"
 const out = process.argv[2] ?? "out/site", root = join(import.meta.dirname, ".."), read = f => readFileSync(join(root, f), "utf8")
 const SITE = "https://emperordb.dev", REPO = "https://github.com/skelpo/EmperorDB", VERSION = "0.3.0"
 const INSTALL = "npm install emperordb"
-const WHAT = "EmperorDB encodes objects as binary rows. No SQL to write or parse. Use the same database calls in a local app or in your own web server."
+const WHAT = "Embed EmperorDB in your app or share one database through a standalone server. Compare both modes in nine frameworks."
 
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 const slug = s => s.toLowerCase().replace(/`/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
@@ -143,7 +143,14 @@ th,td{text-align:left;vertical-align:top;padding:10px 16px;border-bottom:1px sol
 .bars .us i{background:var(--gold)}.bars .us span{font-weight:650}.bars span:last-child{font-variant-numeric:tabular-nums}
 .clients .card p{margin:18px 0 0}.clients{padding:0;margin:20px 0 0;border:none}.clients legend{font-weight:600;margin-bottom:8px}
 .clients input{accent-color:var(--link)}.clients label{padding:8px 14px 8px 5px;cursor:pointer}
-#one:checked~.many,#ten:checked~.single{display:none}
+#one:checked~.many,#ten:checked~.single,#reads:checked~.writes,#writes:checked~.reads{display:none}
+.results table,.results .scroll{width:100%}.results tr>:nth-child(n+2){text-align:right}
+.results th small{display:block;color:var(--soft);font-size:14px;font-weight:400}.results th a{font-weight:650}
+.results td{vertical-align:middle}.results td:last-child{font-weight:650}.results .scroll{margin-bottom:20px}
+@media(max-width:600px){
+.results th,.results td{font-size:13px;padding:10px 4px}.results th small{font-size:12px}
+.results thead th{white-space:normal}.results tr>:first-child{padding-left:8px}.results tr>:last-child{padding-right:8px}
+}
 .no{list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-block:20px 0}.no li{margin:0;border:1px solid var(--line);border-radius:14px;padding:18px 20px;color:var(--soft)}.no b{display:block;color:var(--ink);margin-bottom:4px}
 .stats{list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-block:32px 0}.stats li{margin:0;border-left:2px solid var(--gold);padding-left:16px;color:var(--soft);font-size:15px;line-height:1.45}
 .stats b{display:block;color:var(--ink);font-size:clamp(28px,3.4vw,40px);line-height:1.1;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin-bottom:6px}
@@ -155,23 +162,21 @@ footer{border-top:1px solid var(--line);color:var(--soft);font-size:14.5px;paddi
 .paths{margin:0}.lanes{display:grid;gap:22px}
 .lane{display:grid;grid-template-columns:1.15fr repeat(4,1fr .4fr) 1fr;align-items:center;text-align:center;font-size:15.5px;line-height:1.3}
 .lane h2{margin:0;font-size:19px;text-align:left}
-.lane>span,.lane mark,.fork>*{display:grid;align-content:center;border:1px solid var(--line);border-radius:10px;padding:8px;min-height:68px;font-weight:600;background:var(--code)}
+.lane>span,.lane mark{display:grid;align-content:center;border:1px solid var(--line);border-radius:10px;padding:8px;min-height:68px;font-weight:600;background:var(--code)}
 .lane small{color:var(--soft);font-size:13.5px;font-weight:400}
-.lane mark,.compare mark,.fork b{background:var(--tint);color:var(--ink);border-color:var(--gold)}
-.lane i,.fork span:before{display:block;position:relative;background:var(--soft);height:2px;margin:0 10px}
-.lane i:after,.fork span:after{content:"";position:absolute;right:0;top:50%;width:7px;height:7px;border:solid var(--soft);border-width:2px 2px 0 0;transform:translateY(-50%) rotate(45deg)}
+.lane mark,.compare mark{background:var(--tint);color:var(--ink);border-color:var(--gold)}
+.lane i{display:block;position:relative;background:var(--soft);height:2px;margin:0 10px}
+.lane i:after{content:"";position:absolute;right:0;top:50%;width:7px;height:7px;border:solid var(--soft);border-width:2px 2px 0 0;transform:translateY(-50%) rotate(45deg)}
 .lane .direct{grid-column:3/-2;display:grid;place-content:center}
 .direct span{background:var(--bg);padding:6px 16px;font-style:normal;font-weight:600}
 .paths figcaption{color:var(--soft);font-size:15px;margin-top:24px;max-width:52em}
 .compare{margin-top:24px}.compare mark{box-shadow:-3px 0 var(--gold);padding-block:2px}.compare pre,#start pre{white-space:pre-wrap;overflow-wrap:anywhere}
-.grow{align-items:center;margin-top:24px}.fork{display:grid;grid-template-columns:1fr 1.1fr;gap:14px 54px;text-align:center;line-height:1.35}
-.fork b{grid-row:span 2;position:relative}.fork span{position:relative;min-height:58px}.fork span:before{content:"";position:absolute;right:100%;width:34px;top:calc(50% - 1px)}.fork span:after{right:calc(100% + 10px)}
 @media(max-width:900px){
 .hero .in{grid-template-columns:minmax(0,1fr);gap:36px}
 .cols{grid-template-columns:minmax(0,1fr);gap:8px}.side{position:static;max-height:none}.side ul{display:flex;flex-wrap:wrap;gap:8px;border:0}
 .side a,.side a[aria-current]{border:1px solid var(--line);border-radius:9px;padding:6px 12px;margin:0;color:var(--ink)}.side a[aria-current]{background:var(--gold);color:#17150f;border-color:var(--gold)}
 .lane{grid-template-columns:repeat(4,1fr .32fr) 1fr}.lane h2{grid-column:1/-1;margin-bottom:10px}.lane .direct{grid-column:2/-2}
-.lane i{margin:0 6px}.two.compare,.two.grow{gap:20px}
+.lane i{margin:0 6px}.two.compare{gap:20px}
 }
 @media(max-width:700px){
 header .in{padding-block:6px;column-gap:clamp(5px,calc(20vw - 60px),22px)}header .name{width:100%}header a{font-size:14.5px;padding-block:6px}html{scroll-padding-top:104px}
@@ -295,13 +300,46 @@ const charts = clients => ["Express / TypeORM", "Fastify / Sequelize"].map(label
   const note = `Embedding took <b>${saved.slice(1)} ${saved.startsWith("-") ? "more" : "less"} time</b> than the EmperorDB server.`
   return bars({ label, values: [embedded, server, mysql, postgres], names: ["EmperorDB embedded", "EmperorDB server", "MySQL", "PostgreSQL"], unit: "ms", max: httpMax, note })
 }).join("")
-const APPS = "How fast are HTTP reads?"
-const REQUESTS = "After warm-up, we timed 1,000 requests for individual posts by slug. The app either calls the native library Perry compiled from TypeScript or sends a query to a separate database server."
-const SETUP = "Median elapsed time over four rounds on one busy Apple M1 Max. Lower is faster. The EmperorDB server used TLS and the SQL servers used plain TCP on loopback."
-const DETAILS = "[Compare all nine frameworks](/benchmarks/frameworks/), including Payload, Statamic and WordPress. See [how to run the HTTP tests](/benchmarks/#app-server-and-database-server)."
+const APPS = "Express and Fastify under load"
+const REQUESTS = "With EmperorDB 0.3.0 we timed 1,000 HTTP reads after warm-up. Express used a TypeORM model and Fastify used a Sequelize model. Each request looked up one post by slug in a table of 10,000 rows. SQL used the ORM query API. Both EmperorDB paths used native tables."
+const SETUP = "Median milliseconds over four rounds on one busy Apple M1 Max, 31 December 2026. Lower is faster. The EmperorDB server used TLS and the SQL servers used plain TCP on loopback."
+const SQL_RESULTS = "With ten clients, the EmperorDB server took 13.7% less time than PostgreSQL in Express and 34.6% less in Fastify. With one client, PostgreSQL finished slightly ahead of the server in Fastify. Prepared SQL beat the server in Express at both client counts."
+const DETAILS = `[Try the Node.js plugins](${REPO}/tree/main/integrations) · [See the prepared queries and p99 latency](${REPO}/blob/main/integrations/servers/results.md) · [Run the tests](/benchmarks/#app-server-and-database-server) · [Earlier SQLite and query cache results](/benchmarks/#node-js-plugins)`
 
-const HEADLINE = "Your data is already binary.", PROMISE = "Skip the SQL."
-const SUBHEAD = "Save an object. Read it back. Use the same calls in a local app or in your own web server."
+// Select one read and one write per app from the full median / p95 tables.
+const tests = [
+  ["Payload", "payload", ["list", "List 10 articles"], ["edit", "Edit article"]],
+  ["Statamic", "statamic", ["list", "List 10 articles"], ["edit", "Edit article"]],
+  ["Axum", "axum", ["GET", "GET 1 KiB"], ["PUT", "PUT 1 KiB"]],
+  ["Gin", "gin", ["GET", "GET 1 KiB"], ["PUT", "PUT 1 KiB"]],
+  ["Blood", "blood-http", ["GET", "GET 1 KiB"], ["PUT", "PUT 1 KiB"]],
+  ["Django", "django", ["list", "List 20 rows"], ["increment", "Add to counter"]],
+  ["WordPress", "wordpress", ["REST post", "REST post"], ["wp_update_post", "Update post in PHP"]]
+]
+function results(write) {
+  return tests.map(([app, dir, read, change]) => {
+    const [key, task] = write ? change : read
+    const row = frameworks.split("\n").find(line => line.startsWith(`| ${app} ${key} |`))
+    if (!row) throw new Error(`Missing framework measurement: ${app} ${key}`)
+    const [, server, embedded, , , , saved] = row.split("|").slice(1, -1).map(c => c.trim().split(" / ")[0])
+    if (!(+server > 0 && +embedded > 0) || !/^[+-]\d+\.\d%$/.test(saved)) throw new Error(`Invalid framework measurement: ${row}`)
+    return { app, url: `${REPO}/tree/main/integrations/${dir}`, task, server, embedded, saved }
+  })
+}
+const resultTable = rows => `<div class=scroll><table><thead><tr><th scope=col>Framework</th><th scope=col>Server</th><th scope=col>Embedded</th><th scope=col>Time saved</th></tr></thead>
+<tbody>${rows.map(r => `<tr><th scope=row><a href="${r.url}">${r.app}</a><small>${r.task}</small></th><td>${r.server}</td><td>${r.embedded}</td><td>${r.saved}</td></tr>`).join("")}</tbody></table></div>`
+const resultText = rows => `| Framework | Operation | Server | Embedded | Time saved |
+|---|---|---|---|---|
+${rows.map(r => `| [${r.app}](${r.url}) | ${r.task} | ${r.server} | ${r.embedded} | ${r.saved} |`).join("\n")}`
+const reads = results(false), writes = results(true)
+const COMPARE = "When does embedding help?"
+const MODES = "All nine experimental integrations embed the Perry build. Express, Fastify, Payload and Statamic use the shared library for native tables. The Rust, Go and Blood demos link the static library to serve binary values. Django and WordPress use SQLite for SQL and the static library for storage."
+const TIMING = "Median milliseconds per operation on one busy M1 Max. The server used a Unix socket. Savings are relative to the server. Negative values mean embedding took longer."
+const READS = "Payload read ten articles in 0.130 ms embedded, 0.312 ms through the server and 1.070 ms on PostgreSQL. WordPress opened the database on each REST request. The persistent EmperorDB server was faster, and MySQL was fastest at 13.454 ms. With WordPress already loaded, the embedded `get_post` call saved 28.9%."
+const WRITES = "Both modes wait for disk. A durable 1 KiB PUT took about 5 ms either way. Django incremented a counter in about 20 ms with EmperorDB storage, compared with 5.089 ms on PostgreSQL."
+const FULL = "[All nine frameworks, SQL comparisons and p95 latency](/benchmarks/frameworks/)"
+const HEADLINE = "One engine.", PROMISE = "Embedded or shared."
+const SUBHEAD = "Store objects in indexed tables or key/value buckets. Perry compiles EmperorDB from TypeScript into a native library for your app and a standalone server for multiple workers."
 const PATHS = "With SQLite, you translate the operation into SQL. You bind the values separately and can reuse the statement. On a read, you get a row. EmperorDB gives you the object back."
 const ENCODE = "Encode the row in one step"
 const OBJECT = "<span>Your object<small>binary</small></span>", DISK = "<span>Disk<small>binary</small></span>"
@@ -372,16 +410,18 @@ for (const line of TOP.split("\n")) if (!SAMPLE.split("\n").includes(line)) thro
 
 const FAIR = "Both databases run inside the same C program, one at a time. Same 500,000 rows. Same two indexes. Same Apple M1. SQLite prepares its statements before timing starts."
 const UNITS = "Microseconds per row. Less is faster."
-// TODO: Measure preparation separately from execution before drawing a breakdown for one insert.
-const BREAKDOWN = "**Where the time goes.** We have not timed each part of an insert yet. We still need times for parsing and planning in SQLite and for encoding and storing the row in both."
 const MORE = "[All measurements](/benchmarks/), including the ones where others are faster."
-
-const GROW = "Start in your app. There is no server to run. To serve several users, move the database code into your own web server. Clients send it requests. Only the server opens the folder."
-const LOCAL = "In your local app", SERVER = "In your web server"
-const LIMIT = "Several programs need the same data? Start the [EmperorDB server](/server/) and use `connect` instead of `open`. The calls stay the same, each with `await`."
+const GROW = "Which mode fits your app?"
+const LOCAL = "One long-running process"
+const SERVER = "Several processes or machines"
+const LOCAL_NOTE = "Open a folder once and reuse the handle. Reads run inside your process. Call `commit()` to wait for disk or `await db.saved()` to let other work continue while the database saves."
+const SERVER_NOTE = "Run `emperordb-server data` once. The server keeps the folder open across requests and acknowledges writes after saving. Use a Unix socket locally or authenticated TLS over the network."
+const OPEN_LOCAL = `import { open } from "emperordb"\n${OPEN}`
+const OPEN_SERVER = 'import { connect } from "emperordb/client"\nconst db = await connect("data")'
+const LIMIT = "[Embedded guide](/docs/) · [Standalone server and downloads](/server/) · [Framework setup and limits](/benchmarks/frameworks/#how-the-apps-use-emperordb)"
 const NO = [
-  "You need SQL. EmperorDB has no query language: you ask with objects, and related rows come along with `with`.",
-  "Several processes need to write to the same folder at once. Only one can open it for changes. The [server](/server/) shares it between them.",
+  "You need native SQL. EmperorDB queries use objects. The experimental Django and WordPress adapters rely on SQLite for SQL.",
+  "You need automatic failover. The [server](/server/) shares a database between processes. It has no replica on another machine.",
   "You need a ready-made version for Windows. It comes with the next release, without the server.",
   `You cannot accept a young project. This is version ${VERSION.replace(/\.\d+$/, "")}, and the format of the files can still change.`
 ]
@@ -393,7 +433,7 @@ const FACTS = `Version ${VERSION} · MIT licence · macOS and Linux`
 const RUNTIME = "For Node.js 26.1 or later, Bun, or Deno."
 const RUN = "node --experimental-ffi main.mjs"
 const OTHER = `Download the C library from the [release page](${REPO}/releases), unpack it into the folder of your program, and copy the example of your language.`
-const YOU = `EmperorDB is written in TypeScript and compiled to a small native library with [Perry](https://github.com/PerryTS/perry). It is as fast as the same engine written in Rust. It is open source under the MIT licence.`
+const YOU = `Skelpo builds EmperorDB with [Perry](https://github.com/PerryTS/perry). The [source](${REPO}) is available under the MIT licence. The [Rust and Blood engine comparisons](/benchmarks/#the-engine-against-itself-in-rust-and-blood) are separate from the framework tests, which all use the TypeScript engine.`
 const js = s => `\`\`\`js\n${s}\n\`\`\``
 const home = `# EmperorDB
 
@@ -401,7 +441,23 @@ ${HEADLINE} ${PROMISE}
 
 ${SUBHEAD}
 
-[Start in three steps](#start-in-three-steps) · [Read the docs](/docs/)
+[Start in three steps](#start-in-three-steps) · [Compare nine frameworks](/benchmarks/frameworks/)
+
+## ${GROW}
+
+### ${LOCAL}
+
+${LOCAL_NOTE}
+
+${js(OPEN_LOCAL)}
+
+### ${SERVER}
+
+${SERVER_NOTE}
+
+${js(OPEN_SERVER)}
+
+${LIMIT}
 
 - SQLite: Your object (binary) → SQL text → Parse and plan → Encode row → Disk (binary)
 - EmperorDB: Your object (binary) → ${ENCODE} → Disk (binary)
@@ -432,8 +488,6 @@ ${UNITS}
 |---|---|---|
 ${measurements.map(({ label, values }) => `| ${label} | ${values.join(" | ")} |`).join("\n")}
 
-${BREAKDOWN}
-
 ${MORE}
 
 ## ${APPS}
@@ -444,17 +498,29 @@ ${http}
 
 ${SETUP}
 
+${SQL_RESULTS}
+
 ${DETAILS}
 
-## Grow without rewriting the database code
+## ${COMPARE}
 
-${GROW}
+${MODES}
 
-The same call opens the folder in either program.
+${TIMING}
 
-${js(OPEN)}
+### Reads
 
-${LIMIT}
+${resultText(reads)}
+
+${READS}
+
+### Durable writes
+
+${resultText(writes)}
+
+${WRITES}
+
+${FULL}
 
 ## What you give up
 
@@ -488,23 +554,30 @@ ${YOU}
 
 const band = (body, id = "") => `<div class=band${id ? ` id="${id}"` : ""}><div class=in>${body}</div></div>`
 const lead = s => `<p class=lead>${s}</p>`
-page("/", "EmperorDB · Save objects without SQL", WHAT, `<div class="band hero"><div class=in><div class=text><h1>${HEADLINE} <span>${PROMISE}</span></h1><p>${SUBHEAD}</p><div class=go><a href="#start">Start in three steps</a><a href="/docs/">Read the docs</a></div><p class=meta>${FACTS}</p></div><div class=window><b>main.mjs</b>${pre(TOP, "js")}</div></div></div>
+page("/", "EmperorDB · Embedded database and standalone server", WHAT, `<div class="band hero"><div class=in><div class=text><h1>${HEADLINE} <span>${PROMISE}</span></h1><p>${SUBHEAD}</p><div class=go><a href="#start">Start in three steps</a><a href="#frameworks">Compare nine frameworks</a></div><p class=meta>${FACTS}</p></div><div class=window><b>main.mjs</b>${pre(TOP, "js")}</div></div></div>
+${band(`<h2>${GROW}</h2><div class="two compare"><div><h3>${LOCAL}</h3><p>${inline(LOCAL_NOTE)}</p>${code(OPEN_LOCAL, "js")}</div>
+<div><h3>${SERVER}</h3><p>${inline(SERVER_NOTE)}</p>${code(OPEN_SERVER, "js")}</div></div><p>${inline(LIMIT)}</p>`, "deployment")}
 ${band(diagram)}
 ${band(`<h2>Same task, two ways</h2>${lead(`${TASK} ${TRANSLATION}`)}
 <div class="two compare"><div><h3>SQLite</h3>${code(SQL, "js", /^(  "|const post =)/)}</div>
 <div><h3>EmperorDB</h3>${code(ADD, "js")}</div></div>`)}
 ${band(`<h2>How fast is it?</h2>${lead(FAIR)}
 <div class=cards>${measurements.map(bars).join("")}</div>
-<p class=small>${UNITS}</p><p class=small>${inline(BREAKDOWN)}</p><p>${inline(MORE)}</p>`)}
+<p class=small>${UNITS}</p><p>${inline(MORE)}</p>`)}
 ${band(`<h2>${APPS}</h2>${lead(REQUESTS)}
 <fieldset class=clients><legend>Concurrent clients</legend>
 <input type=radio name=clients id=one><label for=one>1 client</label>
 <input type=radio name=clients id=ten checked><label for=ten>10 clients</label>
 <div class="cards single">${charts("1")}</div><div class="cards many">${charts("10")}</div></fieldset>
-<p class=small>${SETUP}</p><p>${inline(DETAILS)}</p>`, "frameworks")}
-${band(`<h2>Grow without rewriting the database code</h2>${lead(GROW)}
-<div class="two grow"><div class=fork><b>Your database calls, unchanged</b><span>${LOCAL}</span><span>${SERVER}</span></div>
-<div>${code(OPEN, "js")}<p class=small>${inline(LIMIT)}</p></div></div>`)}
+<p class=small>${SETUP}</p><p>${SQL_RESULTS}</p><p>${inline(DETAILS)}</p>`, "frameworks")}
+${band(`<h2>${COMPARE}</h2>${lead(MODES)}
+<fieldset class="clients results"><legend>Compare operations</legend>
+<input type=radio name=operation id=reads checked><label for=reads>Reads</label>
+<input type=radio name=operation id=writes><label for=writes>Durable writes</label>
+<p class=small>${TIMING}</p>
+<div class=reads>${resultTable(reads)}<p>${inline(READS)}</p></div>
+<div class=writes>${resultTable(writes)}<p>${inline(WRITES)}</p></div></fieldset>
+<p>${inline(FULL)}</p>`, "operations")}
 ${band(`<h2>What you give up</h2>${lead("Do not use it when")}<ul class=no>${NO.map(x => { const end = x.indexOf(". ") + 1; return `<li><b>${inline(x.slice(0, end))}</b>${inline(x.slice(end + 1))}</li>` }).join("")}</ul>`)}
 ${band(`<h2>Is it safe?</h2>${lead(inline(SAFE))}<ul class=stats>${PROOF.map(([n, what]) => `<li><b>${n}</b>${what}</li>`).join("")}</ul>`)}
 ${band(`<h2>Start in three steps</h2><ol class=steps><li><b>Install it</b>${RUNTIME}${code(INSTALL, "")}</li><li><b>Save this as main.mjs</b>${code(SAMPLE, "js")}</li><li><b>Run it with Node.js</b>${code(RUN, "")}</li></ol><h3>Another language?</h3><p>${inline(OTHER)}</p>${others("")}`, "start")}

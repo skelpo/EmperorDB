@@ -1,6 +1,6 @@
 # The EmperorDB server
 
-One program that keeps a database and serves it to other programs over the network. Use it when several programs or machines need the same data. When only one program does, use the library: it needs no server and is faster.
+The standalone server keeps a database open for several processes or machines. Perry compiles it from the same TypeScript engine as the embedded library. A single long-running app can usually read faster by opening the library once. If each request reopens the database, a persistent server can be faster. In our WordPress test, a REST request for one post took 24.263 ms through the server and 39.632 ms embedded. [Compare nine frameworks](https://emperordb.dev/benchmarks/frameworks/).
 
 ## Get it
 

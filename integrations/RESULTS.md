@@ -17,6 +17,10 @@ Measured on 31 December 2026 on an Apple M1 Max, macOS 27.2.1. Applications and 
 
 The Node.js apps still run in Node.js. The Rust, Go and Blood demos all call the Perry build. SQLite executes SQL for Django and WordPress in both modes.
 
+**Choosing a mode.** Keep the embedded library open when one process owns the data. Use the server to share the database across workers or keep it open between short-lived requests. Only the Node.js adapters here exercised TLS. The other server integrations need a local Unix socket.
+
+These integrations are experimental. The [Node.js plugins](https://github.com/skelpo/EmperorDB/tree/main/integrations) reuse ORM models. The [CMS adapters](CMS.md) cover simple collections. The [HTTP demos](HTTP.md) support binary buckets. The [SQLite storage adapter](sqlite-vfs) supports one writer and databases under 1 GiB. See each integration’s setup instructions before trying it on a fresh database.
+
 ## Express and Fastify
 
 Median **elapsed milliseconds per 1,000 HTTP reads** over four rotating rounds, with a separate load generator, 10,000 rows and an indexed slug lookup. Each ORM supplies the schema for both EmperorDB paths. SQL uses the ORM query API. MySQL and PostgreSQL use plain TCP. [All 18 workloads with throughput and p99](servers/results.md).
@@ -45,9 +49,11 @@ All remaining cells show **median / p95 milliseconds per operation**. Each CMS u
 | Payload list | 0.312 / 1.834 | 0.130 / 0.264 | — | 1.070 / 2.985 | 0.461 / 2.739 | +58.2% |
 | Payload edit | 5.977 / 11.044 | 5.910 / 9.178 | — | 7.061 / 16.724 | 16.239 / 20.779 | +1.1% |
 
+Embedding made the largest difference for Payload slug lookups, saving 68.2% of the server time. For Statamic, embedding saved 9.4% on the list and took 3.7% longer on the URI lookup. Both CMS edits waited for disk and differed by less than 0.14 ms between modes.
+
 ## Axum, Gin and Blood HTTP
 
-Each app served 1 KiB values over HTTP on loopback. The standalone apps shared a bucket and read back writes through another language. Each embedded app owned its own directory. Nine rotating rounds yielded 900 reads and 180 writes per backend. Only Gin has SQL controls here. [Reproduce the bucket tests](HTTP.md).
+Each app served 1 KiB values over HTTP on loopback. Each embedded app owned its own directory. Nine rotating rounds yielded 900 reads and 180 writes per backend. Only Gin has SQL controls here. [Reproduce the bucket tests](HTTP.md).
 
 | Workload | Standalone | Embedded | MySQL | PostgreSQL | SQLite | Embedded time saved |
 |---|---:|---:|---:|---:|---:|---:|
@@ -57,6 +63,8 @@ Each app served 1 KiB values over HTTP on loopback. The standalone apps shared a
 | Gin PUT | 5.018 / 6.339 | 5.040 / 5.613 | 9.110 / 11.413 | 5.063 / 8.625 | 14.795 / 16.782 | -0.5% |
 | Blood GET | 0.116 / 0.214 | 0.093 / 0.195 | — | — | — | +19.8% |
 | Blood PUT | 5.024 / 6.070 | 4.993 / 5.298 | — | — | — | +0.6% |
+
+The three apps also read each other’s writes through one server. Embedding saved between 10.5% and 31.6% on GET requests. Both modes took about 5 ms per durable PUT.
 
 ## WordPress and Django
 
@@ -76,3 +84,5 @@ Both paths use SQLite for SQL execution and EmperorDB for block storage. The sta
 | Django list | 0.209 / 0.456 | 0.166 / 0.328 | 0.238 / 0.567 | 0.298 / 0.664 | 0.214 / 0.336 | +20.9% |
 | Django increment | 19.954 / 21.924 | 19.843 / 21.253 | 5.657 / 11.296 | 5.089 / 5.632 | 14.968 / 16.670 | +0.6% |
 | Django transaction20 | 22.963 / 39.971 | 21.978 / 32.964 | 11.353 / 19.239 | 9.450 / 14.635 | 16.985 / 18.714 | +4.3% |
+
+The REST request and the PHP method show why the timing boundary matters. A WordPress REST post took 63.3% longer embedded, while `get_post` after startup took 28.9% less time. MySQL was fastest on all six WordPress operations. For Django, embedding saved 20.9% on the list. For a counter update, MySQL and PostgreSQL both took under 6 ms and each EmperorDB path took about 20 ms.
