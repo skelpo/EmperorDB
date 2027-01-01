@@ -37,6 +37,15 @@ const TEXT = "id i64, name text, ok bool = true, small i32 = -5, large i64 null,
 let t = db.table("all", TEXT)
 const first = t.insert({ name: "a" })
 same([first, t.get(first)], [1n, { id: 1n, name: "a", ok: true, small: -5, large: null, raw: null, word: "it's, null; here" }], "values by themselves")
+{ // every row is an object of its own, and null where the database has nothing, whatever the program did with the rows before
+  const some = db.table("alone", "id i64, name text, n i32 null; index n"); some.insert({ name: "a", n: 1 }); some.insert({ name: "b" }); some.insert({ name: "c", n: 3 })
+  const want = [{ id: 1n, name: "a", n: 1 }, { id: 2n, name: "b", n: null }, { id: 3n, name: "c", n: 3 }]
+  for (let i = 0; i < 2; i++) {
+    const rows = some.find(), one = some.get(1), two = some.get(2), part = some.find({ fields: ["n"] })
+    same([rows, one, two, part], [want, want[0], want[1], [{ n: 1 }, { n: null }, { n: 3 }]], "rows of their own")
+    for (const r of [...rows, one, two, ...part]) { r.n = 99; r.more = 1; delete r.name }
+  }
+}
 const full = { id: -9223372036854775808n, name: "", ok: false, small: -2147483648, large: 9223372036854775807n, raw: new Uint8Array([0, 1, 255]), word: "𝄞" }
 same([t.insert(full), t.get(full.id)], [full.id, full], "the limits of every kind")
 fails(() => t.insert({ name: "a" }), 7, "a value of a unique index twice")
